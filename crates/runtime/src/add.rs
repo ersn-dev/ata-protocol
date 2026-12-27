@@ -15,6 +15,7 @@ use ata_types::{
 
 use crate::{
     RuntimeConfig,
+    channel::daily,
     diff::{check_generator, invalid, read_input},
     open::{open, project_root, store_for},
     start::{Inputs, MARKS_DROPPED, nothing_set_up},
@@ -37,6 +38,8 @@ pub enum Added {
     Inputs(String),
     /// The command line of a program that prints such lines.
     Generator(String),
+    /// The command line of a saved generator that `ata diff` must no longer run.
+    RemovedGenerator(String),
 }
 
 /// What `ata add` did.
@@ -46,6 +49,8 @@ pub struct AddReport {
     pub part: String,
     /// How many inputs are new and how many were known; `None` for a generator.
     pub inputs: Option<AgentAddedInputs>,
+    /// Whether the generator was removed instead of saved.
+    pub removed: bool,
     /// How many of the given inputs were given more than once.
     pub repeated: usize,
     /// What to know, in whole sentences.
@@ -66,7 +71,7 @@ pub fn add(
     if store.peek_session()?.is_none() {
         return Err(nothing_set_up());
     }
-    let mut runtime = open(root, config)?;
+    let mut runtime = daily(open(root, config)?);
     let units = runtime.kernel.status(StatusRequest { unit: None })?.units;
     let entry = choose(&units, request.part.as_deref())?;
     let part = entry.unit.clone();
@@ -92,6 +97,33 @@ pub fn add(
             return Ok(AddReport {
                 part,
                 inputs: None,
+                removed: false,
+                repeated: 0,
+                notes,
+                next: "ata diff".into(),
+            });
+        }
+        Added::RemovedGenerator(line) => {
+            let mut saved = SavedDiff::read(&store)?.unwrap_or_default();
+            let generators = saved.generators.entry(part.clone()).or_default();
+            let Some(index) = generators.iter().position(|known| *known == line) else {
+                return Err(invalid(match generators.is_empty() {
+                    true => format!("no generator is saved for {part}"),
+                    false => format!(
+                        "{line} is not a saved generator of {part}. Saved: {}",
+                        generators.join("; ")
+                    ),
+                }));
+            };
+            generators.remove(index);
+            if generators.is_empty() {
+                saved.generators.remove(&part);
+            }
+            saved.write(&store)?;
+            return Ok(AddReport {
+                part,
+                inputs: None,
+                removed: true,
                 repeated: 0,
                 notes,
                 next: "ata diff".into(),
@@ -117,8 +149,8 @@ pub fn add(
         unit: part.clone(),
         scenarios: inputs.scenarios.clone(),
     }];
-    // As an agent, so that no answer tells of a hidden input.
-    let added = runtime.kernel.agent_add_inputs(AddInputsRequest { units });
+    // Only the new inputs run, so an error of the old program tells of no hidden one.
+    let added = runtime.kernel.add_inputs(AddInputsRequest { units });
     let mut added = added.map_err(|err| inputs.explained(err))?;
     if let Some((mut saved, is_rebuilt)) = saved {
         saved.marks.extend(inputs.marks);
@@ -131,7 +163,12 @@ pub fn add(
         notes.extend(is_rebuilt.then(|| NOT_SAVED.to_owned()));
     }
     Ok(AddReport {
-        inputs: added.pop(),
+        inputs: added.units.pop().map(|entry| AgentAddedInputs {
+            unit: entry.unit,
+            added: entry.added,
+            known: entry.known,
+        }),
+        removed: false,
         repeated: inputs.repeated,
         notes,
         next: match is_generated {

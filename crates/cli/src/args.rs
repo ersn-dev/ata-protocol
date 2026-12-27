@@ -9,6 +9,7 @@ Without setup:
   ata diff \"python3 old.py\" \"node new.js\" --samples DIR
 
 Workflow:
+  ata                   show how the migration stands and what to do next
   ata start --old \"python3 src/old.py\" --new \"port/app\" --inputs FILE
                         record the old program and show how to go on
   ata diff              compare the new program with it, after each part
@@ -22,9 +23,13 @@ const ATA_HELP_TEMPLATE: &str = "\
 {before-help}{about-with-newline}
 {usage-heading} {usage}
 
+Without a command, ata shows how the migration in this folder stands and what to
+do next. It runs no program and changes nothing.
+
 Setup & Recording:
   start          Connect an old and a new program and record the old one
   add            Record more inputs, or save a generator of inputs for ata diff
+  inputs         List the recorded inputs, without those that are kept secret
 
 Verification:
   --final        Run the final behavior check and print the report
@@ -38,6 +43,7 @@ Review & Trust:
   remove-inputs  Propose to remove recorded inputs from a unit
   decide         Approve or reject proposals, or set the decision mode
   recover        Interactively authorize a new trusted history suffix
+  --show-hidden  Show a person the hidden inputs and results of the last check
 
 Inspection & Authoring:
   show           Inspect recorded state, files, checkers, context, or proposals
@@ -52,7 +58,7 @@ Options:
 
 Advanced:
   reproduce                Reproduce a baseline on the original side (CI / separate env)
-  snapshot                 Replace the session's pinned tool snapshot
+  snapshot                 Replace the session's pinned tool snapshot (in a terminal)
       --authority <AUTHORITY>  Local authority directory outside `.ata/` (overrides `ATA_AUTHORITY_DIR`)
       --env <ENV>              Gate execution environment (`local` or `separate`) for `--final`
 
@@ -190,11 +196,43 @@ its marks are kept.
 With --as generator, FILE is a command that prints such args lines. ata diff
 runs it in a copy of the project folder, with the number of inputs wanted as its
 last argument: 100, or what --extra says. It must print no more than that. Its
-inputs are not recorded, and the final check does not use them.
+inputs are not recorded, and the final check does not use them. To stop running
+one, give the same command with --remove; ata lists the saved ones:
+  ata add \"python3 more.py\" --as generator --remove
 
---json prints part, as, notes and next, and for inputs added, known and
-repeated.
-Exit codes: 0 done, 2 nothing was added.";
+--json prints part, as, notes and next, for inputs added, known and repeated,
+and removed for a generator that was removed.
+Exit codes: 0 done, 2 nothing was changed.";
+
+pub(crate) const INPUTS_HELP: &str = "\
+Examples:
+  ata inputs
+  ata inputs main --json
+
+Prints each recorded input with its full id, which ata remove-inputs takes, and
+with the marks (vary) that ata add and ata start were given. One run of a program
+is printed as an args line, anything else as a scenario body. ata add takes these
+lines again, but in a migration set up with --manifest or --tool it takes only
+scenario bodies, not args lines. A long line is cut and says how many characters
+it has; ata add does not take it then, so use --json, which holds it whole.
+
+Inputs that the policy hides, and secret ones that no final check has used, are
+never listed. When the hidden ones are not chosen yet, nothing is listed, and
+the answer says so: the first final check chooses them.
+
+--json prints units, each with unit, withheld and inputs. An input has
+scenario_id, and input or, for anything but one run of a program, body.
+Exit codes: 0 done, 2 error.";
+
+pub(crate) const SNAPSHOT_HELP: &str = "\
+A migration runs from a pinned copy of its manifest and of the files that the
+manifest names. After you change one of them, this command pins the new version.
+Earlier final checks then no longer count, and every report says how often the
+copy was replaced.
+
+It needs an interactive terminal, because only a person may do this. To change
+the commands or options of a migration set up with --old and --new, use
+ata start --again instead.";
 
 pub(crate) const DISCOVER_HELP: &str = "\
 Manifest usage:
@@ -331,6 +369,10 @@ pub(crate) struct Args {
     /// Gate execution environment (`local` or `separate`).
     #[arg(long, value_enum, requires = "final_units", help_heading = "Advanced")]
     pub(crate) env: Option<GateEnvArg>,
+    /// Show the hidden inputs and results of the last final check. Runs nothing. Only for a person
+    /// in a terminal, and not with --json.
+    #[arg(long, num_args = 0..=1, value_name = "UNIT", conflicts_with = "final_units")]
+    pub(crate) show_hidden: Option<Option<String>>,
     #[command(subcommand)]
     pub(crate) command: Option<Command>,
 }
@@ -367,7 +409,14 @@ pub(crate) enum Command {
     /// Connect an old and a new program, record what the old one does, and show how to go on.
     #[command(after_long_help = START_HELP)]
     Start(Box<crate::commands::start::Start>),
+    /// List the recorded inputs with their ids. Never lists hidden or unused secret inputs.
+    #[command(after_long_help = INPUTS_HELP)]
+    Inputs {
+        /// Without it, the inputs of every unit are listed.
+        unit: Option<String>,
+    },
     /// Replace the session's pinned tool snapshot from the current manifest and bound files.
+    #[command(after_long_help = SNAPSHOT_HELP)]
     Snapshot,
     /// Record more inputs, or save a program that prints inputs for `ata diff`.
     #[command(after_long_help = ADD_HELP)]
@@ -561,6 +610,30 @@ mod tests {
         };
         assert_eq!(units, ["calc"]);
         assert!(again);
+    }
+
+    #[test]
+    fn status_inputs_and_hidden_view_parse() {
+        let bare = Args::try_parse_from(["ata"]).unwrap();
+        assert!(bare.command.is_none() && bare.final_units.is_none());
+        assert_eq!(bare.show_hidden, None);
+
+        let hidden = |args: &[&str]| {
+            let args = Args::try_parse_from(["ata", "--show-hidden"].iter().chain(args));
+            args.map(|args| args.show_hidden)
+        };
+        assert_eq!(hidden(&[]).unwrap(), Some(None));
+        assert_eq!(hidden(&["calc"]).unwrap(), Some(Some("calc".into())));
+        assert!(hidden(&["calc", "other"]).is_err());
+        assert!(hidden(&["--final"]).is_err());
+
+        for (args, expected) in [(&["inputs"][..], None), (&["inputs", "calc"], Some("calc"))] {
+            let Command::Inputs { unit } = parse(args).unwrap() else {
+                panic!("expected inputs");
+            };
+            assert_eq!(unit.as_deref(), expected);
+        }
+        assert!(parse(&["add", "gen", "--as", "generator", "--remove"]).is_ok());
     }
 
     #[test]

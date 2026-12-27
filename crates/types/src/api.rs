@@ -9,7 +9,7 @@ use crate::baseline::BaselineSet;
 use crate::compare::{CompareReport, ComparisonInForce};
 use crate::decisions::{AcceptedBy, DecisionMode, Decisions};
 use crate::independence::{
-    ArmAgreement, CheckerKindSummary, CopyScanSummary, IndependenceSummary, InputOrigins,
+    ArmAgreement, CheckerKindSummary, CopyScanSummary, IndependenceFacts, InputOrigins,
     SealedSummary,
 };
 pub use crate::policy::{DefaultsProvenance, GateEnvironment, VerificationMode};
@@ -621,8 +621,8 @@ pub struct GateResponse {
     pub outputs_total: u64,
     /// Points not run due to driver timeout or earlier failure.
     pub outputs_not_run: u64,
-    /// Honest independence verdict and concrete failing evidence, if any.
-    pub independence: IndependenceSummary,
+    /// What was checked about the independence of the new program.
+    pub independence: IndependenceFacts,
     /// Sealed scenario layer summary.
     pub sealed: SealedSummary,
     /// Execution isolation metadata recorded by this gate.
@@ -851,8 +851,8 @@ pub struct AgentGateResponse {
     pub outputs_total: u64,
     /// Points not run due to driver timeout or earlier failure.
     pub outputs_not_run: u64,
-    /// Honest independence verdict and concrete failing evidence, if any.
-    pub independence: IndependenceSummary,
+    /// What was checked about the independence of the new program.
+    pub independence: IndependenceFacts,
     /// Agent-safe sealed scenario layer summary.
     pub sealed: SealedSummary,
     /// Safe, non-hidden reasons explaining why the gate did not pass.

@@ -271,7 +271,7 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
         "{gate_default}"
     );
     assert!(
-        gate_default.contains("ran independently: yes"),
+        gate_default.contains("secret inputs: pass"),
         "{gate_default}"
     );
 
@@ -354,8 +354,8 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
 }
 
 #[test]
-fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
-    // Case A: `--no-snapshot` -> tool defaults run, but reports `tool: unpinned` and `ran independently: unknown`.
+fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
+    // Case A: `--no-snapshot` -> no status changes, and the unpinned tool is named next to them.
     {
         let harness = Harness::new(LONG_ORIGINAL, &[1, 2, 3], &["result", "stdout"]);
         let authority = tempfile::tempdir().unwrap();
@@ -384,18 +384,15 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
 
         let gate_out = harness.human(&["--authority", auth, "gate", "inc"], 0);
         assert!(gate_out.contains("tool: unpinned"), "{gate_out}");
-        assert!(
-            gate_out.contains("ran independently: unknown"),
-            "{gate_out}"
-        );
-        assert!(!gate_out.contains("ran independently: yes"), "{gate_out}");
+        assert!(gate_out.contains("secret inputs: pass"), "{gate_out}");
+        assert!(gate_out.contains("not pinned by a snapshot"), "{gate_out}");
 
         let summary = harness.gate_summary(auth);
-        assert_eq!(summary["ran_independently"], "unknown");
+        assert_eq!(summary["independence"]["checks"][2]["status"], "pass");
         assert_eq!(summary["components"]["tool"]["snapshotted"], false);
     }
 
-    // Case B: `copy_scan.enabled: false` in manifest policy -> copy_scan not-run -> ran independently: unknown.
+    // Case B: `copy_scan.enabled: false` in manifest policy -> copied-source not-run.
     {
         let harness = Harness::new(LONG_ORIGINAL, &[1, 2, 3], &["result", "stdout"]);
         let authority = tempfile::tempdir().unwrap();
@@ -429,16 +426,15 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
         fs::write(&target_file, CLEAN_TARGET_NO_STDOUT).unwrap();
 
         let gate_out = harness.human(&["--authority", auth, "gate", "inc"], 0);
-        assert!(
-            gate_out.contains("ran independently: unknown"),
-            "{gate_out}"
-        );
+        assert!(gate_out.contains("copied source: not-run"), "{gate_out}");
         let summary = harness.gate_summary(auth);
-        assert_eq!(summary["ran_independently"], "unknown");
+        let check = &summary["independence"]["checks"][1];
+        assert_eq!(check["check"], "copied-source");
+        assert_eq!(check["status"], "not-run");
         assert_eq!(summary["components"]["copy_scan"]["status"], "not-run");
     }
 
-    // Case C: `sealed.batch_size: 0` in manifest policy -> sealed not-run -> ran independently: unknown.
+    // Case C: `sealed.batch_size: 0` in manifest policy -> secret-inputs not-run.
     {
         let harness = Harness::new(LONG_ORIGINAL, &[1, 2, 3], &["result", "stdout"]);
         let authority = tempfile::tempdir().unwrap();
@@ -470,12 +466,11 @@ fn unpinned_or_disabled_layers_never_report_ran_independently_yes() {
         fs::write(&target_file, CLEAN_TARGET_NO_STDOUT).unwrap();
 
         let gate_out = harness.human(&["--authority", auth, "gate", "inc"], 0);
-        assert!(
-            gate_out.contains("ran independently: unknown"),
-            "{gate_out}"
-        );
+        assert!(gate_out.contains("secret inputs: not-run"), "{gate_out}");
         let summary = harness.gate_summary(auth);
-        assert_eq!(summary["ran_independently"], "unknown");
+        let check = &summary["independence"]["checks"][2];
+        assert_eq!(check["check"], "secret-inputs");
+        assert_eq!(check["status"], "not-run");
         assert_eq!(summary["components"]["sealed"]["status"], "not-run");
     }
 }

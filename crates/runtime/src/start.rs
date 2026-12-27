@@ -19,8 +19,8 @@ use ata_kernel::compare::BuiltinComparator;
 use ata_types::{
     api::{
         AddInputsRequest, AgentKernelApi, ApiError, ErrorCode, KernelApi, ProposalRequest,
-        RecordRequest, RecordResponse, RecordedUnit, StatusEntry, StatusRequest, StatusResponse,
-        UnitInputs, UnitRequest, UnitStatus,
+        RecordRequest, RecordResponse, StatusEntry, StatusRequest, StatusResponse, UnitInputs,
+        UnitRequest, UnitStatus,
     },
     compare::{Comparator as _, CompareRequest, PlannedPoint},
     contract::{Category, Rule},
@@ -31,19 +31,20 @@ use ata_types::{
     policy::ToolCheckerSpec,
     scenario::Scenario,
     sides::OriginalSide,
-    state::{Session, Store},
+    state::{Action, Session, Store},
     value::{Data, Value},
 };
 
 use crate::{
     InitOptions, RecordRun, Runtime, RuntimeConfig, SourceDefaults, ToolSource,
+    channel::daily,
     diff::{ProgramInput, check_reader, describe, inside, invalid},
     open::{open, project_root, resolve_manifest_path, store_for},
     proposals::{
         ExclusionOptions, OptionProposal, changed_files_in, option_exclusions_for_recording,
     },
     side_error,
-    snapshot::{active_snapshot_file_bytes, active_snapshot_manifest},
+    snapshot::{active_snapshot_file_bytes, active_snapshot_is_trusted, active_snapshot_manifest},
     tool_session,
     work::{Marks, SavedDiff},
     workspace::{private_directory, resolve},
@@ -203,7 +204,7 @@ impl StartReport {
         } else {
             guide.push("After each part, compare it with what was recorded: ata compare".into());
         }
-        guide.push("When nothing differs any more, run the final check: ata gate".into());
+        guide.push("When nothing differs any more, run the final check: ata --final".into());
         guide
     }
 }
@@ -231,7 +232,7 @@ pub fn start(
         true => None,
         false => SavedDiff::read(&store)?,
     };
-    let mut runtime = match (session, request.from) {
+    let runtime = match (session, request.from) {
         (None, StartFrom::Saved) => {
             return Err(nothing_set_up());
         }
@@ -270,6 +271,7 @@ pub fn start(
             open(root.clone(), config)?
         }
     };
+    let mut runtime = daily(runtime);
     let is_generated = runtime.is_generated();
     if !inputs.scenarios.is_empty() && !is_generated {
         return Err(plain_inputs_refused());
@@ -311,7 +313,9 @@ pub fn start(
             is_generated,
         )?;
         let units = request.part.map(|part| vec![part]);
-        let run = runtime.record_discovering(RecordRequest { units })?;
+        let run = runtime
+            .record_discovering(RecordRequest { units })
+            .map_err(|err| runtime.shown_error(err))?;
         let after = runtime.sync_option_proposals(
             &target_units,
             saved.as_ref(),
@@ -329,7 +333,13 @@ pub fn start(
             is_generated,
         )?
     };
-    if let Some(saved) = saved.as_mut().filter(|saved| !saved.marks.is_empty()) {
+    let status = runtime.kernel.status(StatusRequest { unit: None })?;
+    // Without a recording nothing is hidden, and the marks are for the one that may still wait
+    // for the user's decision.
+    let is_recorded = |entry: &StatusEntry| entry.status != UnitStatus::Discovered;
+    if let Some(saved) = saved.as_mut().filter(|saved| !saved.marks.is_empty())
+        && status.units.iter().any(is_recorded)
+    {
         let unit = UNIT.to_owned();
         let shown = runtime.kernel.agent_inputs(UnitRequest { unit })?;
         if saved.keep_shown(&shown) && shown.undrawn {
@@ -342,7 +352,12 @@ pub fn start(
         saved.write(&store)?;
     }
 
-    let status = runtime.kernel.status(StatusRequest { unit: None })?;
+    if runtime.session.is_snapshotted() && !active_snapshot_is_trusted(&store)? {
+        warnings.push(format!(
+            "The pinned copy of {} is from before the recovery, so ATA cannot tell who pinned it. A person has to check the manifest that is there now and pin it in a terminal: ata snapshot",
+            runtime.session.tool_reference()
+        ));
+    }
     let defaults =
         (created && (used_tool_flag || !is_generated)).then(|| -> Result<_, ApiError> {
             Ok(ToolDefaults {
@@ -368,6 +383,7 @@ pub fn start(
             .collect(),
     });
     let next = runtime.after_start(&run.response, &status.units, is_generated)?;
+    let status = runtime.shown_status(status)?;
     Ok(StartReport {
         session: runtime.session.clone(),
         created,
@@ -390,7 +406,28 @@ pub fn start(
 }
 
 /// Said when marks are not kept because nobody knows yet which inputs are hidden.
-pub(crate) const MARKS_DROPPED: &str = "The policy hides some of the recorded inputs, and the first final check chooses which. The marks (vary) were not kept for ata diff; run ata gate, then add the marked inputs again.";
+pub(crate) const MARKS_DROPPED: &str = "The policy hides some of the recorded inputs, and the first final check chooses which. The marks (vary) were not kept for ata diff; run ata --final, then add the marked inputs again.";
+
+/// The command that goes on after `ata recover`.
+pub fn after_recover(runtime: &mut Runtime) -> Result<String, ApiError> {
+    let store = store_for(runtime.root.clone(), &runtime.config);
+    let has_no_pool = runtime.is_generated() && has_empty_pool(&store)?;
+    Ok(match has_no_pool {
+        true => GIVE_INPUTS,
+        false => "ata start --again",
+    }
+    .into())
+}
+
+/// The command that records the first inputs of a manifest that ATA wrote.
+pub(crate) const GIVE_INPUTS: &str = "ata start --inputs FILE";
+
+/// Whether the pinned pool of a manifest that ATA wrote is empty. `ata start --old/--new` always
+/// pins an empty one; otherwise a person wrote the manifest and gave it with `--manifest`.
+fn has_empty_pool(store: &FsStore) -> Result<bool, ApiError> {
+    let pool = active_snapshot_file_bytes(store, "inputs.jsonl")?;
+    Ok(pool.is_some_and(|bytes| bytes.is_empty()))
+}
 
 pub(crate) fn nothing_set_up() -> ApiError {
     ApiError {
@@ -483,7 +520,7 @@ fn require_ours<'a>(
                 let there = fs::read_to_string(&path).map_err(|err| failed(&path, err))?;
                 let is_ours = there == text
                     || name == MANIFEST
-                        && parse_strict(&there).is_ok_and(|there| there == plan.manifest);
+                        && parse_strict(&there).is_ok_and(|there| plan.is_written_as(there));
                 if !is_ours {
                     return Err(other(name));
                 }
@@ -577,14 +614,10 @@ fn update_generated_setup(
     if !runtime.is_generated() {
         return Err(not_generated());
     }
-    // `ata start --old/--new` always pins an empty `ata/inputs.jsonl` pool; a non-empty pool means
-    // the manifest was user-authored and initialized with `--manifest`.
-    let pool_empty =
-        active_snapshot_file_bytes(store, "inputs.jsonl")?.is_some_and(|bytes| bytes.is_empty());
-    if !pool_empty {
+    if !has_empty_pool(store)? {
         return Err(not_generated());
     }
-    let plan = Plan::new(root, commands)?;
+    let mut plan = Plan::new(root, commands)?;
     if let Some(name) = plan
         .pass_env
         .iter()
@@ -613,7 +646,9 @@ fn update_generated_setup(
         )));
     }
     let pinned = active_snapshot_manifest(store)?;
-    if pinned.as_ref() == Some(&plan.manifest) {
+    plan.keep_note(pinned.as_ref());
+    // A copy pinned before a recovery is pinned again, so that the trusted history names it.
+    if pinned.as_ref() == Some(&plan.manifest) && active_snapshot_is_trusted(store)? {
         return Ok((runtime, false));
     }
 
@@ -1172,7 +1207,8 @@ impl Runtime {
         if inputs.scenarios.is_empty() {
             if !new.is_empty() {
                 let request = RecordRequest { units: Some(new) };
-                run.response = self.kernel.record(request)?;
+                let response = self.kernel.record(request);
+                run.response = response.map_err(|err| self.shown_error(err))?;
             }
         } else {
             let request = AddInputsRequest {
@@ -1181,20 +1217,8 @@ impl Runtime {
                     scenarios: inputs.scenarios.clone(),
                 }],
             };
-            let response = self.kernel.add_inputs(request);
-            let response = response.map_err(|err| inputs.explained(err))?;
-            for entry in response.units {
-                if entry.added == 0 {
-                    run.response.unchanged.push(entry.unit);
-                    continue;
-                }
-                run.response.recorded.push(RecordedUnit {
-                    unit: entry.unit,
-                    baseline_digest: entry.baseline_digest,
-                    added: Some(entry.added),
-                    proposal: None,
-                });
-            }
+            let response = self.kernel.record_inputs(request);
+            run.response = response.map_err(|err| inputs.explained(err))?;
         }
         let after =
             self.sync_option_proposals(&supported, saved, explicit, trial_files, is_generated)?;
@@ -1282,8 +1306,25 @@ impl Runtime {
         }
         let missing = |entry: &&StatusEntry| entry.status == UnitStatus::Discovered;
         if let Some(entry) = units.iter().find(missing) {
+            let mut waiting = entry.decisions.undecided.iter().rev();
+            if let Some(first) = waiting.find(|waiting| waiting.action == Action::ReRecord) {
+                return Ok(format!(
+                    "decide proposal {} with ata decide, then run ata start --again",
+                    first.proposal
+                ));
+            }
             return Ok(match is_generated {
-                true => "ata start --inputs FILE".into(),
+                true => GIVE_INPUTS.into(),
+                false if entry.decisions.recovered.is_some() => {
+                    let pin = match self.session.is_snapshotted() {
+                        true => ", let a person run ata snapshot in a terminal",
+                        false => "",
+                    };
+                    format!(
+                        "put the inputs of {} in its scenario pool{pin}, then run ata start --again",
+                        entry.unit
+                    )
+                }
                 false => format!("ata add FILE --part {}", entry.unit),
             });
         }
@@ -1301,7 +1342,7 @@ impl Runtime {
             )
         };
         Ok(if units.iter().all(is_done) {
-            "ata gate".into()
+            "ata --final".into()
         } else {
             let compare = if is_generated {
                 "ata diff"

@@ -250,7 +250,7 @@ impl Kernel {
         };
         let baseline = match ctx.active_baseline(unit)? {
             Some(baseline) => Some(baseline),
-            None if ctx.ledger.untrusted_record(unit).is_some() => {
+            None if ctx.awaits_recovery(unit) => {
                 return Err(unauthenticated_history());
             }
             None if ctx.history.recovery.is_some() => {

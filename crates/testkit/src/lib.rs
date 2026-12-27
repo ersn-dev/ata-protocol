@@ -3,6 +3,7 @@
 //! - `ata_bin` / `mcp_bin`: locate the CLI and MCP binaries.
 //! - `install_test_tool`: install a small tool into a project.
 //! - `fake_project`: build a temporary project with an original Python program.
+//! - `run_in_terminal`: run a command as a person in a terminal does.
 //! - `bin/ata-inc-fixture`: prepares the `inc` fixture project and its tool outside the tests.
 
 use std::path::{Path, PathBuf};
@@ -85,6 +86,50 @@ pub fn fake_project(program: &str) -> tempfile::TempDir {
     fs::create_dir(project.path().join("src")).unwrap();
     fs::write(project.path().join("src/subject.py"), program).unwrap();
     project
+}
+
+/// Run `command` with stdin, stdout and stderr on one terminal, with `typed` as what the person
+/// types, line by line. The terminal shows everything on one screen, so the answer has it all in
+/// `stdout`, what was typed included, with plain line ends.
+/// Panics if Python cannot be started.
+#[cfg(unix)]
+pub fn run_in_terminal(command: &Command, typed: &str) -> std::process::Output {
+    const SCRIPT: &str = r#"
+import errno, os, pty, subprocess, sys
+master, slave = pty.openpty()
+proc = subprocess.Popen(sys.argv[2:], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+os.close(slave)
+os.write(master, sys.argv[1].encode())
+chunks = []
+while True:
+    try:
+        data = os.read(master, 4096)
+    except OSError as err:
+        if err.errno == errno.EIO:
+            break
+        raise
+    if not data:
+        break
+    chunks.append(data)
+os.close(master)
+code = proc.wait()
+sys.stdout.buffer.write(b"".join(chunks).replace(b"\r\n", b"\n"))
+sys.stdout.flush()
+sys.exit(code)
+"#;
+    let mut python = Command::new("python3");
+    python.args(["-c", SCRIPT, typed]);
+    python.arg(command.get_program()).args(command.get_args());
+    if let Some(directory) = command.get_current_dir() {
+        python.current_dir(directory);
+    }
+    for (name, value) in command.get_envs() {
+        match value {
+            Some(value) => python.env(name, value),
+            None => python.env_remove(name),
+        };
+    }
+    python.output().expect("run a command in a terminal")
 }
 
 fn build_workspace_bin(package: &str, bin: &str) -> PathBuf {

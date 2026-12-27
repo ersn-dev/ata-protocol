@@ -31,6 +31,8 @@ pub(super) const SOURCE: &str = "old";
 pub(super) const NAME: &str = "migration";
 /// What the driver observes of every run.
 pub(super) const OBSERVED: [&str; 4] = ["stdout", "stderr", "exit_code", "changed_files"];
+/// The member that a person may add to a manifest written here.
+const NOTE: &str = "note";
 /// Caches that a program makes by itself. Folders such as `node_modules` are not here: what is
 /// left out is not copied, and programs need them.
 const CACHES: [&str; 4] = ["__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache"];
@@ -173,6 +175,21 @@ impl Plan {
         })
     }
 
+    /// Take over the note that the author of the `pinned` manifest wrote for the agent.
+    pub(super) fn keep_note(&mut self, pinned: Option<&Json>) {
+        if let Some(note) = pinned.and_then(|manifest| manifest.get(NOTE)) {
+            self.manifest[NOTE] = note.clone();
+        }
+    }
+
+    /// Whether `there` is what ATA writes for these commands, whatever its note says.
+    pub(super) fn is_written_as(&self, mut there: Json) -> bool {
+        if let Some(members) = there.as_object_mut() {
+            members.remove(NOTE);
+        }
+        there == self.manifest
+    }
+
     /// The options that say something else than the manifest `saved` in the project.
     pub(super) fn differences(&self, saved: &Json) -> Vec<&'static str> {
         const OPTIONS: [(&str, &str); 7] = [
@@ -187,7 +204,7 @@ impl Plan {
                 "/sources/old/driver/slots/timeout_seconds",
             ),
         ];
-        if self.manifest == *saved {
+        if self.is_written_as(saved.clone()) {
             return Vec::new();
         }
         let options = OPTIONS.iter();
@@ -203,8 +220,8 @@ impl Plan {
 }
 
 /// Whether `manifest` strictly matches the exact grammar that `ata start --old ... --new ...`
-/// generates: no checkers, target policies, source overrides, custom drivers/operations, extra
-/// members, or `x-` extensions.
+/// generates, with or without a note: no checkers, target policies, source overrides, custom
+/// drivers/operations, other extra members, or `x-` extensions.
 pub(super) fn is_generated_manifest(manifest: &Json) -> bool {
     let exact_keys = |obj: &Map<String, Json>, expected: &[&str]| {
         obj.len() == expected.len() && expected.iter().all(|key| obj.contains_key(*key))
@@ -212,22 +229,23 @@ pub(super) fn is_generated_manifest(manifest: &Json) -> bool {
     let Some(top) = manifest.as_object() else {
         return false;
     };
-    if !exact_keys(
-        top,
-        &[
-            "schema",
-            "name",
-            "version",
-            "operations",
-            "sources",
-            "targets",
-            "files",
-            "original_files",
-            "shared_files",
-            "ignored_names",
-            "scenario_pools",
-        ],
-    ) {
+    const MEMBERS: [&str; 11] = [
+        "schema",
+        "name",
+        "version",
+        "operations",
+        "sources",
+        "targets",
+        "files",
+        "original_files",
+        "shared_files",
+        "ignored_names",
+        "scenario_pools",
+    ];
+    let has_note = top.get(NOTE).is_some_and(Json::is_string);
+    if top.len() != MEMBERS.len() + usize::from(has_note)
+        || !MEMBERS.iter().all(|member| top.contains_key(*member))
+    {
         return false;
     }
     if top["schema"] != json!("urn:ata-protocol:schema:manifest:0")
@@ -924,6 +942,18 @@ mod tests {
         }
         let message = slots(Some("./build.sh"), "port/app").unwrap_err().message;
         assert!(message.contains("sh build.sh"), "{message}");
+    }
+
+    #[test]
+    fn a_note_keeps_a_manifest_generated() {
+        let (_project, root) = project();
+        let plan = Plan::new(&root, &commands("rustc src/old.rs", "rustc port/new.rs")).unwrap();
+        let mut noted = plan.manifest.clone();
+        noted["note"] = json!("Keep the exit codes.");
+        assert!(is_generated_manifest(&noted));
+        assert_eq!(plan.differences(&noted), Vec::<&str>::new());
+        noted["note"] = json!(1);
+        assert!(!is_generated_manifest(&noted));
     }
 
     #[test]

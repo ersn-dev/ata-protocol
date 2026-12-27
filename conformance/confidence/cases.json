@@ -1,665 +1,454 @@
 {
+  "$comment": "The independence facts of a gate report (verification.md section 6.6). `input` holds what the report says: `sealed_status`, `execution_isolation` and `copy_scan_status` are members of `independence` (`null` when the report has no copy scan), `original_present_paths` are the paths of `original_files` found under `--env separate`, `checkers_source` is `defaults.checkers`, and `checkers` lists the evidence items. `expected` gives the status of each check.",
   "cases": [
     {
-      "name": "no-trusted-gate",
+      "name": "all-held-in-temp-dir",
       "input": {
-        "gate_passed": null,
-        "stale": false,
-        "sealed_status": "not-run",
-        "execution_isolation": {
-          "method": "none",
-          "original_absent_checked": false
-        },
+        "gate_passed": true,
+        "sealed_status": "pass",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
         "original_present_paths": [],
-        "copy_scan_status": "not-run",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
+        "copy_scan_status": "pass",
+        "checkers_source": "none",
+        "checkers": []
       },
       "expected": {
-        "ran_independently": "unknown"
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "pass",
+        "checkers": "not-applicable"
       }
     },
     {
-      "name": "latest-gate-failed",
+      "name": "all-held-in-separate-environment",
+      "input": {
+        "gate_passed": true,
+        "sealed_status": "pass",
+        "execution_isolation": {"method": "separate", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "pass",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "all-held-with-passing-checkers",
+      "input": {
+        "gate_passed": true,
+        "sealed_status": "pass",
+        "execution_isolation": {"method": "separate", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers_source": "mixed",
+        "checkers": [{"kind": "no-original-invocation", "status": "pass"}, {"kind": "x-no-original-invocation", "status": "pass"}]
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "pass",
+        "checkers": "pass"
+      }
+    },
+    {
+      "name": "original-present-in-separate-environment",
       "input": {
         "gate_passed": false,
-        "stale": false,
         "sealed_status": "not-run",
-        "execution_isolation": {
-          "method": "temp-dir",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "unknown"
-      }
-    },
-    {
-      "name": "stale-passing-gate-in-separate",
-      "input": {
-        "gate_passed": true,
-        "stale": true,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "yes"
-      }
-    },
-    {
-      "name": "sealed-layer-failed",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "fail",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "no"
-      }
-    },
-    {
-      "name": "copy-scan-failed",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "fail",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "no"
-      }
-    },
-    {
-      "name": "original-present-in-separate",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
+        "execution_isolation": {"method": "separate", "original_absent_checked": false},
         "original_present_paths": ["src/subject.py"],
         "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
+        "checkers_source": "none",
+        "checkers": []
       },
       "expected": {
-        "ran_independently": "no"
+        "original-left-out": "fail",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "no-original-files-declared",
+      "input": {
+        "gate_passed": true,
+        "sealed_status": "pass",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": false},
+        "original_present_paths": [],
+        "copy_scan_status": "not-applicable",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "not-applicable",
+        "copied-source": "not-applicable",
+        "secret-inputs": "pass",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "no-original-files-declared-in-separate-environment",
+      "input": {
+        "gate_passed": true,
+        "sealed_status": "pass",
+        "execution_isolation": {"method": "separate", "original_absent_checked": false},
+        "original_present_paths": [],
+        "copy_scan_status": "not-applicable",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "not-applicable",
+        "copied-source": "not-applicable",
+        "secret-inputs": "pass",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "no-isolation",
+      "input": {
+        "gate_passed": true,
+        "sealed_status": "pass",
+        "execution_isolation": {"method": "none", "original_absent_checked": false},
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "not-run",
+        "copied-source": "pass",
+        "secret-inputs": "pass",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "copied-source-found",
+      "input": {
+        "gate_passed": false,
+        "sealed_status": "not-run",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "fail",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "fail",
+        "secret-inputs": "not-run",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "copy-scan-turned-off",
+      "input": {
+        "gate_passed": true,
+        "sealed_status": "pass",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "not-run",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "not-run",
+        "secret-inputs": "pass",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "copy-scan-has-nothing-to-scan",
+      "input": {
+        "gate_passed": true,
+        "sealed_status": "pass",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "not-applicable",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "not-applicable",
+        "secret-inputs": "pass",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "copy-scan-missing-from-report",
+      "input": {
+        "gate_passed": false,
+        "sealed_status": "not-run",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": null,
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "not-run",
+        "secret-inputs": "not-run",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "secret-inputs-failed",
+      "input": {
+        "gate_passed": false,
+        "sealed_status": "fail",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "fail",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "secret-inputs-unavailable",
+      "input": {
+        "gate_passed": true,
+        "sealed_status": "unavailable",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "too-few-secret-inputs",
+      "input": {
+        "gate_passed": false,
+        "sealed_status": "unavailable",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "secret-inputs-turned-off",
+      "input": {
+        "gate_passed": true,
+        "sealed_status": "not-run",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "visible-inputs-failed",
+      "input": {
+        "gate_passed": false,
+        "sealed_status": "not-run",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers_source": "none",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "not-applicable"
       }
     },
     {
       "name": "no-original-invocation-checker-failed",
       "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
+        "gate_passed": false,
+        "sealed_status": "not-run",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
         "original_present_paths": [],
         "copy_scan_status": "pass",
-        "checkers": [
-          { "kind": "no-original-invocation", "status": "fail" }
-        ],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
+        "checkers_source": "approved",
+        "checkers": [{"kind": "no-original-invocation", "status": "fail"}]
       },
       "expected": {
-        "ran_independently": "no"
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "fail"
       }
     },
     {
       "name": "x-no-original-invocation-checker-failed",
       "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [
-          { "kind": "x-no-original-invocation", "status": "fail" }
-        ],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "no"
-      }
-    },
-    {
-      "name": "other-checker-failed-with-independent-layers",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [
-          { "kind": "x-lint", "status": "fail" }
-        ],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "yes"
-      }
-    },
-    {
-      "name": "high-separate-all-exact-no-checkers",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "yes"
-      }
-    },
-    {
-      "name": "medium-separate-all-exact-accepted-under-mode",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        },
-        "accepted_under_mode": true
-      },
-      "expected": {
-        "ran_independently": "yes"
-      }
-    },
-    {
-      "name": "high-separate-all-exact-with-passing-checkers",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [
-          { "kind": "no-original-invocation", "status": "pass" },
-          { "kind": "x-no-original-invocation", "status": "pass" }
-        ],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "yes"
-      }
-    },
-    {
-      "name": "medium-temp-dir-all-exact",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "temp-dir",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "yes"
-      }
-    },
-    {
-      "name": "medium-separate-relaxed-messages",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": false,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "yes"
-      }
-    },
-    {
-      "name": "medium-separate-relaxed-key-order",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": false,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "yes"
-      }
-    },
-    {
-      "name": "medium-separate-relaxed-error-native",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": false,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "yes"
-      }
-    },
-    {
-      "name": "medium-separate-contract-relaxations",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": true
-        }
-      },
-      "expected": {
-        "ran_independently": "yes"
-      }
-    },
-    {
-      "name": "medium-separate-checker-not-run",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [
-          { "kind": "x-lint", "status": "not-run" }
-        ],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "yes"
-      }
-    },
-    {
-      "name": "low-sealed-unavailable",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "unavailable",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "unknown"
-      }
-    },
-    {
-      "name": "low-sealed-not-run",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
+        "gate_passed": false,
         "sealed_status": "not-run",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
         "original_present_paths": [],
         "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
+        "checkers_source": "tool",
+        "checkers": [{"kind": "x-no-original-invocation", "status": "fail"}]
       },
       "expected": {
-        "ran_independently": "unknown"
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "fail"
       }
     },
     {
-      "name": "low-copy-scan-not-applicable",
+      "name": "failed-checker-counts-before-one-that-passed",
       "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "not-applicable",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "unknown"
-      }
-    },
-    {
-      "name": "low-copy-scan-not-run",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "not-run",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "unknown"
-      }
-    },
-    {
-      "name": "low-original-absent-not-checked",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": false
-        },
+        "gate_passed": false,
+        "sealed_status": "not-run",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
         "original_present_paths": [],
         "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
+        "checkers_source": "mixed",
+        "checkers": [{"kind": "no-original-invocation", "status": "pass"}, {"kind": "x-no-original-invocation", "status": "fail"}]
       },
       "expected": {
-        "ran_independently": "unknown"
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "fail"
       }
     },
     {
-      "name": "low-execution-isolation-none",
+      "name": "failed-checker-counts-before-one-without-a-result",
       "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "none",
-          "original_absent_checked": false
-        },
+        "gate_passed": false,
+        "sealed_status": "not-run",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
         "original_present_paths": [],
         "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
+        "checkers_source": "mixed",
+        "checkers": [{"kind": "no-original-invocation", "status": "not-run"}, {"kind": "x-no-original-invocation", "status": "fail"}]
       },
       "expected": {
-        "ran_independently": "unknown"
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "fail"
       }
     },
     {
-      "name": "low-tool-not-snapshotted",
+      "name": "checker-without-a-result-counts-before-one-that-passed",
       "input": {
-        "gate_passed": true,
-        "stale": false,
-        "tool_snapshotted": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
+        "gate_passed": false,
+        "sealed_status": "not-run",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
         "original_present_paths": [],
         "copy_scan_status": "pass",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
+        "checkers_source": "mixed",
+        "checkers": [{"kind": "no-original-invocation", "status": "pass"}, {"kind": "x-no-original-invocation", "status": "not-run"}]
       },
       "expected": {
-        "ran_independently": "unknown"
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "not-run"
       }
     },
     {
-      "name": "tool-not-snapshotted-copy-scan-failed",
+      "name": "other-checker-failed",
+      "input": {
+        "gate_passed": false,
+        "sealed_status": "not-run",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers_source": "tool",
+        "checkers": [{"kind": "x-lint", "status": "fail"}]
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "not-run"
+      }
+    },
+    {
+      "name": "other-checker-passed",
       "input": {
         "gate_passed": true,
-        "stale": false,
-        "tool_snapshotted": false,
         "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "separate",
-          "original_absent_checked": true
-        },
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers_source": "tool",
+        "checkers": [{"kind": "x-lint", "status": "pass"}]
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "pass",
+        "checkers": "not-applicable"
+      }
+    },
+    {
+      "name": "checkers-not-reached",
+      "input": {
+        "gate_passed": false,
+        "sealed_status": "not-run",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
+        "original_present_paths": [],
+        "copy_scan_status": "pass",
+        "checkers_source": "tool",
+        "checkers": []
+      },
+      "expected": {
+        "original-left-out": "pass",
+        "copied-source": "pass",
+        "secret-inputs": "not-run",
+        "checkers": "not-run"
+      }
+    },
+    {
+      "name": "several-checks-failed",
+      "input": {
+        "gate_passed": false,
+        "sealed_status": "not-run",
+        "execution_isolation": {"method": "temp-dir", "original_absent_checked": true},
         "original_present_paths": [],
         "copy_scan_status": "fail",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
+        "checkers_source": "tool",
+        "checkers": [{"kind": "x-no-original-invocation", "status": "fail"}]
       },
       "expected": {
-        "ran_independently": "no"
-      }
-    },
-    {
-      "name": "low-copy-scan-disabled-temp-dir",
-      "input": {
-        "gate_passed": true,
-        "stale": false,
-        "sealed_status": "pass",
-        "execution_isolation": {
-          "method": "temp-dir",
-          "original_absent_checked": true
-        },
-        "original_present_paths": [],
-        "copy_scan_status": "not-run",
-        "checkers": [],
-        "comparison": {
-          "key_order": true,
-          "messages": true,
-          "error_native": true,
-          "has_contract_relaxations": false
-        }
-      },
-      "expected": {
-        "ran_independently": "unknown"
+        "original-left-out": "pass",
+        "copied-source": "fail",
+        "secret-inputs": "not-run",
+        "checkers": "fail"
       }
     }
   ]

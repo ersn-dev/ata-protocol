@@ -9,6 +9,8 @@
 mod agent;
 mod decisions;
 mod gate;
+mod hidden_view;
+mod latest;
 mod ledger;
 mod plan;
 mod record;

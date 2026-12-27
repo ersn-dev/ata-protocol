@@ -8,7 +8,11 @@ use std::{
     io::{self, BufRead, Write},
 };
 
-use ata_runtime::Runtime;
+use ata_runtime::{
+    Runtime,
+    example::{CoveredDifferences, CoveredExample, SeenBy},
+    inputs::InputBody,
+};
 use ata_types::{
     api::{
         ApiError, DecideRequest, DecideResponse, ErrorCode, ProposalRequest, ProposalResponse,
@@ -20,6 +24,7 @@ use ata_types::{
 };
 
 use crate::{
+    commands::diff::describe,
     invalid_request, io_failure,
     output::{mode_meaning, mode_name, printable, write_review},
 };
@@ -35,6 +40,8 @@ struct Card {
     entry: Option<UndecidedProposal>,
     /// Waiting proposals that approving this one drops, in the walk only.
     older: Vec<String>,
+    /// What the latest check saw of the differences that a contract proposal would accept.
+    covered: Option<CoveredDifferences>,
 }
 
 /// What the user chose for one proposal of the walk.
@@ -64,11 +71,13 @@ pub(crate) fn one(
         .waiting_proposals()?
         .into_iter()
         .find(|entry| entry.proposal == proposal);
+    let covered = runtime.covered_differences(&proposal)?;
     let reviewed = runtime.api().proposal(ProposalRequest { proposal })?;
     let card = Card {
         reviewed,
         entry,
         older: Vec::new(),
+        covered,
     };
     confirm_one(input, prompt, &card, approve)?;
     decide(runtime.api(), card, approve)
@@ -120,6 +129,7 @@ pub(crate) fn walk(
         }
         let id = card.reviewed.proposal.id.clone();
         seen.insert(id.clone());
+        card.covered = runtime.covered_differences(&id)?;
         let approve = match ask(input, prompt, &card, (seen.len(), total)).map_err(io_failure)? {
             None => break,
             Some(Choice::Leave) => continue,
@@ -157,6 +167,7 @@ fn read_card(runtime: &mut Runtime, entry: &UndecidedProposal) -> Result<Card, A
         reviewed: runtime.api().proposal(ProposalRequest { proposal })?,
         entry: Some(entry.clone()),
         older: Vec::new(),
+        covered: None,
     })
 }
 
@@ -385,6 +396,89 @@ fn write_expected(
     Ok(())
 }
 
+/// The input of an example, then what was there before and what the new program gave.
+fn write_example(out: &mut impl Write, example: &CoveredExample) -> io::Result<()> {
+    match &example.input {
+        InputBody::Program(input) => {
+            writeln!(out, "    Input: {}", printable(&describe(input)))?;
+        }
+        InputBody::Scenario(body) => {
+            let input = input_of(&body.to_string());
+            writeln!(out, "    Input: {}", printable(&cut(&input)))?;
+        }
+    }
+    let difference = &example.difference;
+    let old = if example.required {
+        "Required now"
+    } else {
+        "Old"
+    };
+    for (name, value) in [(old, &difference.expected), ("New", &difference.actual)] {
+        let text = value.as_ref().map_or("(nothing)", |value| &value.text);
+        writeln!(
+            out,
+            "    {name} {}: {}",
+            printable(&difference.location),
+            printable(text)
+        )?;
+    }
+    Ok(())
+}
+
+/// What the latest check saw of the differences that the proposal would accept, so that the
+/// person need not rely on the reason.
+fn write_covered(out: &mut impl Write, covered: &CoveredDifferences) -> io::Result<()> {
+    if covered.rules.is_empty() && covered.relaxed.is_empty() {
+        return Ok(());
+    }
+    let seen = covered.seen_by != SeenBy::NoCheck && !covered.withheld;
+    let note = match covered.seen_by {
+        SeenBy::NoCheck => {
+            "No final check has run yet, so there is no example. `ata --final` runs one."
+        }
+        _ if covered.withheld => {
+            "The inputs are withheld until a final check chooses the hidden ones, so there is no example. `ata --final` runs one."
+        }
+        SeenBy::CurrentCheck => "Seen by the last final check. Hidden inputs are not counted.",
+        SeenBy::OlderCheck => {
+            "Seen by a final check from before the last change; `ata --final` checks the present state. Hidden inputs are not counted."
+        }
+        SeenBy::MaybeOlderCheck => {
+            "Seen by the last final check. ATA builds nothing here, so it cannot tell whether the new program changed since; `ata --final` can. Hidden inputs are not counted."
+        }
+    };
+    writeln!(out, "  {note}")?;
+    for rule in &covered.rules {
+        write!(
+            out,
+            "  Rule {:?} covers {}",
+            rule.rule,
+            printable(&rule.location)
+        )?;
+        match rule.inputs {
+            _ if !seen => writeln!(out)?,
+            0 => writeln!(out, ": no difference seen there")?,
+            1 => writeln!(out, ": a difference on 1 input")?,
+            inputs => writeln!(out, ": a difference on {inputs} inputs")?,
+        }
+        if let Some(example) = &rule.example {
+            write_example(out, example)?;
+        }
+    }
+    for relaxed in &covered.relaxed {
+        writeln!(out, "  No longer compared: {}", relaxed.setting)?;
+        match &relaxed.example {
+            Some(example) => write_example(out, example)?,
+            None if seen => writeln!(
+                out,
+                "    The report cannot show this for each input, so there is no example."
+            )?,
+            None => {}
+        }
+    }
+    Ok(())
+}
+
 /// What a person needs to decide: the request, its reason, what changes, and every line of the
 /// review that says something gets looser or is lost.
 fn write_short(
@@ -406,7 +500,12 @@ fn write_short(
         None => write!(out, "{}", proposal.id)?,
     }
     writeln!(out, ": {request} in {:?}", proposal.unit)?;
-    writeln!(out, "  Reason given: {:?}", proposal.reason)?;
+    // The kernel words the reason of a replacement itself.
+    let label = match proposal.action {
+        Action::ReRecord => "Reason given",
+        _ => "Reason given by the proposer, not checked",
+    };
+    writeln!(out, "  {label}: {:?}", proposal.reason)?;
     let changes = card
         .entry
         .as_ref()
@@ -459,6 +558,9 @@ fn write_short(
         }
         writeln!(out)?;
     }
+    if let Some(covered) = &card.covered {
+        write_covered(out, covered)?;
+    }
     if let Some(rejected) = card
         .entry
         .as_ref()
@@ -493,20 +595,19 @@ pub(crate) fn set_mode(
 ) -> Result<(SetModeResponse, Vec<ProposalResponse>), ApiError> {
     let current = runtime.decision_mode()?;
     let mut waiting = runtime.waiting_proposals()?;
-    let cards: Vec<_> = runtime
-        .would_accept(mode)?
-        .into_iter()
-        .map(|reviewed| {
-            let id = &reviewed.proposal.id;
-            let index = waiting.iter().position(|entry| entry.proposal == *id);
-            let entry = index.map(|index| waiting.swap_remove(index));
-            Card {
-                reviewed,
-                entry,
-                older: Vec::new(),
-            }
-        })
-        .collect();
+    let mut cards = Vec::new();
+    for reviewed in runtime.would_accept(mode)? {
+        let id = &reviewed.proposal.id;
+        let index = waiting.iter().position(|entry| entry.proposal == *id);
+        let entry = index.map(|index| waiting.swap_remove(index));
+        let covered = runtime.covered_differences(id)?;
+        cards.push(Card {
+            reviewed,
+            entry,
+            older: Vec::new(),
+            covered,
+        });
+    }
     confirm_mode(input, prompt, current, mode, &cards)?;
     let response = runtime.api().set_mode(SetModeRequest { mode })?;
     Ok((
@@ -590,6 +691,7 @@ mod tests {
                 rejected_before: rejected.map(str::to_owned),
             }),
             older: Vec::new(),
+            covered: None,
         }
     }
 
@@ -661,7 +763,7 @@ mod tests {
         let short = shown(screen);
         for part in [
             "Proposal 1 of 2 (p-2): accept a difference in \"calc\"\n",
-            "Reason given: \"the new result is intended\"",
+            "Reason given by the proposer, not checked: \"the new result is intended\"",
             "What changes: relaxed: error messages are no longer compared",
             "warning: rule \"r\" excludes a whole point",
             "widened: rule \"r\" now selects an ancestor",

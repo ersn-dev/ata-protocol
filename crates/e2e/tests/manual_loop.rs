@@ -11,6 +11,7 @@ use std::{
     process::{Command, Output},
 };
 
+use ata_runtime::{Runtime, RuntimeConfig};
 use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
 use ata_types::{
     api::{DecideRequest, ProposalRequest},
@@ -53,7 +54,7 @@ impl Fixture {
         command
             .current_dir(self.root())
             .env("ATA_TOOL_PATH", &self.tool_dir)
-            .env("XDG_DATA_HOME", self.config.path());
+            .env("ATA_AUTHORITY_DIR", self.config.path().join("authority"));
         command
     }
 
@@ -407,19 +408,15 @@ fn checkers_command_lists_empty_and_declared_checkers() {
     let still_empty = fixture.json(&["show", "checkers"], 0);
     assert_eq!(still_empty["checkers"].as_array().unwrap().len(), 0);
 
-    let replaced = fixture.json(&["snapshot"], 0);
-    assert!(
-        replaced["replaces"]
-            .as_str()
-            .unwrap()
-            .starts_with("sha256:")
-    );
-    assert!(
-        replaced["snapshot_digest"]
-            .as_str()
-            .unwrap()
-            .starts_with("sha256:")
-    );
+    let config = RuntimeConfig {
+        tool_roots: vec![fixture.tool_dir.clone()],
+        allow_direct: true,
+        authority_dir: Some(fixture.config.path().join("authority")),
+        ..RuntimeConfig::default()
+    };
+    let replaced = Runtime::replace_snapshot(fixture.root().to_owned(), config).unwrap();
+    assert!(replaced.replaces.starts_with("sha256:"));
+    assert!(replaced.snapshot_digest.starts_with("sha256:"));
 
     let json = fixture.json(&["show", "checkers"], 0);
     let checkers = json["checkers"].as_array().unwrap();

@@ -1527,9 +1527,171 @@ fn a_recovered_unit_with_an_empty_pool_is_told_to_fill_the_pool_file() {
     assert_eq!(h.record().without_inputs, [UNIT]);
     refused(
         h.add(&[1]),
-        &["put them in the pool file, then run `record`"],
+        &[
+            "`ata start --inputs FILE`",
+            "put the inputs in the pool file, then run `record`",
+        ],
     );
     h.pool.borrow_mut().push(scenario(1));
     replace(&h);
     assert_eq!(h.add(&[2]).unwrap().added, 1);
+}
+
+/// A unit without a pool whose history lost its trust.
+fn untrusted(inputs: &[i64]) -> Calc {
+    let h = Calc::discovered(&[]);
+    for &n in inputs {
+        h.returns(n, n * 10);
+    }
+    h.add(inputs).unwrap();
+    h.gate();
+    h.store.0.borrow_mut().log.pop();
+    h
+}
+
+/// The same after the user recovered it.
+fn recovered(inputs: &[i64]) -> Calc {
+    let h = untrusted(inputs);
+    h.kernel().recover().unwrap();
+    h.kernel().discover().unwrap();
+    h
+}
+
+/// Record given inputs as an agent.
+fn give(h: &Calc, inputs: &[i64]) -> Result<RecordResponse, ApiError> {
+    h.agent_kernel().record_inputs(AddInputsRequest {
+        units: vec![UnitInputs {
+            unit: UNIT.into(),
+            scenarios: inputs.iter().map(|&n| scenario(n)).collect(),
+        }],
+    })
+}
+
+#[test]
+fn given_inputs_after_a_recovery_have_no_effect_until_the_user_approves_them() {
+    let h = recovered(&[1, 2, 3]);
+    let response = give(&h, &[1, 2, 2]).unwrap();
+    assert!(response.recorded.is_empty() && response.unchanged.is_empty());
+    let [pending] = &response.pending[..] else {
+        panic!("{response:?}");
+    };
+    for needle in [
+        "after recovery",
+        "from 2 given inputs",
+        "knows them",
+        "1 known input would no longer be compared",
+    ] {
+        assert!(pending.reason.contains(needle), "{}", pending.reason);
+    }
+    let review = h.review(&pending.proposal).review.join("\n");
+    assert!(
+        review.contains(&format!("lost: input {}", id(3))),
+        "{review}"
+    );
+    assert_eq!(h.status().status, UnitStatus::Discovered);
+    let shown = h.agent_kernel().agent_inputs(unit()).unwrap();
+    assert!(shown.scenarios.is_empty() && !shown.undrawn);
+    assert!(!h.gate().passed);
+    // The same inputs open no second proposal, and an addition does not go around it.
+    assert_eq!(
+        give(&h, &[1, 2]).unwrap().pending[0].proposal,
+        pending.proposal
+    );
+    refused(h.add(&[1]), &["needs the user's approval"]);
+
+    // Approved, the same request publishes it and adds what is new since then.
+    h.decide(&pending.proposal, true).unwrap();
+    let published = give(&h, &[1, 2, 3]).unwrap();
+    assert!(published.pending.is_empty() && published.unchanged.is_empty());
+    let recorded: Vec<_> = published
+        .recorded
+        .iter()
+        .map(|entry| (entry.proposal.as_deref(), entry.added))
+        .collect();
+    assert_eq!(
+        recorded,
+        [(Some(pending.proposal.as_str()), None), (None, Some(1))]
+    );
+    assert_eq!(h.baseline(), [1, 2, 3].map(id));
+    assert!(h.gate().passed);
+    assert_eq!(give(&h, &[2]).unwrap().unchanged, [UNIT]);
+}
+
+#[test]
+fn a_rejected_first_recording_is_not_published_and_no_mode_accepts_the_next() {
+    let h = recovered(&[1]);
+    let first = give(&h, &[1]).unwrap().pending.remove(0);
+    h.decide(&first.proposal, false).unwrap();
+    assert!(h.record().recorded.is_empty());
+    let mode = ata_types::decisions::DecisionMode::Skip;
+    h.kernel().set_mode(SetModeRequest { mode }).unwrap();
+    let second = give(&h, &[1]).unwrap().pending.remove(0);
+    assert_ne!(second.proposal, first.proposal);
+    assert_eq!(second.rejected_before, Some(first.proposal));
+    assert_eq!(h.status().status, UnitStatus::Discovered);
+}
+
+#[test]
+fn only_a_mode_set_after_the_recovery_takes_the_first_recording_at_once() {
+    use ata_types::decisions::DecisionMode;
+    let set = |h: &Calc, mode| drop(h.kernel().set_mode(SetModeRequest { mode }).unwrap());
+    // The mode from before the recovery is no longer in force.
+    let h = Calc::discovered(&[]);
+    h.returns(1, 10);
+    set(&h, DecisionMode::Skip);
+    h.add(&[1]).unwrap();
+    h.gate();
+    h.store.0.borrow_mut().log.pop();
+    h.kernel().recover().unwrap();
+    h.kernel().discover().unwrap();
+    assert_eq!(give(&h, &[1]).unwrap().pending.len(), 1);
+    // `auto` does not cover a recording.
+    set(&h, DecisionMode::Auto);
+    assert_eq!(give(&h, &[1]).unwrap().pending.len(), 1);
+
+    let h = recovered(&[1]);
+    set(&h, DecisionMode::Skip);
+    let response = give(&h, &[1]).unwrap();
+    assert!(response.recorded[0].proposal.is_some());
+    assert_eq!(h.baseline(), [id(1)]);
+}
+
+#[test]
+fn an_unstable_given_input_after_a_recovery_stages_nothing() {
+    let h = recovered(&[1, 2]);
+    h.unstable.borrow_mut().insert(id(2));
+    let events = h.events().len();
+    refused(give(&h, &[1, 2]), &["different results", &id(2)]);
+    refused(give(&h, &[]), &["names no input"]);
+    // A pool of its own is recorded first, so that nobody chooses around it.
+    h.pool.borrow_mut().push(scenario(1));
+    refused(give(&h, &[1]), &["run `record` first"]);
+    assert_eq!(h.events().len(), events);
+}
+
+#[test]
+fn a_unit_asks_for_a_recovery_only_until_there_was_one() {
+    let agent = |h: &Calc| {
+        let mut kernel = h.agent_kernel();
+        let state = kernel.agent_status(StatusRequest { unit: None });
+        state.unwrap().remove(0)
+    };
+    let h = untrusted(&[1]);
+    let old = "historical baseline is unauthenticated";
+    assert!(h.status().reasons.contains(&old.to_owned()));
+    assert_eq!(agent(&h).next_command.as_deref(), Some("ata recover"));
+    let inputs = h.agent_kernel().agent_inputs(unit()).unwrap_err();
+    assert_eq!(inputs.code, ErrorCode::UnauthenticatedHistory);
+
+    h.kernel().recover().unwrap();
+    h.kernel().discover().unwrap();
+    assert_eq!(h.status().reasons, ["no trusted baseline"]);
+    let state = agent(&h);
+    assert!(!state.requires_human && state.next_command.is_none());
+    let at_rest = h.kernel().units_at_rest(StatusRequest { unit: None });
+    let at_rest = at_rest.unwrap().remove(0);
+    assert!(!at_rest.recorded && at_rest.problems.is_empty());
+    let gate = h.gate();
+    assert!(!gate.passed);
+    assert_eq!(gate.reasons, ["no trusted baseline for this unit"]);
 }

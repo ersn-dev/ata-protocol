@@ -1,5 +1,5 @@
 //! Working files in `.ata/work`: what `ata diff` remembers between runs. They are notes and no
-//! evidence; nothing that verifies reads them.
+//! evidence: no gate or comparison reads them, and what shows them says that nothing protects them.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -211,6 +211,119 @@ pub fn write_last(store: &FsStore, answer: &Json) -> Result<(), ApiError> {
     write(store, LAST, answer)
 }
 
+/// The last answer of `ata diff`, as [`write_last`] kept it. Anyone can change the file, so it is a
+/// working result and no evidence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastDiff {
+    /// When it ended.
+    pub at: String,
+    /// The unit that was compared.
+    pub part: String,
+    /// What came out.
+    pub result: LastResult,
+}
+
+/// What the last `ata diff` found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LastResult {
+    /// The programs were compared.
+    Compared {
+        /// How many inputs ran, made and generated ones included.
+        inputs: u64,
+        /// On how many of them both programs did the same.
+        same: u64,
+        /// On how many they differed.
+        different: u64,
+        /// How many could not be compared.
+        not_checked: u64,
+        /// The first group of differences.
+        first: Option<FirstDifference>,
+    },
+    /// Nothing was compared, for this reason.
+    Stopped(String),
+}
+
+/// The first group of differences of the last `ata diff`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstDifference {
+    /// On how many inputs it was seen.
+    pub count: u64,
+    /// What differs, such as `stdout`.
+    pub differs: Vec<String>,
+    /// The smallest input, as a line that `ata add` takes. A policy that came later may hide it, so
+    /// it is not for display when the policy hides inputs.
+    pub input: Json,
+}
+
+impl LastDiff {
+    /// The last answer that was kept. `None` when there is none that can be read: a damaged note
+    /// must not stop a command that only shows it.
+    pub fn read(store: &FsStore) -> Option<Self> {
+        let text = store.read_work(LAST).ok()??;
+        Self::from_json(&parse_strict(&text).ok()?)
+    }
+
+    fn from_json(json: &Json) -> Option<Self> {
+        let result = match (json.get("result"), json.get("error")) {
+            (Some(result), None) => {
+                let first = result["groups"].as_array()?.first().map(|group| {
+                    Some(FirstDifference {
+                        count: group["count"].as_u64()?,
+                        differs: strings(&group["differs"])?,
+                        input: group["example"]["input"].clone(),
+                    })
+                });
+                LastResult::Compared {
+                    inputs: result["inputs"].as_u64()?,
+                    same: result["same"].as_u64()?,
+                    different: result["different"].as_u64()?,
+                    not_checked: result["not_checked"].as_array()?.len() as u64,
+                    first: match first {
+                        Some(first) => Some(first?),
+                        None => None,
+                    },
+                }
+            }
+            (None, Some(error)) => LastResult::Stopped(error["message"].as_str()?.to_owned()),
+            _ => return None,
+        };
+        Some(Self {
+            at: json["at"].as_str()?.to_owned(),
+            part: json["part"].as_str()?.to_owned(),
+            result,
+        })
+    }
+
+    /// Encode it for an answer; only the counts with `counts_only`.
+    pub(crate) fn to_json(&self, counts_only: bool) -> Json {
+        let mut value = json!({ "at": self.at, "protected": false });
+        match &self.result {
+            LastResult::Compared {
+                inputs,
+                same,
+                different,
+                not_checked,
+                first,
+            } => {
+                value["inputs"] = json!(inputs);
+                value["same"] = json!(same);
+                value["different"] = json!(different);
+                value["not_checked"] = json!(not_checked);
+                if let Some(first) = first.as_ref().filter(|_| !counts_only) {
+                    value["first"] = json!({
+                        "count": first.count,
+                        "differs": first.differs,
+                        "input": first.input,
+                    });
+                }
+            }
+            LastResult::Stopped(_) if counts_only => value["stopped"] = json!(true),
+            LastResult::Stopped(reason) => value["stopped"] = json!(reason),
+        }
+        value
+    }
+}
+
 fn write(store: &FsStore, name: &str, json: &Json) -> Result<(), ApiError> {
     let mut text = canonical_json(json).map_err(crate::storage_failure)?;
     text.push('\n');
@@ -230,6 +343,37 @@ fn strings(list: &Json) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_answer_is_read_and_a_damaged_one_is_no_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let store = FsStore::with_key_dir(root.path().to_owned(), root.path().join("keys"));
+        assert_eq!(LastDiff::read(&store), None);
+        let input = json!({"args": ["secret"]});
+        let answer = json!({"at": "t", "part": "main", "result": {
+            "inputs": 5, "same": 3, "different": 1, "not_checked": [{"reason": "late"}],
+            "groups": [{"count": 1, "differs": ["stdout"], "example": {"input": input}}],
+        }});
+        write_last(&store, &answer).unwrap();
+        let last = LastDiff::read(&store).unwrap();
+        assert_eq!((last.at.as_str(), last.part.as_str()), ("t", "main"));
+        let shown = last.to_json(false);
+        assert_eq!(
+            (&shown["different"], &shown["not_checked"]),
+            (&json!(1), &json!(1))
+        );
+        assert_eq!(shown["first"]["input"], input);
+        assert!(!last.to_json(true).to_string().contains("secret"));
+
+        let stopped = json!({"at": "t", "part": "main", "error": {"code": "x", "message": "no"}});
+        write_last(&store, &stopped).unwrap();
+        let last = LastDiff::read(&store).unwrap();
+        assert_eq!(last.result, LastResult::Stopped("no".into()));
+        for damaged in ["{", "{}", r#"{"at":"t","part":"main","result":{}}"#] {
+            store.write_work(LAST, damaged).unwrap();
+            assert_eq!(LastDiff::read(&store), None, "{damaged}");
+        }
+    }
 
     #[test]
     fn what_was_saved_is_read_again() {

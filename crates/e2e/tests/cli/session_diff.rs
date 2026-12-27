@@ -27,22 +27,22 @@ impl Project {
         parse_strict(&self.read(LAST)).unwrap()
     }
 
-    fn message(&self, args: &[&str]) -> String {
+    pub(super) fn message(&self, args: &[&str]) -> String {
         let error = self.ata(args, 2);
         error["message"].as_str().unwrap().to_owned()
     }
 
-    fn shown(&self, args: &[&str]) -> String {
+    pub(super) fn shown(&self, args: &[&str]) -> String {
         let output = self.command(args).output().unwrap();
         String::from_utf8(output.stdout).unwrap() + &String::from_utf8(output.stderr).unwrap()
     }
 
-    fn add(&self, lines: &str) -> Value {
+    pub(super) fn add(&self, lines: &str) -> Value {
         self.write("more.jsonl", lines);
         self.ata(&["add", "more.jsonl"], 0)
     }
 
-    fn config(&self) -> RuntimeConfig {
+    pub(super) fn config(&self) -> RuntimeConfig {
         RuntimeConfig {
             authority_dir: Some(self.config.path().join("authority")),
             ..RuntimeConfig::default()
@@ -218,7 +218,7 @@ fn a_manifest_that_ata_did_not_write_is_sent_to_compare() {
 }
 
 /// A scenario body for one run of the program.
-fn body(argument: &str, stdin: &str) -> String {
+pub(super) fn body(argument: &str, stdin: &str) -> String {
     let mut input = vec![json!(["args", [argument]])];
     if !stdin.is_empty() {
         let data = Data::Bytes(stdin.into());
@@ -474,133 +474,170 @@ fn contains_token(text: &str, word: &str) -> bool {
     false
 }
 
-#[test]
-fn hidden_and_unused_sealed_inputs_are_never_shown() {
-    // A manifest as ATA writes it, with a pool from which inputs can be hidden.
-    let model = Project::new();
-    model.start(&[], 0);
-    let project = Project::new();
-    project.write("ata/ata-tool.json", &model.read("ata/ata-tool.json"));
-    let pool: Vec<_> = (0..4)
-        .map(|n| {
-            let body = body(&format!("70000{n}"), &format!("secret-{n}"));
-            Scenario::from_body(parse_strict(body.trim()).unwrap()).unwrap()
-        })
-        .collect();
-    let lines = pool
-        .iter()
-        .map(|scenario| canonical_json(&scenario.to_json()).unwrap() + "\n");
-    project.write("ata/inputs.jsonl", &lines.collect::<String>());
-    let start = [
-        "start",
-        "--manifest",
-        "ata/ata-tool.json",
-        "--workspace",
-        "port",
-    ];
-    project.ata(&[&start[..], &[]].concat(), 0);
-    // Saves the commands, and marks an input that may be hidden later.
-    let marked = "{\"args\":[{\"vary\":\"700001\"}],\"stdin\":\"secret-1\"}\n";
-    project.write("inputs.jsonl", marked);
-    project.start(&[], 0);
+/// A migration whose policy hides one of four inputs.
+pub(super) struct Hiding {
+    pub(super) project: Project,
+    pool: Vec<Value>,
+}
 
-    let mut runtime = ata_runtime::open(project.folder.path().into(), project.config()).unwrap();
-    let policy = json!({
-        "schema": "urn:ata-protocol:schema:policy:1",
-        "unit": "main",
-        "revision": 1,
-        "hidden_count": 1,
-    });
-    let proposal = runtime
-        .api()
-        .propose_policy(ProposePolicyRequest {
-            unit: "main".into(),
-            policy: canonical_json(&policy).unwrap(),
-            reason: "hide one".into(),
-        })
-        .unwrap()
-        .proposal;
-    runtime
-        .api()
-        .decide(DecideRequest {
-            proposal: proposal.id.clone(),
-            proposal_digest: proposal.digest(),
-            approve: true,
-        })
-        .unwrap();
-    drop(runtime);
+/// The inputs that no answer may show, and what a shown one holds as well.
+pub(super) struct Secrets {
+    hidden: Vec<Value>,
+    shown: Vec<String>,
+    pub(super) visible: BTreeSet<String>,
+}
 
-    let work = || project.read(".ata/work/diff.json") + &project.read(LAST);
-    // What a shown input (or its computed output) holds as well is no secret.
-    let secret_in = |secret: &[Value], shown: &[String], answers: &[String]| {
-        assert!(!secret.is_empty());
-        for scenario in secret {
+const MARKED: &str = "{\"args\":[{\"vary\":\"700001\"}],\"stdin\":\"secret-1\"}\n";
+
+impl Hiding {
+    /// The first final check has not drawn the hidden one yet.
+    pub(super) fn new() -> Self {
+        // A manifest as ATA writes it, with a pool from which inputs can be hidden.
+        let model = Project::new();
+        model.start(&[], 0);
+        let project = Project::new();
+        project.write("ata/ata-tool.json", &model.read("ata/ata-tool.json"));
+        let pool: Vec<_> = (0..4)
+            .map(|n| {
+                let body = body(&format!("70000{n}"), &format!("secret-{n}"));
+                let scenario = Scenario::from_body(parse_strict(body.trim()).unwrap());
+                scenario.unwrap().to_json()
+            })
+            .collect();
+        let lines = pool.iter().map(|one| canonical_json(one).unwrap() + "\n");
+        project.write("ata/inputs.jsonl", &lines.collect::<String>());
+        let manifest = ["--manifest", "ata/ata-tool.json", "--workspace", "port"];
+        project.ata(&[&["start"], &manifest[..]].concat(), 0);
+        // Saves the commands, and marks an input that may be hidden later.
+        project.write("inputs.jsonl", MARKED);
+        project.start(&[], 0);
+
+        let mut runtime =
+            ata_runtime::open(project.folder.path().into(), project.config()).unwrap();
+        let policy = json!({
+            "schema": "urn:ata-protocol:schema:policy:1",
+            "unit": "main",
+            "revision": 1,
+            "hidden_count": 1,
+        });
+        let proposal = runtime
+            .api()
+            .propose_policy(ProposePolicyRequest {
+                unit: "main".into(),
+                policy: canonical_json(&policy).unwrap(),
+                reason: "hide one".into(),
+            })
+            .unwrap()
+            .proposal;
+        runtime
+            .api()
+            .decide(DecideRequest {
+                proposal: proposal.id.clone(),
+                proposal_digest: proposal.digest(),
+                approve: true,
+            })
+            .unwrap();
+        Self { project, pool }
+    }
+
+    /// Before the first final check any recorded input can become the hidden one.
+    pub(super) fn undrawn(&self) -> Secrets {
+        Secrets {
+            hidden: self.pool.clone(),
+            shown: Vec::new(),
+            visible: BTreeSet::new(),
+        }
+    }
+
+    /// Draw the hidden input, and store secret ones that no final check has used yet.
+    pub(super) fn draw(&self) -> Secrets {
+        let project = &self.project;
+        project.ata(&["gate"], 0);
+        project.ata(&["reproduce"], 0);
+        let agent = ata_runtime::open_agent(project.folder.path().into(), project.config());
+        let unit = "main".to_owned();
+        let visible = agent.unwrap().agent_inputs(UnitRequest { unit }).unwrap();
+        let shown: Vec<_> = visible.scenarios.iter().map(Scenario::to_json).collect();
+        let mut shown: Vec<_> = shown.iter().flat_map(texts).collect();
+        // Revealed scenarios' computed outputs (`3 * v`, `3 * v + 1`) are legitimately shown by
+        // `ata diff`, so an unspent fuzzed integer that happens to equal one is not a leak.
+        let outputs: Vec<String> = shown
+            .iter()
+            .filter_map(|word| word.parse::<i128>().ok())
+            .flat_map(|v| {
+                [
+                    v.checked_mul(3),
+                    v.checked_mul(3).and_then(|n| n.checked_add(1)),
+                ]
+            })
+            .flatten()
+            .map(|n| n.to_string())
+            .collect();
+        shown.extend(outputs);
+        let visible: BTreeSet<_> = visible
+            .scenarios
+            .into_iter()
+            .map(|scenario| scenario.scenario_id)
+            .collect();
+        let is_secret = |one: &Value| !visible.contains(one["scenario_id"].as_str().unwrap());
+        let mut hidden = self.pool.clone();
+        hidden.retain(is_secret);
+        assert_eq!(hidden.len(), 1);
+        assert_eq!(texts(&hidden[0]).len(), 2);
+        let mut unused = Vec::new();
+        scenarios(&project.config.path().join("authority"), &mut unused);
+        unused.retain(is_secret);
+        assert!(unused.len() > 10, "{}", unused.len());
+        hidden.append(&mut unused);
+        Secrets {
+            hidden,
+            shown,
+            visible,
+        }
+    }
+}
+
+impl Secrets {
+    /// Look for every id and value as a whole. What a shown input or its output holds as well is
+    /// no secret.
+    pub(super) fn assert_absent(&self, answers: &[String]) {
+        assert!(!self.hidden.is_empty());
+        for scenario in &self.hidden {
             let id = scenario["scenario_id"].as_str().unwrap();
             let mut words = texts(scenario);
-            words.retain(|word| !shown.iter().any(|shown| shown == word));
+            words.retain(|word| !self.shown.contains(word));
             for answer in answers {
                 assert!(!answer.contains(id), "{id:?} in {answer}");
                 let found = words.iter().find(|word| contains_token(answer, word));
                 assert!(found.is_none(), "{found:?} in {answer}");
             }
         }
-    };
-    let pool: Vec<_> = pool.iter().map(Scenario::to_json).collect();
+    }
+}
+
+#[test]
+fn hidden_and_unused_sealed_inputs_are_never_shown() {
+    let hiding = Hiding::new();
+    let project = &hiding.project;
+    let work = || project.read(".ata/work/diff.json") + &project.read(LAST);
 
     // Before the first gate nobody knows which one is hidden.
     let undrawn = project.message(&["diff"]);
     assert!(undrawn.contains("ata gate main"), "{undrawn}");
     assert!(undrawn.contains("hides"), "{undrawn}");
-    secret_in(&pool, &[], &[undrawn, project.shown(&["diff"]), work()]);
+    let secrets = hiding.undrawn();
+    secrets.assert_absent(&[undrawn, project.shown(&["diff"]), work()]);
     let again = project.start(&[], 0);
     assert!(
-        again["warnings"].to_string().contains("ata gate"),
+        again["warnings"].to_string().contains("ata --final"),
         "{again}"
     );
-    secret_in(&pool, &[], &[work()]);
+    secrets.assert_absent(&[again.to_string(), work()]);
 
-    project.ata(&["gate"], 0);
-    // Stores batches that no gate has used yet.
-    project.ata(&["reproduce"], 0);
-    let agent = ata_runtime::open_agent(project.folder.path().into(), project.config());
-    let unit = "main".to_owned();
-    let visible = agent.unwrap().agent_inputs(UnitRequest { unit }).unwrap();
-    let shown: Vec<_> = visible.scenarios.iter().map(Scenario::to_json).collect();
-    let mut shown: Vec<_> = shown.iter().flat_map(texts).collect();
-    // Revealed scenarios' computed outputs (`3 * v`, `3 * v + 1`) are legitimately shown by
-    // `ata diff`, so an unspent fuzzed integer that happens to equal one is not a leak.
-    let outputs: Vec<String> = shown
-        .iter()
-        .filter_map(|word| word.parse::<i128>().ok())
-        .flat_map(|v| {
-            [
-                v.checked_mul(3),
-                v.checked_mul(3).and_then(|n| n.checked_add(1)),
-            ]
-        })
-        .flatten()
-        .map(|n| n.to_string())
-        .collect();
-    shown.extend(outputs);
-    let visible: BTreeSet<_> = visible
-        .scenarios
-        .into_iter()
-        .map(|scenario| scenario.scenario_id)
-        .collect();
-    let is_secret = |one: &Value| !visible.contains(one["scenario_id"].as_str().unwrap());
-    let mut secret = pool;
-    secret.retain(is_secret);
-    assert_eq!(secret.len(), 1);
-    assert_eq!(texts(&secret[0]).len(), 2);
-    let mut unused = Vec::new();
-    scenarios(&project.config.path().join("authority"), &mut unused);
-    unused.retain(is_secret);
-    assert!(unused.len() > 10, "{}", unused.len());
-    secret.append(&mut unused);
-
+    let secrets = hiding.draw();
     let mark_all: String = (0..4)
         .map(|n| {
-            marked
+            MARKED
                 .replace("700001", &format!("70000{n}"))
                 .replace("secret-1", &format!("secret-{n}"))
         })
@@ -611,16 +648,16 @@ fn hidden_and_unused_sealed_inputs_are_never_shown() {
         }
         let exit = i32::from(wrong);
         let report = project.ata(&["diff", "--extra", "0"], exit);
-        assert_eq!(report["given"], visible.len(), "{report}");
+        assert_eq!(report["given"], secrets.visible.len(), "{report}");
         let text = project.shown(&["diff", "--extra", "0"]);
-        secret_in(&secret, &shown, &[report.to_string(), text, work()]);
+        secrets.assert_absent(&[report.to_string(), text, work()]);
         // Neither do the marks of inputs that the author knows.
         project.write("inputs.jsonl", &mark_all);
         let added = project.ata(&["add", "inputs.jsonl"], 0);
         assert_eq!((&added["added"], &added["known"]), (&json!(0), &json!(4)));
-        secret_in(&secret, &shown, &[added.to_string(), work()]);
-        project.start(&[], 0);
-        secret_in(&secret, &shown, &[work()]);
+        secrets.assert_absent(&[added.to_string(), work()]);
+        let started = project.start(&[], 0);
+        secrets.assert_absent(&[started.to_string(), work()]);
         let marks = parse_strict(&project.read(".ata/work/diff.json")).unwrap();
         assert_eq!(marks["marks"].as_object().unwrap().len(), 3);
     }

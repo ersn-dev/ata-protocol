@@ -5,7 +5,9 @@
 
 use std::{fmt::Write as _, fs, path::Path, process::Command};
 
+use ata_runtime::{Runtime, RuntimeConfig};
 use ata_types::{
+    api::{ApiError, ErrorCode, SnapshotResponse},
     json::{
         canonical_json, parse_strict,
         serde_json::{Value, json},
@@ -69,7 +71,7 @@ fn run_ata(
     cmd.arg("--json")
         .args(args)
         .current_dir(project)
-        .env("XDG_DATA_HOME", data_home)
+        .env("ATA_AUTHORITY_DIR", data_home)
         .env_remove("ATA_TOOL_PATH");
     if let Some(path) = tool_path {
         cmd.env("ATA_TOOL_PATH", path);
@@ -88,6 +90,15 @@ fn run_ata(
         &output.stdout
     };
     parse_strict(&String::from_utf8_lossy(stream)).unwrap()
+}
+
+/// `ata snapshot` as the user, without a terminal.
+fn replace_snapshot(project: &Path, data_home: &Path) -> Result<SnapshotResponse, ApiError> {
+    let config = RuntimeConfig {
+        authority_dir: Some(data_home.to_owned()),
+        ..RuntimeConfig::default()
+    };
+    Runtime::replace_snapshot(project.to_owned(), config)
 }
 
 fn write_multi_source_project(root: &Path) {
@@ -323,7 +334,7 @@ fn multi_source_target_filtering_and_source_pinned_session() {
     let human = Command::new(ata_testkit::ata_bin())
         .args(["gate", "unit-a"])
         .current_dir(project_b.path())
-        .env("XDG_DATA_HOME", data_b.path())
+        .env("ATA_AUTHORITY_DIR", data_b.path())
         .env_remove("ATA_TOOL_PATH")
         .output()
         .unwrap();
@@ -409,14 +420,9 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
     assert_eq!(gate_still_old["tool"]["replacement_count"], 0);
 
     // Explicitly replace the snapshot on the local user channel.
-    let snap = run_ata(project.path(), data_home.path(), None, &["snapshot"], 0);
-    assert!(snap["replaces"].as_str().unwrap().starts_with("sha256:"));
-    assert!(
-        snap["snapshot_digest"]
-            .as_str()
-            .unwrap()
-            .starts_with("sha256:")
-    );
+    let snap = replace_snapshot(project.path(), data_home.path()).unwrap();
+    assert!(snap.replaces.starts_with("sha256:"));
+    assert!(snap.snapshot_digest.starts_with("sha256:"));
 
     // The edited manifest is now active and the verdict records the replacement.
     let checkers_after = run_ata(
@@ -467,14 +473,12 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
     assert_eq!(live_start["session"]["snapshot"], false);
 
     // `ata snapshot` is refused on a `--no-snapshot` session.
-    let refused_snap = run_ata(
-        live_project.path(),
-        live_data.path(),
-        None,
-        &["snapshot"],
-        2,
+    let refused_snap = replace_snapshot(live_project.path(), live_data.path()).unwrap_err();
+    assert_eq!(refused_snap.code, ErrorCode::InvalidRequest);
+    assert!(
+        refused_snap.message.contains("--no-snapshot"),
+        "{refused_snap}"
     );
-    assert_eq!(refused_snap["code"], "invalid_request");
 
     // Live edit to the manifest takes effect immediately without `ata snapshot`.
     let live_tool_dir = live_project.path().join("tools/multi");

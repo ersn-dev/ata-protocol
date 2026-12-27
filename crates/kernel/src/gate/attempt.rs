@@ -8,7 +8,7 @@ use ata_types::compare::{CompareReport, CompareRequest, ComparisonInForce, Plann
 use ata_types::contract::{Contract, Rule};
 use ata_types::decisions::{AcceptedBy, Decisions};
 use ata_types::independence::{
-    ArmAgreement, CheckerKindSummary, CopyScanSummary, IndependenceSummary, SealedSummary,
+    ArmAgreement, CheckerKindSummary, CopyScanSummary, IndependenceFacts, SealedSummary,
 };
 use ata_types::json::{
     canonical_json, digest, parse_strict, serde_json::Value as Json, serde_json::json,
@@ -76,7 +76,7 @@ pub(crate) struct FinishedAttempt {
     pub(crate) spent_store: Option<(String, String)>,
     pub(crate) comparison_in_force: ComparisonInForce,
     pub(crate) errors_checked_by_kind_only: u64,
-    pub(crate) independence: IndependenceSummary,
+    pub(crate) independence: IndependenceFacts,
     pub(crate) sealed: SealedSummary,
     pub(crate) isolation: ExecutionIsolation,
     pub(crate) copy_scan: CopyScanSummary,
@@ -424,7 +424,7 @@ impl Attempt {
             canonical_json(&bundle).expect("private bundle is canonicalizable")
         });
 
-        let layers = crate::independence::gate_layers_from_report(&report);
+        let layers = crate::independence::gate_layers_from_report(&report, event.passed);
         let report = canonical_json(&report).expect("report is canonicalizable");
         let report_digest = digest(&report);
         event.report_digest = Some(report_digest.clone());

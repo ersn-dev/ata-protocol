@@ -163,6 +163,8 @@ struct Target {
     /// The target panics when it is asked to run one of these.
     dies_on: Rc<RefCell<BTreeSet<String>>>,
     revision: Rc<RefCell<String>>,
+    asked_revisions: Rc<RefCell<usize>>,
+    needs_program: Rc<RefCell<bool>>,
     checkers: Rc<RefCell<Vec<ToolCheckerSpec>>>,
     default_policy: Rc<RefCell<Option<ToolPolicyDefaults>>>,
     observations: Rc<RefCell<Vec<String>>>,
@@ -192,7 +194,12 @@ impl TargetSide for Target {
     }
 
     fn revision(&mut self, _unit: String) -> Result<String, SideError> {
+        *self.asked_revisions.borrow_mut() += 1;
         Ok(self.revision.borrow().clone())
+    }
+
+    fn revision_at_rest(&mut self, _unit: String) -> Result<Option<String>, SideError> {
+        Ok((!*self.needs_program.borrow()).then(|| self.revision.borrow().clone()))
     }
 
     fn default_checkers(&self) -> Result<Vec<ToolCheckerSpec>, SideError> {
@@ -268,6 +275,10 @@ pub(crate) struct Calc {
     pub(crate) store: MemoryStore,
     pub(crate) orig_rev: Rc<RefCell<String>>,
     pub(crate) target_rev: Rc<RefCell<String>>,
+    /// How often the target was asked for its revision in the way that may build it.
+    pub(crate) asked_revisions: Rc<RefCell<usize>>,
+    /// Whether only a program, such as a build step, could tell the target's revision.
+    pub(crate) needs_program: Rc<RefCell<bool>>,
     pub(crate) pool: Rc<RefCell<Vec<Scenario>>>,
     pub(crate) orig_out: Outputs,
     pub(crate) target_out: Outputs,
@@ -300,6 +311,8 @@ impl Calc {
             store: MemoryStore::default(),
             orig_rev: Rc::new(RefCell::new("orig-1".into())),
             target_rev: Rc::new(RefCell::new("tgt-1".into())),
+            asked_revisions: Rc::default(),
+            needs_program: Rc::default(),
             pool: Rc::new(RefCell::new(inputs.iter().map(|&n| scenario(n)).collect())),
             orig_out: Outputs::default(),
             target_out: Outputs::default(),
@@ -375,6 +388,8 @@ impl Calc {
             Box::new(Target {
                 dies_on: Rc::clone(&self.dies_on),
                 revision: Rc::clone(&self.target_rev),
+                asked_revisions: Rc::clone(&self.asked_revisions),
+                needs_program: Rc::clone(&self.needs_program),
                 checkers: Rc::clone(&self.checkers),
                 default_policy: Rc::clone(&self.default_policy),
                 observations: Rc::clone(&self.observations),

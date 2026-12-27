@@ -25,8 +25,10 @@ use crate::{
         AcceptedGroup, DiffExample, DifferenceCause, DifferenceGroup, FinalReport, FinalUnitReport,
         ValuePreview,
     },
+    independence,
     proposals::OptionProposal,
     start::{AgentsLine, StartReport},
+    tool_log,
 };
 
 fn option_proposals(proposals: &[OptionProposal]) -> Vec<Value> {
@@ -177,6 +179,9 @@ pub fn add(report: &AddReport) -> Value {
         value["added"] = json!(inputs.added);
         value["known"] = json!(inputs.known);
         value["repeated"] = json!(report.repeated);
+    }
+    if report.removed {
+        value["removed"] = json!(true);
     }
     value
 }
@@ -473,15 +478,7 @@ pub fn final_unit(unit: &FinalUnitReport) -> Value {
         },
         "never_tried": unit.coverage.never_tried,
         "pass_env": unit.pass_env,
-        "independence": {
-            "verdict": gate.independence.verdict,
-            "evidence": gate.independence.evidence,
-            "sealed": gate.sealed,
-            "execution_isolation": gate.execution_isolation,
-            "copy_scan": gate.copy_scan,
-            "checkers": gate.checkers,
-            "arms": gate.arms,
-        },
+        "independence": independence::to_json(gate),
         "differences": unit.differences.iter().map(difference_group_json).collect::<Vec<_>>(),
         "accepted_differences": unit.accepted_differences.iter().map(accepted_group_json).collect::<Vec<_>>(),
         "suggest_ignore_stderr": unit.suggest_ignore_stderr,
@@ -498,10 +495,14 @@ pub fn final_unit(unit: &FinalUnitReport) -> Value {
 
 /// Encode an aggregated final verification report across one or more units.
 pub fn final_report(report: &FinalReport) -> Value {
-    json!({
+    let mut value = json!({
         "end_state": report.end_state.as_str(),
         "units": report.units.iter().map(final_unit).collect::<Vec<_>>(),
-    })
+    });
+    if let Some(tool_use) = &report.tool_use {
+        value["tool_use"] = tool_log::to_json(tool_use);
+    }
+    value
 }
 
 /// Encode computed progress and evidence in discovery order.
@@ -1084,10 +1085,7 @@ mod tests {
                     outputs_matched: 1,
                     outputs_total: 1,
                     outputs_not_run: 0,
-                    independence: ata_types::independence::IndependenceSummary {
-                        verdict: ata_types::independence::IndependenceVerdict::Unknown,
-                        evidence: Vec::new(),
-                    },
+                    independence: Default::default(),
                     sealed: ata_types::independence::SealedSummary::not_run(),
                     execution_isolation: ata_types::api::ExecutionIsolation::default(),
                     copy_scan: ata_types::independence::CopyScanSummary::not_run(),
@@ -1231,28 +1229,26 @@ mod tests {
             "Passed. 1 difference was accepted by the user. 2 differences were accepted by the agent's decision (mode auto). Hidden results are not counted here."
         );
         decisions.differences = None;
+        let gate = AgentGateResponse {
+            passed: false,
+            cached: false,
+            rerun_refused: false,
+            runs: 1,
+            forced_runs: 0,
+            rerun_refused_at: Vec::new(),
+            outputs_matched: 0,
+            outputs_total: 0,
+            outputs_not_run: 0,
+            independence: Default::default(),
+            sealed: ata_types::independence::SealedSummary::not_run(),
+            reasons: vec!["no sealed input is stored; run `ata reproduce`".into()],
+            requires_human: true,
+            next_command: Some("ata reproduce calc".into()),
+            decisions,
+            hidden_not_counted: false,
+        };
         assert_eq!(
-            agent_gate(&AgentGateResponse {
-                passed: false,
-                cached: false,
-                rerun_refused: false,
-                runs: 1,
-                forced_runs: 0,
-                rerun_refused_at: Vec::new(),
-                outputs_matched: 0,
-                outputs_total: 0,
-                outputs_not_run: 0,
-                independence: ata_types::independence::IndependenceSummary {
-                    verdict: ata_types::independence::IndependenceVerdict::Unknown,
-                    evidence: Vec::new(),
-                },
-                sealed: ata_types::independence::SealedSummary::not_run(),
-                reasons: vec!["no sealed input is stored; run `ata reproduce`".into()],
-                requires_human: true,
-                next_command: Some("ata reproduce calc".into()),
-                decisions,
-                hidden_not_counted: false,
-            }),
+            agent_gate(&gate),
             json!({
                 "passed": false,
                 "cached": false,
@@ -1263,7 +1259,7 @@ mod tests {
                 "outputs_matched": 0,
                 "outputs_total": 0,
                 "outputs_not_run": 0,
-                "independence": { "verdict": "unknown" },
+                "independence": gate.independence,
                 "sealed": { "status": "not-run", "batch_size": 0 },
                 "summary": "Failed.",
                 "decisions": ask,

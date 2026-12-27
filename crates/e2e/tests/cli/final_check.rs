@@ -507,40 +507,11 @@ fn run_in_pty(
     envs: &[(&str, &str)],
     expected_exit: i32,
 ) -> String {
-    let script = r#"
-import errno, os, pty, select, subprocess, sys
-master, slave = pty.openpty()
-cmd = sys.argv[1:]
-proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, close_fds=True)
-os.close(slave)
-chunks = []
-while True:
-    try:
-        data = os.read(master, 4096)
-    except OSError as err:
-        if err.errno == errno.EIO:
-            break
-        raise
-    if not data:
-        break
-    chunks.append(data)
-os.close(master)
-code = proc.wait()
-sys.stdout.buffer.write(b"".join(chunks))
-sys.exit(code)
-"#;
-    let bin = ata_testkit::ata_bin();
-    let mut cmd = Command::new("python3");
-    cmd.arg("-c")
-        .arg(script)
-        .arg(&bin)
-        .args(args)
-        .current_dir(project.folder.path())
-        .env("ATA_AUTHORITY_DIR", project.authority.path())
-        .envs(envs.iter().copied());
-    let output = cmd.output().unwrap();
+    let mut command = project.command(args);
+    command.envs(envs.iter().copied());
+    let output = ata_testkit::run_in_terminal(&command, "");
     assert_exit(&output, args, expected_exit);
-    String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
 #[cfg(unix)]
@@ -588,7 +559,16 @@ fn final_tty_person_report_and_ask_again() {
         "{person_text}"
     );
     assert!(person_text.contains("PERSON_RATE"), "{person_text}");
-    assert!(person_text.contains("ran independently:"), "{person_text}");
+    assert!(
+        person_text.contains("independence checks:"),
+        "{person_text}"
+    );
+    assert!(
+        person_text
+            .contains("ATA did not check whether the program reaches the original another way."),
+        "{person_text}"
+    );
+    assert!(!person_text.contains("ran independently"), "{person_text}");
 
     // Under `ask`, a TTY person IS allowed to force a rerun with `--again`.
     let rerun_text = run_in_pty(&project, &["--final", "--again"], &env, 0);

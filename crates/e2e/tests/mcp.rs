@@ -113,6 +113,25 @@ impl Drop for Client {
     }
 }
 
+/// Every independence check of a gate answer that can hold without a configured checker does.
+fn assert_independence_held(gate: &Json) {
+    let statuses: Vec<&str> = gate["independence"]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        statuses,
+        ["pass", "pass", "pass", "not-applicable"],
+        "{gate}"
+    );
+    assert_eq!(
+        gate["independence"]["not_checked"],
+        "ATA did not check whether the program reaches the original another way."
+    );
+}
+
 #[test]
 fn negotiates_supported_and_fallback_protocol_versions() {
     for (requested, expected) in [
@@ -843,7 +862,7 @@ def inc(n):
     assert_eq!(mcp_gate["passed"], true, "{mcp_gate}");
     assert_eq!(mcp_gate["cached"], true, "{mcp_gate}");
     assert_eq!(mcp_gate["runs"], 1, "{mcp_gate}");
-    assert_eq!(mcp_gate["independence"]["verdict"], "yes", "{mcp_gate}");
+    assert_independence_held(&mcp_gate);
     assert_eq!(mcp_gate["sealed"]["status"], "pass", "{mcp_gate}");
     assert!(
         mcp_gate["summary"]
@@ -870,7 +889,7 @@ def inc(n):
 }
 
 #[test]
-fn mcp_record_and_gate_achieve_independent_yes_and_surface_human_handoffs() {
+fn mcp_record_and_gate_pass_every_independence_check_and_surface_human_handoffs() {
     let long_original = "\
 # Original implementation long enough to trigger copy-scan fingerprinting.
 def _validate_positive_or_zero(value):
@@ -951,7 +970,7 @@ def inc(x):
 
     let gate = client.tool("ata_gate", json!({"unit": "inc"}), false);
     assert_eq!(gate["passed"], true, "{gate}");
-    assert_eq!(gate["independence"]["verdict"], "yes", "{gate}");
+    assert_independence_held(&gate);
 
     // 3. Hidden arm failure returns safe generic reason with zero hidden details.
     let mut user_rt = ata_runtime::open(

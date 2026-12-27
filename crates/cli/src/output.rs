@@ -14,7 +14,7 @@ use ata_types::{
     compare::{CompareReport, ComparisonInForce, ComparisonSource},
     contract::CompareSettings,
     decisions::{AcceptedBy, AcceptedProposal, DecisionMode, Decisions},
-    independence::{IndependenceSummary, SealedSummary},
+    independence::{IndependenceFacts, SealedSummary},
     json::{canonical_json, serde_json::Value},
     policy::{DefaultsProvenance, ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
     sides::MadeFrom,
@@ -512,7 +512,7 @@ pub(crate) fn write_init(
         Some(digest) => writeln!(out, "Tool snapshot: pinned ({digest})")?,
         None => writeln!(
             out,
-            "Tool snapshot: unpinned (--no-snapshot); ran independently will be capped at unknown"
+            "Tool snapshot: unpinned (--no-snapshot); the tool files can change without notice"
         )?,
     }
     for entry in accepted_sources {
@@ -617,6 +617,38 @@ pub(crate) fn format_outputs_match(matched: u64, evaluated: u64, not_run: u64) -
     }
 }
 
+/// The independence checks of a final check, one per line, with what none of them covers.
+/// `show` makes text from the report safe to print.
+pub(crate) fn write_checks(
+    out: &mut impl Write,
+    facts: &IndependenceFacts,
+    tool_snapshotted: bool,
+    indent: &str,
+    show: impl Fn(&str) -> String,
+) -> io::Result<()> {
+    writeln!(out, "{indent}independence checks:")?;
+    for check in &facts.checks {
+        writeln!(
+            out,
+            "{indent}  {}: {} ({})",
+            check.check.as_str().replace('-', " "),
+            check.status.as_str(),
+            show(&check.reason)
+        )?;
+        for item in &check.evidence {
+            writeln!(out, "{indent}    {}", show(item))?;
+        }
+    }
+    writeln!(out, "{indent}  {}", facts.not_checked)?;
+    if !tool_snapshotted {
+        writeln!(
+            out,
+            "{indent}  The tool is not pinned by a snapshot, so its files can change between runs."
+        )?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_gate(
     out: &mut impl Write,
@@ -628,7 +660,7 @@ pub(crate) fn write_gate(
     comparison_in_force: Option<ComparisonInForce>,
     errors_checked_by_kind_only: u64,
     outputs: Option<(u64, u64, u64)>,
-    independence: Option<&IndependenceSummary>,
+    independence: Option<&IndependenceFacts>,
     sealed: Option<&SealedSummary>,
     mode: Option<VerificationMode>,
     defaults: Option<DefaultsProvenance>,
@@ -656,11 +688,11 @@ pub(crate) fn write_gate(
             format_outputs_match(matched, evaluated, not_run)
         )?;
     }
-    if let Some(ind) = independence {
-        writeln!(out, "  ran independently: {}", ind.verdict.as_str())?;
-        for item in &ind.evidence {
-            writeln!(out, "    {}", item.escape_debug())?;
-        }
+    if let Some(facts) = independence {
+        let snapshotted = tool.is_none_or(|tool| tool.snapshotted);
+        write_checks(out, facts, snapshotted, "  ", |text| {
+            text.escape_debug().to_string()
+        })?;
     }
     if let Some(sealed) = sealed {
         write_sealed(out, sealed, &gate.reasons)?;
