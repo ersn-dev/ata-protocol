@@ -957,7 +957,7 @@ def inc(x):
         "def inc(x):\n    return x + 999\n",
     )
     .unwrap();
-    let hidden_fail = client.tool("ata_gate", json!({"unit": "inc"}), false);
+    let mut hidden_fail = client.tool("ata_gate", json!({"unit": "inc"}), false);
     assert_eq!(hidden_fail["passed"], false);
     assert!(
         hidden_fail["reasons"]
@@ -967,6 +967,10 @@ def inc(x):
             .any(|r| r == "hidden verification failed"),
         "{hidden_fail}"
     );
+    // The digits of a time can hold 999 by chance.
+    for accepted in hidden_fail["decisions"]["accepted"].as_array_mut().unwrap() {
+        accepted["at"].take();
+    }
     let hidden_rendered = ata_types::json::canonical_json(&hidden_fail).unwrap();
     assert!(!hidden_rendered.contains("999"), "{hidden_rendered}");
     assert!(!hidden_rendered.contains("after-call"), "{hidden_rendered}");
