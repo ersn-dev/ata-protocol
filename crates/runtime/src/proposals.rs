@@ -9,7 +9,7 @@ use std::{
 use ata_types::{
     api::{
         AgentKernelApi as _, ApiError, ErrorCode, KernelApi as _, ProposeContractRequest,
-        UnitRequest,
+        ProposeResponse, UnitRequest,
     },
     contract::{Category, Contract, Path as SelectorPath, Segment},
     decisions::DecisionMode,
@@ -449,6 +449,71 @@ fn visible_baseline_info(
 }
 
 impl Runtime {
+    /// Propose a scenario-wide `excluded` rule for `stderr` on every point of `unit` that
+    /// observes `stderr`, for both generated (`ata start`) and custom (`--manifest` / `--tool`)
+    /// migrations.
+    pub fn propose_ignore_stderr(
+        &mut self,
+        unit: &str,
+        reason: &str,
+    ) -> Result<ProposeResponse, ApiError> {
+        let is_generated = self.is_generated();
+        let baseline_info = visible_baseline_info(self, unit, is_generated)?;
+        let mut stderr_points: Vec<String> = if is_generated {
+            if baseline_info.stderr_points.is_empty() {
+                vec![DEFAULT_POINT.to_owned()]
+            } else {
+                baseline_info.stderr_points.into_iter().collect()
+            }
+        } else {
+            baseline_info.stderr_points.into_iter().collect()
+        };
+        if stderr_points.is_empty() && !is_generated {
+            // Fallback for custom manifests with undrawn hidden inputs: inspect declared pool
+            // points without touching hidden observations.
+            let session = tool_session(&self.root, &self.workspace, &self.session.target);
+            if let Ok(pool) = self.tool.original(session).pool(unit.to_owned()) {
+                let mut points = BTreeSet::new();
+                for scenario in pool {
+                    for decl in scenario.points() {
+                        if decl.components.iter().any(|c| c == "stderr") {
+                            points.insert(decl.name);
+                        }
+                    }
+                }
+                stderr_points = points.into_iter().collect();
+            }
+        }
+        if stderr_points.is_empty() {
+            return Err(ApiError {
+                code: ErrorCode::InvalidRequest,
+                message: format!("unit {unit:?} does not observe stderr at any point"),
+            });
+        }
+
+        let active = self.kernel.active_contract(unit)?;
+        let needed: Vec<(SelectorPath, Option<String>)> = stderr_points
+            .into_iter()
+            .map(|point| (stderr_selector(&point), None))
+            .filter(|(selector, _)| !covers_exclusion(&active, selector))
+            .collect();
+        if needed.is_empty() {
+            return Err(ApiError {
+                code: ErrorCode::InvalidRequest,
+                message: format!(
+                    "stderr is already excluded by the active contract for unit {unit:?}"
+                ),
+            });
+        }
+
+        let candidate = build_candidate_contract(unit, &active, &needed)?;
+        self.kernel.propose_contract(ProposeContractRequest {
+            unit: unit.to_owned(),
+            contract: candidate.to_canonical().to_owned(),
+            reason: reason.to_owned(),
+        })
+    }
+
     /// Synchronize saved `ata diff` options with `set-contract` proposals for `unit` during
     /// `ata start`. Opens at most one combined proposal when uncovered exclusions are needed,
     /// and never duplicates an already-waiting proposal.

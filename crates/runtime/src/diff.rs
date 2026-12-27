@@ -207,7 +207,7 @@ pub struct Tried {
 }
 
 impl Tried {
-    fn add(&mut self, input: &ProgramInput) {
+    pub(crate) fn add(&mut self, input: &ProgramInput) {
         self.stdin |= !input.stdin.is_empty();
         for argument in &input.args {
             match input::option_name(argument) {

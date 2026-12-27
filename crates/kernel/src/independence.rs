@@ -12,7 +12,7 @@ use ata_types::decisions::{AcceptedBy, Decisions};
 use ata_types::independence::{
     ArmAgreement, CheckerKindSummary, ComparisonSummary, CopyScanSummary, GateComponents,
     GateSummaryRequest, GateSummaryResponse, IndependenceSummary, IndependenceVerdict,
-    SealedSummary, UnitGateSummary, is_no_original_invocation_kind,
+    InputOrigins, SealedSummary, UnitGateSummary, is_no_original_invocation_kind,
 };
 use ata_types::json::{
     parse_strict,
@@ -20,7 +20,7 @@ use ata_types::json::{
 };
 use ata_types::policy::{DefaultsProvenance, VerificationMode};
 use ata_types::scenario::Outcome as ResultOutcome;
-use ata_types::sides::DiscoveredUnit;
+use ata_types::sides::{DiscoveredUnit, MadeFrom};
 use ata_types::state::GateEvent;
 
 use crate::Kernel;
@@ -529,6 +529,40 @@ fn count_report_errors_checked_by_kind_only(
     count
 }
 
+/// Count where a unit's compared inputs came from without exposing hidden scenario ids.
+pub(crate) fn compute_input_origins(
+    ctx: &Context,
+    unit: &str,
+    gate: &GateEvent,
+    sealed_ran: u64,
+) -> InputOrigins {
+    let mut origins = InputOrigins {
+        sealed: sealed_ran,
+        ..InputOrigins::default()
+    };
+    if let Ok(Some(baseline)) = ctx.active_baseline(unit) {
+        origins.start = baseline.inputs(MadeFrom::Start).len() as u64;
+        origins.added = baseline.inputs(MadeFrom::Added).len() as u64;
+        for revealed in ctx
+            .ledger
+            .revealed(unit)
+            .iter()
+            .filter(|r| r.root == baseline.root)
+            .filter(|r| gate.revealed_digest.as_deref() != Some(r.digest.as_str()))
+        {
+            if let Ok(entries) = ctx.revealed_entries(unit, revealed) {
+                origins.revealed += entries.len() as u64;
+            }
+        }
+    }
+    if let Some(digest) = gate.contract_digest.as_deref()
+        && let Ok(contract) = ctx.contract_object(digest)
+    {
+        origins.new_requirement = contract.scenarios.len() as u64;
+    }
+    origins
+}
+
 impl Kernel {
     /// Read-only summary of the latest trusted gate and its concrete evidence layers.
     pub fn gate_summary(
@@ -774,6 +808,9 @@ impl Kernel {
             hidden
         });
 
+        let input_origins =
+            compute_input_origins(ctx, &discovered.id, gate, layers.sealed.batch_size);
+
         Ok(GateResponse {
             event: gate.clone(),
             cached: true,
@@ -796,6 +833,7 @@ impl Kernel {
             copy_scan: layers.copy_scan,
             checkers: layers.checkers,
             arms: layers.arms,
+            input_origins,
             mode,
             defaults,
             decisions,

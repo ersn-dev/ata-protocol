@@ -193,3 +193,389 @@ fn agent_adds_inputs_and_proposes_removal_without_evidence_or_a_stop() {
     let status = agent.agent_status(StatusRequest { unit: None }).unwrap();
     assert!(!status[0].requires_human, "{status:?}");
 }
+
+#[test]
+fn final_check_crash_stderr_propose_ignore_stderr_and_json_shape() {
+    use ata_runtime::{
+        InitOptions, ToolSource,
+        final_report::{DifferenceCause, EndState},
+    };
+    use ata_types::{
+        api::{ErrorCode, GateEnvironment, SetModeRequest},
+        decisions::{AcceptedBy, DecisionMode},
+        policy::VerificationMode,
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    fs::create_dir_all(root.join("old")).unwrap();
+    fs::create_dir_all(root.join("new")).unwrap();
+    fs::create_dir_all(root.join("tool")).unwrap();
+
+    // Old program: succeeds on "ok", crashes with exit 1 and python-like stderr on "bad".
+    fs::write(
+        root.join("old/app.py"),
+        r#"import sys
+if sys.argv[1:] == ["bad"]:
+    sys.stderr.write("old error: bad input\n")
+    sys.exit(1)
+sys.stdout.write("ok:" + ",".join(sys.argv[1:]) + "\n")
+"#,
+    )
+    .unwrap();
+    // New program: same stdout and exit code, different crash stderr.
+    fs::write(
+        root.join("new/app.py"),
+        r#"import sys
+if sys.argv[1:] == ["bad"]:
+    sys.stderr.write("new error: invalid input\n")
+    sys.exit(1)
+sys.stdout.write("ok:" + ",".join(sys.argv[1:]) + "\n")
+"#,
+    )
+    .unwrap();
+
+    // Minimal Python discover/prepare/driver scripts implementing the ATA manifest protocol.
+    fs::write(
+        root.join("tool/discover.py"),
+        r#"import json, sys
+json.load(sys.stdin)
+print(json.dumps({"ok": {"units": [{"id": "app", "source": "old"}]}}))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("tool/prepare.py"),
+        r#"import json, sys
+json.load(sys.stdin)
+print(json.dumps({"ok": {"artifacts": {"new": "app.py"}}}))
+"#,
+    )
+    .unwrap();
+    fs::write(
+        root.join("tool/driver.py"),
+        r#"import base64, json, os, subprocess, sys
+
+def b64(data):
+    return {"$bytes": base64.b64encode(data).decode("ascii")}
+
+def decode_stdin(val):
+    if isinstance(val, dict) and "$bytes" in val:
+        return base64.b64decode(val["$bytes"])
+    if isinstance(val, str):
+        return val.encode("utf-8")
+    return b""
+
+script = None
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    req = json.loads(line)
+    rid = req["id"]
+    method = req["method"]
+    params = req.get("params", {})
+    if method == "initialize":
+        bindings = params.get("bindings", {})
+        if "artifacts" in bindings and "new" in bindings["artifacts"]:
+            script = bindings["artifacts"]["new"]
+        else:
+            script = os.path.join(bindings["original_files"]["old"], "app.py")
+        res = {
+            "protocol": "ata-driver-batch/0",
+            "name": "mini-driver",
+            "version": "1.0.0",
+            "execution": "batch",
+            "observations": ["exit_code", "stdout", "stderr"],
+        }
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": res}), flush=True)
+    elif method == "execute":
+        observations = []
+        for sc in params["scenarios"]:
+            step = sc["body"]["steps"][0]
+            inp = dict(step["input"]["$map"])
+            args = inp.get("args", [])
+            stdin = decode_stdin(inp.get("stdin", b""))
+            proc = subprocess.run([sys.executable, script, *args], input=stdin, capture_output=True)
+            observations.append({
+                "schema": "urn:ata-protocol:schema:scenario:0",
+                "scenario_id": sc["scenario_id"],
+                "point": "end",
+                "observation": {
+                    "exit_code": proc.returncode,
+                    "stdout": b64(proc.stdout),
+                    "stderr": b64(proc.stderr),
+                },
+            })
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"observations": observations, "failures": []}}), flush=True)
+    elif method == "shutdown":
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": None}), flush=True)
+        break
+"#,
+    )
+    .unwrap();
+
+    let scenario_line = |arg: &str| {
+        let sc = Scenario::from_body(json!({
+            "steps": [{
+                "action": "run",
+                "input": {"$map": [["args", [arg]]]}
+            }],
+            "points": {
+                "end": {
+                    "after_step": 0,
+                    "components": ["exit_code", "stdout", "stderr"]
+                }
+            }
+        }))
+        .unwrap();
+        canonical_json(&sc.to_json()).unwrap()
+    };
+    fs::write(
+        root.join("tool/pool.jsonl"),
+        format!("{}\n{}\n", scenario_line("ok"), scenario_line("bad")),
+    )
+    .unwrap();
+
+    let manifest = json!({
+        "schema": "urn:ata-protocol:schema:manifest:0",
+        "name": "mini-cli",
+        "version": "1.0.0",
+        "files": {
+            "discover": "discover.py",
+            "prepare": "prepare.py",
+            "driver": "driver.py",
+            "pool": "pool.jsonl"
+        },
+        "original_files": {"old": "old"},
+        "scenario_pools": {"app": "pool"},
+        "operations": {
+            "discover": {
+                "mode": "default",
+                "command": ["python3", "discover.py"]
+            }
+        },
+        "sources": {
+            "old": {
+                "driver": {
+                    "name": "mini-driver",
+                    "version": "1.0.0",
+                    "execution": "batch",
+                    "command": ["python3", "driver.py"],
+                    "files": ["driver"],
+                    "inputs": {"original_files": ["old"]},
+                    "slots": {
+                        "program": "old/app.py",
+                        "pass_env": ["APP_MODE"],
+                        "observations": ["exit_code", "stdout", "stderr"]
+                    }
+                }
+            }
+        },
+        "targets": {
+            "new": {
+                "prepare": {
+                    "mode": "default",
+                    "command": ["python3", "prepare.py"]
+                },
+                "policy": {"copy_scan": {"enabled": false}},
+                "driver": {
+                    "name": "mini-driver",
+                    "version": "1.0.0",
+                    "execution": "batch",
+                    "command": ["python3", "driver.py"],
+                    "files": ["driver"],
+                    "inputs": {"artifacts": ["new"]},
+                    "slots": {
+                        "program": "app.py",
+                        "pass_env": ["APP_MODE"],
+                        "observations": ["exit_code", "stdout", "stderr"]
+                    }
+                }
+            }
+        }
+    });
+    fs::write(
+        root.join("tool/ata-tool.json"),
+        canonical_json(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    let config = ata_runtime::RuntimeConfig {
+        key_dir: Some(temp.path().join("keys")),
+        check_budget: Duration::ZERO,
+        ..Default::default()
+    };
+
+    let mut runtime = Runtime::init(
+        root.clone(),
+        InitOptions {
+            tool: ToolSource::Manifest("tool/ata-tool.json".into()),
+            source: None,
+            target: Some("new".into()),
+            workspace: "new".into(),
+            snapshot: false,
+        },
+        config.clone(),
+    )
+    .unwrap();
+    runtime.record(RecordRequest { units: None }).unwrap();
+
+    // 1. First final check: only crash stderr differs -> Fix with suggest_ignore_stderr.
+    let report = runtime
+        .final_check(
+            vec!["app".into()],
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            false,
+        )
+        .unwrap();
+    assert_eq!(report.end_state, EndState::Fix);
+    let u = &report.units[0];
+    assert_eq!(u.end_state, EndState::Fix);
+    assert!(u.suggest_ignore_stderr);
+    assert_eq!(u.pass_env, vec!["APP_MODE"]);
+    assert_eq!(u.differences.len(), 1);
+    assert_eq!(u.differences[0].cause, DifferenceCause::CrashStderr);
+    assert!(u.next.as_deref().unwrap().contains("--ignore-stderr"));
+    assert!(u.coverage.checked_inputs >= 2);
+    assert!(u.coverage.short_line.starts_with("Checked "));
+    assert!(
+        u.coverage
+            .never_tried
+            .iter()
+            .any(|line| line.contains("stdin"))
+    );
+
+    let json = response::final_report(&report);
+    assert_eq!(json["end_state"], "fix");
+    let ujson = &json["units"][0];
+    assert_eq!(ujson["unit"], "app");
+    assert_eq!(ujson["passed"], false);
+    assert_eq!(ujson["suggest_ignore_stderr"], true);
+    assert_eq!(ujson["pass_env"], json!(["APP_MODE"]));
+    assert!(ujson.get("next").is_some());
+    assert!(ujson.get("input_origins").is_some());
+    assert!(ujson.get("coverage").is_some());
+    assert!(ujson.get("never_tried").is_some());
+    assert!(ujson.get("independence").is_some());
+    assert!(ujson.get("differences").is_some());
+    assert!(ujson.get("accepted_differences").is_some());
+    assert!(ujson.get("decisions").is_some());
+    assert!(ujson.get("hidden_not_counted").is_some());
+    assert!(ujson.get("event").is_some());
+    assert!(ujson.get("tool").is_some());
+
+    // 2. Propose --ignore-stderr under default `ask` mode -> waits for decision.
+    let proposed = runtime
+        .propose_ignore_stderr("app", "crash stderr differs between languages")
+        .unwrap();
+    assert!(proposed.decision.is_none());
+
+    let waiting = runtime
+        .final_check(
+            vec!["app".into()],
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            true,
+        )
+        .unwrap();
+    assert_eq!(waiting.end_state, EndState::WaitingForDecision);
+    assert_eq!(waiting.units[0].end_state, EndState::WaitingForDecision);
+    assert!(waiting.units[0].next.is_none());
+    assert!(matches!(
+        waiting.units[0].differences[0].cause,
+        DifferenceCause::WaitingDecision { ref location, .. } if location == "stderr"
+    ));
+    let waiting_json = response::final_report(&waiting);
+    assert_eq!(waiting_json["end_state"], "waiting-for-decision");
+    assert!(waiting_json["units"][0].get("next").is_none());
+
+    // 3. Introduce a real stdout bug while stderr proposal is still pending -> Fix.
+    fs::write(
+        root.join("new/app.py"),
+        r#"import sys
+if sys.argv[1:] == ["bad"]:
+    sys.stderr.write("new error: invalid input\n")
+    sys.exit(1)
+sys.stdout.write("WRONG\n")
+"#,
+    )
+    .unwrap();
+    let mixed = runtime
+        .final_check(
+            vec!["app".into()],
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            false,
+        )
+        .unwrap();
+    assert_eq!(mixed.end_state, EndState::Fix);
+    assert!(mixed.units[0].next.is_some());
+
+    // 4. Fix stdout and switch mode to `auto` -> proposal takes effect -> Done, next is None.
+    fs::write(
+        root.join("new/app.py"),
+        r#"import sys
+if sys.argv[1:] == ["bad"]:
+    sys.stderr.write("new error: invalid input\n")
+    sys.exit(1)
+sys.stdout.write("ok:" + ",".join(sys.argv[1:]) + "\n")
+"#,
+    )
+    .unwrap();
+    runtime
+        .api()
+        .set_mode(SetModeRequest {
+            mode: DecisionMode::Auto,
+        })
+        .unwrap();
+    let done = runtime
+        .final_check(
+            vec!["app".into()],
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            false,
+        )
+        .unwrap();
+    assert_eq!(done.end_state, EndState::Done);
+    assert!(done.units[0].next.is_none());
+    assert!(done.units[0].differences.is_empty());
+    assert!(!done.units[0].accepted_differences.is_empty());
+    assert_eq!(done.units[0].accepted_differences[0].location, "stderr");
+    assert_eq!(done.units[0].accepted_differences[0].category, "ignored");
+    assert_eq!(
+        done.units[0].accepted_differences[0].accepted_by,
+        AcceptedBy::Auto
+    );
+    let done_json = response::final_report(&done);
+    assert_eq!(done_json["end_state"], "done");
+    assert!(done_json["units"][0].get("next").is_none());
+
+    // 5. Proposing --ignore-stderr again when already excluded returns InvalidRequest.
+    let err = runtime
+        .propose_ignore_stderr("app", "duplicate")
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidRequest);
+    assert!(err.message.contains("already excluded"), "{}", err.message);
+}
+
+#[test]
+fn propose_ignore_stderr_on_custom_manifest_rejects_unit_without_stderr() {
+    use ata_types::api::ErrorCode;
+
+    let fixture = Fixture::new();
+    fixture.install_tool(true);
+    let mut runtime = fixture.runtime();
+    runtime.record(record()).unwrap();
+
+    // `textkit` points observe `["result", "args_after", "stdout", "x-kwargs-after"]` (no stderr).
+    let err = runtime
+        .propose_ignore_stderr("textkit", "ignore stderr")
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidRequest);
+    assert!(
+        err.message.contains("does not observe stderr"),
+        "{}",
+        err.message
+    );
+}

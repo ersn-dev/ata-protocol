@@ -9,7 +9,8 @@ use crate::baseline::BaselineSet;
 use crate::compare::{CompareReport, ComparisonInForce};
 use crate::decisions::{AcceptedBy, DecisionMode, Decisions};
 use crate::independence::{
-    ArmAgreement, CheckerKindSummary, CopyScanSummary, IndependenceSummary, SealedSummary,
+    ArmAgreement, CheckerKindSummary, CopyScanSummary, IndependenceSummary, InputOrigins,
+    SealedSummary,
 };
 pub use crate::policy::{DefaultsProvenance, GateEnvironment, VerificationMode};
 use crate::scenario::Scenario;
@@ -632,6 +633,8 @@ pub struct GateResponse {
     pub checkers: Vec<CheckerKindSummary>,
     /// Per-arm output agreement (hidden arm exposes counts only).
     pub arms: Vec<ArmAgreement>,
+    /// Where the unit's compared inputs came from.
+    pub input_origins: InputOrigins,
     /// Verification mode used for this gate (`default` or `strict`).
     pub mode: VerificationMode,
     /// Provenance of contract, policy, and checker defaults active for this gate.

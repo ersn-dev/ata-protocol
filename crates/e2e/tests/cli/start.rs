@@ -51,7 +51,7 @@ print(int(open("data/rate.txt").read()) * value)
 "#;
 
 const INPUTS: &str = "{\"args\":[\"2\"]}\n{\"args\":[{\"vary\":\"5\"}]}\n{\"args\":[\"-1\"]}\n";
-const LINE: &str = "This migration uses ATA. Run `ata` first.";
+const LINE: &str = "This migration uses ATA. Run `ata` first; when `ata --final` says the behavior check is done, no more ATA checks are needed unless you change the code.";
 
 pub(super) struct Project {
     pub(super) folder: TempDir,
