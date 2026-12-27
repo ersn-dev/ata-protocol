@@ -120,7 +120,7 @@ Gate failed for "inc": 1 match, 1 mismatch
 Next: fix the target, check with ata compare inc, then re-run ata gate inc
 ```
 
-With a correct target, the same command reports `Gate passed for "inc": 12 match` (the 2 recorded scenarios and 10 sealed ones) and `ata status` reports `"inc" (original): verified`.
+With a correct target, the same command reports `Gate passed for "inc": 202 match` (the 2 recorded scenarios and 200 sealed ones that ATA made for this check; a slow program gets fewer, but at least 30) and `ata status` reports `"inc" (original): verified`.
 
 ## Who ATA is for
 
@@ -213,7 +213,7 @@ Keep the project tool out of the writing agent's reach whenever possible. By def
    ata start --manifest tool/ata-tool.json --workspace migrated
    ```
    `--manifest <path>` uses a project-relative manifest path without `ATA_TOOL_PATH` (and is mutually exclusive with `--tool <name>`). Add `--source <S>` to pin one source, `--target <R>` when several targets are declared, or `--no-snapshot` to run live files on disk. `ata start` sets up the session, discovers units, and records the baselines in one step; run `ata start --again [--part UNIT]` later if the original changes or new inputs are added to a pool.
-3. **Hand the migration to an agent**, by giving it `ata-mcp`, which resolves the tool directly from the session (no `ATA_TOOL_PATH` required). The agent reads findings and each unit's source with `ata_context` (or `ata_discover` / `ata_record` if not yet recorded), writes the target, and calls `ata_compare` and `ata_gate` until the gate passes, or until only a waiting proposal keeps it from passing. `ata-mcp` (`AgentRuntime`) runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata start`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs.
+3. **Hand the migration to an agent**, by giving it `ata-mcp`, which resolves the tool directly from the session (no `ATA_TOOL_PATH` required). The agent reads findings and each unit's source with `ata_context` (or `ata_discover` / `ata_record` if not yet recorded), writes the target, and calls `ata_compare` and `ata_gate` until the gate passes, or until only a waiting proposal keeps it from passing. `ata-mcp` (`AgentRuntime`) runs `--env local` temp-dir staging, copy scan, and sealed inputs (matching CLI `ata gate`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs.
 4. **Review and decide.** Intentional differences become migration contract proposals. No work stops for one: at the end, `ata decide` shows each waiting proposal to approve, reject or leave (or decide in advance with a [decision mode](#decision-modes)). If you edit the tool after `start`, run `ata snapshot` yourself to update the pinned snapshot.
 
 For common cases step 1 is configuration, not code ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)); `crates/e2e/tests/cli/command_driver.rs` gates such a manifest end to end. Still open: a runtime without a built-in or language driver needs one written. The host sends a batch driver one scenario per call and bounds each call to 30 seconds; a timed-out scenario fails on its own and the driver restarts for the next one, and after three timeouts in a row the rest do not run. A project tool and an *X Anything* tool are the same kind of tool at different scope: one serves a single project, the other is published and serves many.
@@ -298,7 +298,7 @@ ata start --tool go-anything --target go --workspace migrated
 ata status
 ```
 
-`ata start` refuses a target that accepts none of the declared sources, discovers units, and records the baselines in one step. With `--source <S>` (or when a unit's source is not accepted by the target), units from other sources appear as `"not-supported"` (`not supported in this session` / `not supported by this target`) and are never recorded or gated. `ata gate`, `ata compare`, `ata reproduce`, and `ata seal` accept `[units...]` (defaulting to all supported discovered units). By default, `ata start` snapshots the manifest and every bound file into `.ata/objects` (replaced only by the user via `ata snapshot`); pass `--no-snapshot` to run live files on disk (`"snapshot": false`). The gate verdict names each unit's source, the tool's origin (`installed` or `--manifest`), snapshot status, and any snapshot replacement since `start`. The agent drives the steps itself through `ata-mcp`, which resolves the tool from the session.
+`ata start` refuses a target that accepts none of the declared sources, discovers units, and records the baselines in one step. With `--source <S>` (or when a unit's source is not accepted by the target), units from other sources appear as `"not-supported"` (`not supported in this session` / `not supported by this target`) and are never recorded or gated. `ata gate`, `ata compare` and `ata reproduce` accept `[units...]` (defaulting to all supported discovered units). By default, `ata start` snapshots the manifest and every bound file into `.ata/objects` (replaced only by the user via `ata snapshot`); pass `--no-snapshot` to run live files on disk (`"snapshot": false`). The gate verdict names each unit's source, the tool's origin (`installed` or `--manifest`), snapshot status, and any snapshot replacement since `start`. The agent drives the steps itself through `ata-mcp`, which resolves the tool from the session.
 
 **Current limits for tool authors:** a tool vendors any language driver it uses and binds its files (built-in drivers need no files), with no packaging yet. A second target or source pin runs as a separate session, which records its own baseline. See the [tool protocol](docs/spec/tool-protocol.md) and [`tools/`](tools/) for details.
 
@@ -421,7 +421,7 @@ To let an MCP-capable agent drive a migration, register `ata-mcp` in its configu
 {"mcpServers": {"ata": {"command": "ata-mcp", "args": ["--project", "/path/to/project"]}}}
 ```
 
-The MCP server exposes discovery, recording, adding inputs (`ata_add_inputs`), removal proposals (`ata_propose_removal`), target file listing (`ata_files`), comparison (`ata_compare`), contract proposals, context, gate, confidence, and status. It runs `--env local` temp-dir staging, copy scan, and auto-sealing (matching CLI `ata gate` / `ata start`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs. It deliberately exposes no way to approve proposals or to set a decision mode: that stays with the user (`ata decide`).
+The MCP server exposes discovery, recording, adding inputs (`ata_add_inputs`), removal proposals (`ata_propose_removal`), target file listing (`ata_files`), comparison (`ata_compare`), contract proposals, context, gate, confidence, and status. It runs `--env local` temp-dir staging, copy scan, and sealed inputs (matching CLI `ata gate`), and surfaces safe non-hidden failure reasons and structured `requires_human` / `next_command` handoffs. It deliberately exposes no way to approve proposals or to set a decision mode: that stays with the user (`ata decide`).
 
 The full development checks also need Python, Go and Node.js: `python3 scripts/check.py`. See [AGENTS.md](AGENTS.md).
 
@@ -433,7 +433,7 @@ The full development checks also need Python, Go and Node.js: `python3 scripts/c
 | `kernel` | Pure decision core: plan, gate, reproduce, built-in comparison, ledger, confidence, review and the agent channel. No I/O. |
 | `host` | Tool host: manifest, snapshot lock, checkers (`checker`), the runner-side driver session, subprocess and host commands, operations, copy scan, fuzzer and the filesystem state store (`store`). |
 | `drivers` | The drivers shipped in `ata` (`ata driver command`, `ata driver http-sequence`) and their shared JSON-RPC framing. |
-| `runtime` | Embeds the kernel for local front ends: open and init, seal, workspace isolation, context and responses. Also compares two programs without a session (`diff`). |
+| `runtime` | Embeds the kernel for local front ends: open and init, sealed inputs, workspace isolation, context and responses. Also compares two programs without a session (`diff`). |
 | `cli` | The `ata` binary: argument parsing and terminal output. |
 | `mcp` | The `ata-mcp` server. |
 | `testkit` | Shared test fixtures (depends on `types` only). |
@@ -451,11 +451,11 @@ crates/
   types/    src/{lib,value,json,idl,sides,scenario,baseline,contract,policy,compare,
                  confidence,sealed,state,log,api}.rs
   kernel/   src/{lib,api,record,reproduce,compare,plan,gate,ledger,confidence,context,review,agent}.rs
-            src/gate/{attempt,sealed,replay}.rs
+            src/gate/{attempt,hidden,sealed,replay}.rs
   host/     src/{lib,store,manifest,snapshot,checker,process,operation,driver,json,copy_scan,
                  fuzzer,prerequisite}.rs
   drivers/  src/{lib,rpc,builtin}.rs, src/builtin/{command,http_sequence}.rs
-  runtime/  src/{lib,open,seal,workspace,snapshot,context,response,diff}.rs, src/diff/{copies,input,group,kept,multiply,shrink}.rs
+  runtime/  src/{lib,open,sealed_inputs,workspace,snapshot,context,response,diff}.rs, src/diff/{copies,input,group,kept,multiply,shrink}.rs
   cli/      src/{main,args,output,commands}.rs
             src/commands/{diff,driver,fuzzer,operation,scenarios}.rs
   mcp/      src/{main,tools}.rs
