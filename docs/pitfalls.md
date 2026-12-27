@@ -49,3 +49,7 @@ closed pipe or a refused signal does not prove an exit: wait for the exit withou
 answer. A time (`…927099916Z` holds `999`) and another output (`2100007` holds `100007`) had them
 too, about once in 140 runs, and the check of every single commit made that a frequent failure.
 Look for a secret as a whole value, and leave out what changes in every run, such as times.
+
+**A made input used up the memory of the machine.** ATA varies numbers up to 2147483647, and a test
+program built a list as long as its argument. The system then killed the terminal that ran the
+tests. Programs in fixtures must refuse sizes that are far larger than what the tests need.
