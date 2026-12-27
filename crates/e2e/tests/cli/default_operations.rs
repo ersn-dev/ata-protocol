@@ -3,14 +3,13 @@
 
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Command, Output},
 };
 
 use ata_testkit::{INC_PROGRAM, fake_project};
 use ata_types::{
-    json::{parse_strict, serde_json::Value},
+    json::{canonical_json, parse_strict, serde_json::Value},
     scenario::Scenario,
 };
 use tempfile::TempDir;
@@ -78,24 +77,6 @@ impl Session {
     }
 }
 
-/// `ata scenarios encode` with `input` on stdin.
-fn encode(input: &str) -> Output {
-    let mut child = Command::new(ata_testkit::ata_bin())
-        .args(["scenarios", "encode"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
-}
-
 /// A tool written for one migration: a manifest, an encoded pool and the example Python
 /// function driver. Its build step "compiles" `draft.py` into the artifact the driver runs.
 fn ad_hoc_tool(directory: &Path) {
@@ -104,21 +85,16 @@ fn ad_hoc_tool(directory: &Path) {
     for file in ["driver.py", "codecs/default.py"] {
         fs::copy(driver.join(file), directory.join(file)).unwrap();
     }
-    let bodies: String = [1, 2, -1]
+    let pool: String = [1, 2, -1]
         .iter()
         .map(|n| {
-            format!(
+            let body = format!(
                 r#"{{"steps":[{{"action":"call","input":{{"$map":[["fn","inc"],["args",[{{"$int":"{n}"}}]]]}}}}],"points":{{"after-call":{{"after_step":0,"components":["result"]}}}}}}"#
-            ) + "\n"
+            );
+            let scenario = Scenario::from_body(parse_strict(&body).unwrap()).unwrap();
+            canonical_json(&scenario.to_json()).unwrap() + "\n"
         })
         .collect();
-    let encoded = encode(&bodies);
-    assert!(encoded.status.success(), "{encoded:?}");
-    let pool = String::from_utf8(encoded.stdout).unwrap();
-    for line in pool.lines() {
-        Scenario::from_json(&parse_strict(line).unwrap()).unwrap();
-    }
-    assert_eq!(pool.lines().count(), 3);
     fs::write(directory.join("pool.jsonl"), pool).unwrap();
 
     let driver = |import_root: &str| {
@@ -167,14 +143,10 @@ fn ad_hoc_tool_with_default_operations_and_a_build_step_gates() {
     assert_eq!(started["recording"]["recorded"][0]["unit"], "inc");
 
     // Nothing to build from yet: the default prepare reports the failed build step.
-    let refused = session.json(&["show", "files", "inc"], 2);
-    assert!(
-        refused["message"]
-            .as_str()
-            .unwrap()
-            .contains("build_failed"),
-        "{refused}"
-    );
+    let refused = session.json(&["--final", "inc"], 1);
+    assert_eq!(refused["units"][0]["event"]["passed"], false, "{refused}");
+    let checks = refused["units"][0]["independence"]["checks"].to_string();
+    assert!(checks.contains("build_failed"), "{refused}");
 
     let workspace = session.workspace();
     fs::write(
@@ -182,15 +154,15 @@ fn ad_hoc_tool_with_default_operations_and_a_build_step_gates() {
         INC_PROGRAM.replace("n + 1", "n + 2"),
     )
     .unwrap();
-    let files = session.json(&["show", "files", "inc"], 0);
-    assert_eq!(files["files"], parse_strict(r#"["subject.py"]"#).unwrap());
-    assert_eq!(session.json(&["gate", "inc"], 1)["event"]["passed"], false);
+    let failed = session.json(&["--final", "inc"], 1);
+    assert_eq!(failed["units"][0]["event"]["passed"], false, "{failed}");
 
     // The built artifact, not the draft, is what runs and what the gate binds.
     fs::write(workspace.join("draft.py"), INC_PROGRAM).unwrap();
-    let gate = session.json(&["gate", "inc"], 0);
-    assert_eq!(gate["event"]["passed"], true);
-    assert!(gate["event"]["counts"]["match"].as_u64().unwrap_or(0) >= 3);
+    let done = session.json(&["--final", "inc"], 0);
+    let event = &done["units"][0]["event"];
+    assert_eq!(event["passed"], true, "{done}");
+    assert!(event["counts"]["match"].as_u64().unwrap_or(0) >= 3);
 }
 
 #[test]
@@ -213,11 +185,10 @@ fn repository_tool_without_operation_scripts_gates() {
     assert_eq!(started["recording"]["recorded"][0]["unit"], "calendar");
 
     // An unstaged target module cannot be bound.
-    let refused = session.json(&["show", "files", "calendar"], 2);
-    assert!(
-        refused["message"].as_str().unwrap().contains("workdays.py"),
-        "{refused}"
-    );
+    let refused = session.json(&["--final", "calendar"], 1);
+    assert_eq!(refused["units"][0]["event"]["passed"], false, "{refused}");
+    let checks = refused["units"][0]["independence"]["checks"].to_string();
+    assert!(checks.contains("workdays.py"), "{refused}");
     let target = session.workspace().join("python");
     fs::create_dir_all(&target).unwrap();
     fs::copy(
@@ -225,25 +196,6 @@ fn repository_tool_without_operation_scripts_gates() {
         target.join("workdays.py"),
     )
     .unwrap();
-    assert_eq!(
-        session.json(&["show", "files", "calendar"], 0)["files"],
-        parse_strict(r#"["python/workdays.py"]"#).unwrap()
-    );
-    assert_eq!(
-        session.json(&["gate", "calendar"], 0)["event"]["passed"],
-        true
-    );
-}
-
-#[test]
-fn scenarios_encode_refuses_repeated_scenarios() {
-    let body = r#"{"steps":[{"action":"call","input":1}],"points":{"p":{"after_step":0,"components":["result"]}}}"#;
-    let output = encode(&format!(
-        "{body}\n{}\n",
-        body.replace(":1}", r#":{"$int":"1"}}"#)
-    ));
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(stderr.contains("line 2: repeats scenario"), "{stderr}");
+    let done = session.json(&["--final", "calendar"], 0);
+    assert_eq!(done["units"][0]["event"]["passed"], true, "{done}");
 }

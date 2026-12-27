@@ -271,7 +271,7 @@ impl Kernel {
         };
         let effective = baseline.as_ref().map(Baseline::effective);
         validate_contract_for_unit(&contract, effective.as_ref())?;
-        let scenarios = combined_scenarios(effective.as_ref(), &contract);
+        let mut scenarios = combined_scenarios(effective.as_ref(), &contract);
         let hidden = if filter_for_agent {
             self.agent_hidden(ctx, discovered, baseline.as_ref(), &contract)?
         } else {
@@ -287,25 +287,33 @@ impl Kernel {
             &contract,
             &revision,
         );
-        let hidden_filter = match &hidden {
-            AgentHidden::Partitioned(ids) => ids.clone(),
-            _ => BTreeSet::new(),
+        // A target can print what it is given, so an agent's comparison never runs a hidden input.
+        let hidden_ids = match hidden {
+            AgentHidden::None => BTreeSet::new(),
+            AgentHidden::Partitioned(ids) => ids,
+            AgentHidden::Unpartitioned => {
+                scenarios.clear();
+                BTreeSet::new()
+            }
         };
-        let outcome = self.replay(
-            unit,
-            revision,
-            &scenarios,
-            effective.as_ref(),
-            contract,
-            false,
-            &hidden_filter,
-        );
-        outcome
-            .status
-            .map_err(|err| error(ErrorCode::SideFailure, err))?;
-        let mut report = match hidden {
-            AgentHidden::None | AgentHidden::Partitioned(_) => outcome.visible_report,
-            AgentHidden::Unpartitioned => CompareReport {
+        scenarios.retain(|scenario| !hidden_ids.contains(&scenario.scenario_id));
+        let mut report = match scenarios.is_empty() {
+            false => {
+                let outcome = self.replay(
+                    unit,
+                    revision,
+                    &scenarios,
+                    effective.as_ref(),
+                    contract,
+                    false,
+                    &hidden_ids,
+                );
+                outcome
+                    .status
+                    .map_err(|err| error(ErrorCode::SideFailure, err))?;
+                outcome.visible_report
+            }
+            true => CompareReport {
                 arm_kind: "visible".into(),
                 points: Vec::new(),
                 unexpected: Vec::new(),

@@ -264,7 +264,7 @@ fn a_unit_without_inputs_does_not_stop_the_others() {
 #[test]
 fn the_requester_cannot_choose_the_inputs_of_a_first_baseline() {
     let h = Calc::discovered(&[1, 2]);
-    refused(h.add(&[3]), &[UNIT, "run `record` first"]);
+    refused(h.add(&[3]), &[UNIT, "run `ata start` first"]);
     assert_eq!(h.status().status, UnitStatus::Discovered);
     h.record();
     assert_eq!(h.add(&[3]).unwrap().added, 1);
@@ -523,12 +523,9 @@ fn a_changed_original_waits_for_the_user_without_stopping_the_work() {
     // The recorded baseline stays in force and every command but the gate goes on.
     assert_eq!(last_entry(&h).baseline_digest, recorded);
     assert!(agent.agent_compare(unit()).unwrap().no_mismatch());
-    agent.agent_files(unit()).unwrap();
     agent.agent_discover().unwrap();
-    let state = agent.agent_status(StatusRequest { unit: None }).unwrap();
-    assert!(!state[0].requires_human, "{state:?}");
-    let gate = agent.agent_gate(unit()).unwrap();
-    assert!(!gate.passed && !gate.requires_human);
+    agent.agent_status(StatusRequest { unit: None }).unwrap();
+    assert!(!agent.agent_gate(unit()).unwrap().passed);
     // New inputs must not take their results from the changed original.
     h.original_runs.borrow_mut().clear();
     refused(h.add(&[3]), &[UNIT, "restore it"]);
@@ -557,7 +554,10 @@ fn a_changed_revision_needs_approval_even_when_every_result_is_the_same() {
     assert!(!pending.reason.contains("another result"));
     h.decide(&pending.proposal, true).unwrap();
     // The approval waits for `record`, and an addition must not discard it.
-    refused(h.add(&[2]), &[&pending.proposal, "run `record` first"]);
+    refused(
+        h.add(&[2]),
+        &[&pending.proposal, "run `ata start --again` first"],
+    );
     let published = h.record().recorded.remove(0);
     assert_eq!(published.baseline_digest, pending.candidate_digest);
     assert_eq!(published.added, None);
@@ -607,17 +607,14 @@ fn an_unrecorded_pool_input_makes_the_baseline_stale_until_it_is_added() {
     assert!(h.gate().passed);
     h.returns(2, 20);
     h.pool.borrow_mut().insert(0, scenario(2));
-    let stale = "stale baseline: the scenario pool has inputs that are not recorded; record the unit to add them";
+    let stale = "stale baseline: the scenario pool has inputs that are not recorded; `ata start` records them";
     let status = h.status();
     assert_eq!(status.status, UnitStatus::Recorded);
     assert_eq!(status.reasons, [stale]);
     assert_eq!(h.gate().reasons, [stale]);
     refused(h.kernel().reproduce(UNIT.into(), None, None), &[stale]);
     let agent = h.agent_kernel().agent_gate(unit()).unwrap();
-    assert_eq!(
-        (agent.reasons, agent.requires_human),
-        (vec![stale.into()], false)
-    );
+    assert_eq!(agent.reasons, [stale]);
 
     let recorded = h.record().recorded.remove(0);
     assert_eq!(recorded.added, Some(1));
@@ -676,9 +673,6 @@ fn a_removal_counts_until_approval_then_stays_until_the_input_is_added_again() {
     let proposal = h.propose_removal(&[3]).unwrap();
     // Undecided: the input counts, nobody waits, and a rejection changes nothing.
     assert!(!h.gate().passed);
-    let state = h.agent_kernel().agent_status(StatusRequest { unit: None });
-    let state = state.unwrap().remove(0);
-    assert!(!state.requires_human, "{state:?}");
     h.decide(&proposal, false).unwrap();
     assert_eq!(h.baseline().len(), 3);
 
@@ -1495,7 +1489,7 @@ fn recovery_needs_an_approved_first_baseline_before_inputs_can_be_added() {
     h.store.0.borrow_mut().log.pop();
     h.kernel().recover().unwrap();
     h.kernel().discover().unwrap();
-    refused(h.add(&[3]), &["recovery", "run `record` first"]);
+    refused(h.add(&[3]), &["recovery", "run `ata start` first"]);
 
     let pending = h.record().pending.remove(0);
     assert!(
@@ -1529,7 +1523,7 @@ fn a_recovered_unit_with_an_empty_pool_is_told_to_fill_the_pool_file() {
         h.add(&[1]),
         &[
             "`ata start --inputs FILE`",
-            "put the inputs in the pool file, then run `record`",
+            "put the inputs in the pool file, then run `ata start`",
         ],
     );
     h.pool.borrow_mut().push(scenario(1));
@@ -1665,7 +1659,7 @@ fn an_unstable_given_input_after_a_recovery_stages_nothing() {
     refused(give(&h, &[]), &["names no input"]);
     // A pool of its own is recorded first, so that nobody chooses around it.
     h.pool.borrow_mut().push(scenario(1));
-    refused(give(&h, &[1]), &["run `record` first"]);
+    refused(give(&h, &[1]), &["run `ata start` first"]);
     assert_eq!(h.events().len(), events);
 }
 
@@ -1679,19 +1673,31 @@ fn a_unit_asks_for_a_recovery_only_until_there_was_one() {
     let h = untrusted(&[1]);
     let old = "historical baseline is unauthenticated";
     assert!(h.status().reasons.contains(&old.to_owned()));
-    assert_eq!(agent(&h).next_command.as_deref(), Some("ata recover"));
+    let recovery = "migration history is unauthenticated; recovery is required";
+    assert!(agent(&h).reasons.contains(&recovery.to_owned()));
     let inputs = h.agent_kernel().agent_inputs(unit()).unwrap_err();
     assert_eq!(inputs.code, ErrorCode::UnauthenticatedHistory);
 
     h.kernel().recover().unwrap();
     h.kernel().discover().unwrap();
     assert_eq!(h.status().reasons, ["no trusted baseline"]);
-    let state = agent(&h);
-    assert!(!state.requires_human && state.next_command.is_none());
+    assert_eq!(agent(&h).reasons, ["no trusted baseline"]);
     let at_rest = h.kernel().units_at_rest(StatusRequest { unit: None });
     let at_rest = at_rest.unwrap().remove(0);
     assert!(!at_rest.recorded && at_rest.problems.is_empty());
     let gate = h.gate();
     assert!(!gate.passed);
     assert_eq!(gate.reasons, ["no trusted baseline for this unit"]);
+}
+
+#[test]
+fn recording_keeps_the_provenance_that_a_pool_input_states() {
+    let mut input = scenario(1);
+    input.provenance = sealed(1).scenario.provenance;
+    assert!(input.provenance.is_some());
+    let h = Calc::discovered(&[1]);
+    *h.pool.borrow_mut() = vec![input.clone()];
+    h.record();
+    let recorded = h.kernel().baseline(unit()).unwrap();
+    assert_eq!(recorded.scenarios[0].provenance, input.provenance);
 }

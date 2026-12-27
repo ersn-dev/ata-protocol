@@ -982,9 +982,6 @@ mod tests {
             |m: &mut Json| {
                 m["sources"]["old"]["driver"]["command"] = json!(["python3", "custom.py"]);
             },
-            |m: &mut Json| {
-                m["operations"]["context"] = json!({"mode": "default", "command": ["echo"]});
-            },
         ] {
             let mut copy = plan.manifest.clone();
             mutate(&mut copy);

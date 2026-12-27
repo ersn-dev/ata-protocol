@@ -5,8 +5,8 @@
 //! - `process`: subprocess lifecycle and host commands.
 //! - `folder`, `working_copy`: folders bound as evidence, and the copies of files that programs
 //!   run in.
-//! - `operation`: manifest `discover`/`prepare`/`context` composition, the command runner, the
-//!   shipped `default` operations and context contributions.
+//! - `operation`: manifest `discover`/`prepare` composition, the command runner and the shipped
+//!   `default` operations.
 //! - `checker`: manifest checkers and their one-shot `run_check`.
 //! - `prerequisite`: a side's `required_commands` checks and the executables they pin.
 //! - `json`: strict manifest JSON and command argument resolution.
@@ -125,6 +125,8 @@ pub struct ToolSession {
     pub workspace: PathBuf,
     /// The session's target name, pinned at `init`; one the manifest declares.
     pub target: String,
+    /// The source the session was pinned to with `--source`, if any.
+    pub source: Option<String>,
 }
 
 /// The tool's discover, revision and record implementation.
@@ -310,19 +312,6 @@ impl Tool {
             checked: None,
         }
     }
-
-    /// Run the optional `context` operation against the ATA envelope and return only
-    /// the tool's stamped contribution. A configured operation failure is not optional.
-    pub fn context(
-        &self,
-        session: ToolSession,
-        unit: String,
-        envelope: Json,
-    ) -> Result<Option<Json>, SideError> {
-        self.0
-            .context(&session, unit, envelope)
-            .map_err(|err| failure(format!("tool context: {err}")))
-    }
 }
 
 impl ToolSession {
@@ -332,11 +321,15 @@ impl ToolSession {
     }
 
     fn operation_input(&self) -> Result<Json, String> {
-        Ok(
-            serde_json::json!({"root":self.root.to_str().ok_or("session root must be UTF-8")?,
-            "workspace":self.workspace.to_str().ok_or("session workspace must be UTF-8")?,
-            "target":self.target}),
-        )
+        let mut input = serde_json::json!({
+            "root": self.root.to_str().ok_or("session root must be UTF-8")?,
+            "workspace": self.workspace.to_str().ok_or("session workspace must be UTF-8")?,
+            "target": self.target,
+        });
+        if let Some(source) = &self.source {
+            input["source"] = source.as_str().into();
+        }
+        Ok(input)
     }
 }
 

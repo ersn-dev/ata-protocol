@@ -5,18 +5,16 @@ use std::path::PathBuf;
 
 use ata_types::{
     api::{
-        AddInputsRequest, AgentAddedInputs, AgentKernelApi, ApiError, KernelApi, StatusEntry,
-        StatusRequest, UnitInputs, UnitRequest, UnitStatus,
+        AddInputsRequest, AgentAddedInputs, AgentKernelApi, ApiError, KernelApi, StatusRequest,
+        UnitInputs, UnitRequest, UnitStatus,
     },
-    json::parse_strict,
-    scenario::Scenario,
     state::Store as _,
 };
 
 use crate::{
     RuntimeConfig,
     channel::daily,
-    diff::{check_generator, invalid, read_input},
+    diff::{check_generator, invalid},
     open::{open, project_root, store_for},
     start::{Inputs, MARKS_DROPPED, nothing_set_up},
     work::{NOT_SAVED, SavedDiff},
@@ -73,7 +71,8 @@ pub fn add(
     }
     let mut runtime = daily(open(root, config)?);
     let units = runtime.kernel.status(StatusRequest { unit: None })?.units;
-    let entry = choose(&units, request.part.as_deref())?;
+    let names: Vec<_> = units.iter().map(|entry| entry.unit.as_str()).collect();
+    let entry = &units[choose(&names, request.part.as_deref(), "with --part")?];
     let part = entry.unit.clone();
     let is_generated = runtime.is_generated();
     let mut notes = Vec::new();
@@ -131,11 +130,9 @@ pub fn add(
         }
     };
 
-    let inputs = read(&text)?;
+    let inputs = Inputs::new(Vec::new(), Some(&text))?;
     if !is_generated && !inputs.plain.is_empty() {
-        return Err(invalid(
-            "this migration was set up with a manifest that ATA did not write, so ATA cannot know how its driver takes args and stdin. Write each input as a scenario body; ata scenarios encode --help shows one",
-        ));
+        return Err(bodies_only());
     }
     let saved = match inputs.marks.is_empty() {
         true => None,
@@ -173,50 +170,36 @@ pub fn add(
         notes,
         next: match is_generated {
             true => "ata diff".into(),
-            false => format!("ata compare {part}"),
+            false => format!("ata diff {part}"),
         },
         part,
     })
 }
 
-fn choose<'a>(units: &'a [StatusEntry], part: Option<&str>) -> Result<&'a StatusEntry, ApiError> {
-    let names = || {
-        let names: Vec<_> = units.iter().map(|entry| entry.unit.as_str()).collect();
-        names.join(", ")
-    };
-    match (part, units) {
+/// The index in `names` of the part that is meant: the named one, or the only one. `how` says how
+/// to name one.
+pub(crate) fn choose(names: &[&str], part: Option<&str>, how: &str) -> Result<usize, ApiError> {
+    match (part, names) {
         (_, []) => Err(invalid(
             "this migration has no parts yet; run ata start first",
         )),
-        (None, [only]) => Ok(only),
+        (None, [_]) => Ok(0),
         (None, _) => Err(invalid(format!(
-            "this migration has several parts; name one with --part: {}",
-            names()
+            "this migration has several parts; name one {how}: {}",
+            names.join(", ")
         ))),
-        (Some(part), _) => units
-            .iter()
-            .find(|entry| entry.unit == part)
-            .ok_or_else(|| invalid(format!("there is no part {part:?} here, only {}", names()))),
+        (Some(part), _) => names.iter().position(|name| *name == part).ok_or_else(|| {
+            invalid(format!(
+                "there is no part {part:?} here, only {}",
+                names.join(", ")
+            ))
+        }),
     }
 }
 
-fn read(text: &str) -> Result<Inputs, ApiError> {
-    let mut inputs = Inputs::default();
-    for (line, number) in text.lines().zip(1..) {
-        let failed = |err: String| invalid(format!("inputs line {number}: {err}"));
-        let body = parse_strict(line)
-            .ok()
-            .filter(|json| json.get("steps").is_some());
-        match body {
-            Some(body) => {
-                let scenario = Scenario::from_body(body).map_err(|err| failed(err.to_string()))?;
-                inputs.add_scenario(scenario);
-            }
-            None => inputs.add(read_input(line).map_err(failed)?)?,
-        }
-    }
-    if inputs.scenarios.is_empty() {
-        return Err(invalid("the inputs are empty"));
-    }
-    Ok(inputs)
+/// Said when an args line is given to a migration whose driver ATA does not know.
+pub(crate) fn bodies_only() -> ApiError {
+    invalid(
+        "this migration has a manifest that ATA did not write, so ATA cannot know how its driver takes args and stdin. Write each input as a scenario body; ata add --help shows some",
+    )
 }

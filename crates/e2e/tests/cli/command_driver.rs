@@ -164,21 +164,6 @@ impl Fixture {
     }
 }
 
-fn difference_paths(value: &Value, paths: &mut Vec<String>) {
-    match value {
-        Value::Object(object) => {
-            if let Some(Value::Array(differences)) = object.get("differences") {
-                for difference in differences {
-                    paths.push(difference["path"].as_str().unwrap().to_owned());
-                }
-            }
-            object.values().for_each(|v| difference_paths(v, paths));
-        }
-        Value::Array(items) => items.iter().for_each(|v| difference_paths(v, paths)),
-        _ => {}
-    }
-}
-
 #[test]
 fn command_driver_gates_a_program_port() {
     let fixture = Fixture::new();
@@ -197,12 +182,13 @@ fn command_driver_gates_a_program_port() {
     assert_eq!(started["units"][0]["source"], "python");
     assert_eq!(started["recording"]["recorded"][0]["unit"], "greet");
 
-    let gate = fixture.ata(&["gate", "greet"], 0);
-    assert_eq!(gate["event"]["passed"], true, "{gate}");
+    let report = fixture.ata(&["--final", "greet"], 0);
+    let event = &report["units"][0]["event"];
+    assert_eq!(event["passed"], true, "{report}");
     assert!(
-        gate["event"]["counts"]["match"].as_u64().unwrap_or(0) >= 5
-            && gate["event"]["counts"].as_object().unwrap().len() == 1,
-        "{gate}"
+        event["counts"]["match"].as_u64().unwrap_or(0) >= 5
+            && event["counts"].as_object().unwrap().len() == 1,
+        "{report}"
     );
 
     // A defective target: a different greeting and usage exit status.
@@ -211,12 +197,17 @@ fn command_driver_gates_a_program_port() {
             .replace("exit(2)", "exit(1)")
             .replace("\"hello\"", "\"Hello\""),
     );
-    let gate = fixture.ata(&["gate", "greet"], 1);
-    assert_eq!(gate["event"]["passed"], false, "{gate}");
-    let mut paths = Vec::new();
-    difference_paths(&gate, &mut paths);
+    let report = fixture.ata(&["--final", "greet"], 1);
+    let unit = &report["units"][0];
+    assert_eq!(unit["event"]["passed"], false, "{report}");
+    let paths: Vec<_> = unit["differences"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|group| group["example"]["path"].as_str())
+        .collect();
     for expected in ["done:$.stdout", "done:$.exit_code"] {
-        assert!(paths.iter().any(|path| path == expected), "{paths:?}");
+        assert!(paths.contains(&expected), "{report}");
     }
 }
 

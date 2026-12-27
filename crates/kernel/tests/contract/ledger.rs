@@ -196,6 +196,7 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
             prerequisites: Rc::new(RefCell::new(BTreeMap::new())),
         }),
         Box::new(Target {
+            default_policy: Rc::default(),
             prepare_fails: Rc::new(Cell::new(false)),
             prepare_calls: Rc::new(Cell::new(0)),
             revision: Rc::new(Cell::new(1)),

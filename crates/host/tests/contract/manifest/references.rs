@@ -89,6 +89,7 @@ fn an_artifact_driver_is_launched_directly_and_bound_around_the_run() {
         root: root.clone(),
         workspace,
         target: "target".into(),
+        source: None,
     });
     let mut run = || {
         let revision = target.prepare("inc".into()).map_err(|err| err.message)?;

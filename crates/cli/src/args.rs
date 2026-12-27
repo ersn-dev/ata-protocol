@@ -1,8 +1,11 @@
 //! Clap definitions of every `ata` subcommand, flag and long-help text.
 
-use std::path::PathBuf;
+use std::{ffi::OsString, path::PathBuf};
 
-use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
+use clap::{
+    Arg, ArgAction, ArgGroup, CommandFactory as _, FromArgMatches as _, Parser, Subcommand,
+    ValueEnum,
+};
 
 const ATA_HELP: &str = "\
 Without setup:
@@ -34,9 +37,6 @@ Setup & Recording:
 Verification:
   --final        Run the final behavior check and print the report
   diff           Run two programs on the same inputs and show where they differ
-  compare        Build and compare target with baseline (diagnostic)
-  gate           Reproduce baseline and attest verification checks
-  status         Show migration status and reasons
 
 Review & Trust:
   propose        Propose a migration contract or gate policy for review
@@ -44,10 +44,6 @@ Review & Trust:
   decide         Approve or reject proposals, or set the decision mode
   recover        Interactively authorize a new trusted history suffix
   --show-hidden  Show a person the hidden inputs and results of the last check
-
-Inspection & Authoring:
-  show           Inspect recorded state, files, checkers, context, or proposals
-  scenarios      Author scenario pools
   help           Print this message or the help of the given subcommand(s)
 
 Options:
@@ -60,7 +56,7 @@ Advanced:
   reproduce                Reproduce a baseline on the original side (CI / separate env)
   snapshot                 Replace the session's pinned tool snapshot (in a terminal)
       --authority <AUTHORITY>  Local authority directory outside `.ata/` (overrides `ATA_AUTHORITY_DIR`)
-      --env <ENV>              Gate execution environment (`local` or `separate`) for `--final`
+      --env <ENV>              Where `--final` runs the new program (`local` or `separate`)
 
 {after-help}";
 
@@ -74,6 +70,12 @@ both on the recorded inputs, with the commands and options that ata start was
 given. Options given here count for this run only. Inputs that are kept secret
 for the final check are never run or shown. To add inputs: ata add FILE. The
 answer is kept in .ata/work/last-diff.json.
+
+In a migration set up with --manifest or --tool, ata diff [PART] runs the new
+program as the manifest says, for example as an HTTP service or as function
+calls, and compares it with what was recorded, by the rules that are approved.
+It shows the steps of an input for each kind of difference. The options and
+marks below are only for two commands there.
 
 OLD and NEW are commands. They run directly, without a shell. Quotes keep a
 word together. They get your environment, except XDG_DATA_HOME and
@@ -135,8 +137,8 @@ Example:
     --build \"cargo build --release\" --shared data --inputs inputs.jsonl
 
 Runs the old program on the inputs and records what it does: stdout, stderr,
-the exit code and every file it changes. The final check, ata gate, runs the new
-program on the same inputs. Run ata start again at any time: it goes on from
+the exit code and every file it changes. The final check, ata --final, runs the
+new program on the same inputs. Run ata start again at any time: it goes on from
 where it stopped, and inputs that are known change nothing.
 
 COMMAND runs directly from the project folder, without a shell; quotes keep a
@@ -157,6 +159,15 @@ missing, the answer names it, and nothing is set up.
   {\"args\": [\"round\", {\"vary\": \"2.5\"}]}
 vary marks a value that ata diff may change; ata diff --help explains it.
 
+For an HTTP service, function calls or several steps, write a manifest and give
+it with --manifest or --tool, and the folder of the new program with
+--workspace. The old program runs on the inputs in the scenario pools that the
+manifest names. A pool file may be empty: --inputs then gives the first inputs,
+and later more, as scenario bodies (ata add --help shows some). They are
+recorded like with ata add, and the pool file stays as it is. Name the part
+with --part when the manifest has several:
+  ata start --manifest tool/ata-tool.json --workspace port --inputs FILE
+
 --ignore-file, --read-with and --ignore-stderr apply to ata diff at once and open
 a contract proposal for the final check; the final check still counts those bytes
 until you accept the proposal.
@@ -164,10 +175,10 @@ until you accept the proposal.
 One folder holds one migration. To change the commands or options (--old, --new,
 --build, --shared, --pass-env, --timeout-seconds) while keeping the same old and
 new folders, run ata start --again with the updated setup: a change of the new
-side takes effect at once and makes earlier gates stale; a change of the old
-side or shared files records again and asks for a decision before new results
-count. When the old program or a shared file changes on disk, restore it, or run
-ata start --again to record it again.
+side takes effect at once and makes earlier final checks stale; a change of the
+old side or shared files records again and asks for a decision before new
+results count. When the old program or a shared file changes on disk, restore
+it, or run ata start --again to record it again.
 
 Writes ata/ata-tool.json and ata/inputs.jsonl for the two commands, its records
 in .ata, and one line in AGENTS.md. When the commands, the inputs or the old
@@ -187,11 +198,24 @@ Examples:
 FILE holds one JSON object per line; - reads the lines from stdin:
   {\"args\": [\"--sum\", \"1\", \"2\"]}
   {\"args\": [\"round\", {\"vary\": \"2.5\"}], \"stdin\": \"text\\n\"}
-ata diff --help explains vary. A line can also be a scenario body, as in
-ata scenarios encode --help; a migration set up with --manifest or --tool takes
-only these. The old program runs on every new input, and ata diff and the final
-check use them from then on. An input that is known is not recorded again, but
-its marks are kept.
+ata diff --help explains vary. The old program runs on every new input, and
+ata diff and the final check use them from then on. An input that is known is
+not recorded again, but its marks are kept.
+
+A line can also be a scenario body; a migration set up with --manifest or --tool
+takes only these. ATA computes the id. A body has steps, which run in order, and
+points: after which step (counted from 0) to look, and at what. Actions, inputs
+and components are those of the driver in the manifest. A run of a command, a
+request to an HTTP service and a call of a Python function, each on one line:
+  {\"steps\":[{\"action\":\"run\",\"input\":{\"$map\":[[\"args\",[\"hello\"]]]}}],
+   \"points\":{\"end\":{\"after_step\":0,\"components\":[\"stdout\",\"exit_code\"]}}}
+  {\"steps\":[{\"action\":\"request\",\"input\":{\"$map\":[[\"method\",\"GET\"],
+   [\"path\",\"/items/1\"]]}}],
+   \"points\":{\"read\":{\"after_step\":0,\"components\":[\"result\"]}}}
+  {\"steps\":[{\"action\":\"call\",\"input\":{\"$map\":[[\"fn\",\"inc\"],[\"args\",[2]]]}}],
+   \"points\":{\"end\":{\"after_step\":0,\"components\":[\"result\"]}}}
+$map is a map as a list of [key, value] pairs. Write each body on a single line;
+ata inputs --json shows the recorded ones.
 
 With --as generator, FILE is a command that prints such args lines. ata diff
 runs it in a copy of the project folder, with the number of inputs wanted as its
@@ -313,14 +337,6 @@ Step: {\"action\": \"request\", \"input\": {\"$map\": [[\"method\", \"GET\"],
   [\"body\", ...], [\"bind\", {\"$map\": [[\"id\", [\"id\"]]]}]]}}
 Observations: `result` ({ok: {$map: [[status, int], [headers, $map], [body, value]]}}).";
 
-pub(crate) const ENCODE_HELP: &str = "\
-Input: one JSON scenario body per line, no `scenario_id`. Output: pool lines
-{\"body\", \"scenario_id\"} in canonical form, in input order. A repeated
-scenario is refused. Example, for the `command` driver:
-  {\"points\":{\"p\":{\"after_step\":0,\"components\":[\"stdout\",\"exit_code\"]}},
-   \"steps\":[{\"action\":\"run\",\"input\":{\"$map\":[[\"args\",[\"hello\"]]]}}]}
-(written on a single line)";
-
 pub(crate) const DECIDE_HELP: &str = "\
 No proposal stops the work: the user can decide them all at the end.
 `ata decide` shows each waiting one with its review; approve, reject or leave it.
@@ -377,6 +393,62 @@ pub(crate) struct Args {
     pub(crate) command: Option<Command>,
 }
 
+impl Args {
+    /// Like `try_parse_from`, but the units of `--final` and `--show-hidden` may also stand apart
+    /// from the flag, as in `ata --final --strict main`. Only with one of these flags is a loose
+    /// word a unit: without them it stays an unknown subcommand, so a mistyped command runs nothing.
+    pub(crate) fn try_parse_any_order<I>(argv: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator,
+        I::Item: Into<OsString>,
+    {
+        const APART: &str = "units_apart";
+        let argv: Vec<OsString> = argv.into_iter().map(Into::into).collect();
+        let flagged = argv
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .filter_map(|arg| arg.to_str())
+            .any(|arg| {
+                matches!(
+                    arg.split_once('=').map_or(arg, |(flag, _)| flag),
+                    "--final" | "--show-hidden"
+                )
+            });
+        let mut command = Self::command();
+        if flagged {
+            command = command.arg(
+                Arg::new(APART)
+                    .num_args(0..)
+                    .action(ArgAction::Append)
+                    .hide(true),
+            );
+        }
+        let mut matches = command.try_get_matches_from_mut(argv)?;
+        let apart: Vec<String> = match flagged {
+            true => matches.remove_many(APART).into_iter().flatten().collect(),
+            false => Vec::new(),
+        };
+        let mut args =
+            Self::from_arg_matches_mut(&mut matches).map_err(|err| err.format(&mut command))?;
+        if apart.is_empty() {
+            return Ok(args);
+        }
+        if let Some(units) = &mut args.final_units {
+            units.extend(apart);
+        } else if let Some(unit @ None) = &mut args.show_hidden
+            && apart.len() == 1
+        {
+            *unit = apart.into_iter().next();
+        } else {
+            return Err(command.error(
+                clap::error::ErrorKind::TooManyValues,
+                "--show-hidden takes at most one unit",
+            ));
+        }
+        Ok(args)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub(crate) enum GateEnvArg {
     Local,
@@ -388,20 +460,6 @@ pub(crate) enum ModeArg {
     Ask,
     Auto,
     Skip,
-}
-
-#[derive(Subcommand)]
-pub(crate) enum ShowCommand {
-    /// Show the recorded baseline set for a unit.
-    Baseline { unit: String },
-    /// List the target files of a unit in the target workspace.
-    Files { unit: String },
-    /// List the target's declared checker identities.
-    Checkers,
-    /// Build and show the agent context envelope for a unit.
-    Context { unit: String },
-    /// Show a proposal and its review details.
-    Proposal { proposal: String },
 }
 
 #[derive(Subcommand)]
@@ -430,17 +488,10 @@ pub(crate) enum Command {
         #[arg(long, value_name = "TEXT")]
         reason: String,
     },
-    /// Inspect recorded state, files, checkers, context, or proposals.
-    Show {
-        #[command(subcommand)]
-        target: ShowCommand,
-    },
     /// Run two programs on the same inputs and show where they differ: those of the migration in
     /// this folder, or any two without setup.
     #[command(after_long_help = DIFF_HELP)]
     Diff(crate::commands::diff::Diff),
-    /// Build the target and compare it with the recorded baseline; the result is not authoritative.
-    Compare { units: Vec<String> },
     /// Propose a migration contract (set-contract), gate policy (set-policy), or stderr ignore rule for user review.
     #[command(group(ArgGroup::new("document").required(true).args(["contract", "policy", "ignore_stderr"])))]
     Propose {
@@ -477,30 +528,9 @@ pub(crate) enum Command {
     Recover,
     /// Reproduce baselines on the original side and sign the reproduction events.
     Reproduce { units: Vec<String> },
-    /// Reproduce baselines and attest whether all verification checks pass.
-    Gate {
-        units: Vec<String>,
-        /// Gate execution environment (`local` stages target in a temp dir; `separate` runs without original sources).
-        #[arg(long, value_enum, default_value_t = GateEnvArg::Local)]
-        env: GateEnvArg,
-        /// Strict verification mode (larger sealed batch, runs optional checkers, full breakdown).
-        #[arg(long)]
-        strict: bool,
-        /// Show full evidence breakdown (display-only; does not alter verification rigor or evidence).
-        #[arg(long)]
-        verbose: bool,
-        /// Force a new run even when nothing bound changed since the last gate.
-        #[arg(long)]
-        again: bool,
-    },
-    /// Show the migration status and its reasons for one or all units.
-    Status { unit: Option<String> },
     /// Run a default tool operation (host command; reads the request on stdin).
     #[command(subcommand, hide = true)]
     Operation(crate::commands::operation::Operation),
-    /// Author scenario pools.
-    #[command(subcommand)]
-    Scenarios(crate::commands::scenarios::Scenarios),
     /// Run a shipped driver for a tool manifest (`["ata", "driver", <name>]`) on stdin/stdout.
     #[command(hide = true)]
     Driver {
@@ -604,12 +634,6 @@ mod tests {
             parse(&["diff", "old", "new"]).unwrap(),
             Command::Diff(_)
         ));
-        let Command::Gate { units, again, .. } = parse(&["gate", "calc", "--again"]).unwrap()
-        else {
-            panic!("expected gate");
-        };
-        assert_eq!(units, ["calc"]);
-        assert!(again);
     }
 
     #[test]
@@ -634,6 +658,40 @@ mod tests {
             assert_eq!(unit.as_deref(), expected);
         }
         assert!(parse(&["add", "gen", "--as", "generator", "--remove"]).is_ok());
+    }
+
+    #[test]
+    fn units_may_stand_apart_from_final_and_show_hidden() {
+        let parse = |args: &[&str]| Args::try_parse_any_order(["ata"].iter().chain(args));
+        for order in [
+            &["--final", "--strict", "main"][..],
+            &["--strict", "--final", "main"],
+            &["main", "--strict", "--final"],
+            &["--final", "--env", "separate", "main", "--strict"],
+            &["--final=main", "--strict"],
+        ] {
+            let args = parse(order).unwrap();
+            assert_eq!(args.final_units.unwrap(), ["main"], "{order:?}");
+            assert!(args.strict && args.command.is_none(), "{order:?}");
+        }
+        let both = parse(&["--final", "a", "--strict", "b"]).unwrap();
+        assert_eq!(both.final_units.unwrap(), ["a", "b"]);
+        for order in [
+            &["--show-hidden", "--project", "p", "main"][..],
+            &["main", "--show-hidden"],
+        ] {
+            let args = parse(order).unwrap();
+            assert_eq!(args.show_hidden, Some(Some("main".into())), "{order:?}");
+        }
+        for wrong in [
+            &["statsu"][..],
+            &["--strict", "main"],
+            &["--json", "statsu"],
+            &["--show-hidden", "a", "b"],
+            &["--show-hidden", "--json", "a", "b"],
+        ] {
+            assert!(parse(wrong).is_err(), "{wrong:?}");
+        }
     }
 
     #[test]

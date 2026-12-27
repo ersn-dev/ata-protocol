@@ -269,25 +269,6 @@ fn assert_zero_hidden_leak(
         );
     }
 
-    let agent_snap = h
-        .kernel
-        .agent_snapshot(UnitRequest { unit: UNIT.into() })
-        .unwrap();
-    let snap_text = format!(
-        "{:?} {:?}",
-        agent_snap.state,
-        agent_snap
-            .comparison
-            .as_ref()
-            .map(|res| res.as_ref().map(|r| r.to_json()))
-    );
-    for needle in &forbidden {
-        assert!(
-            !snap_text.contains(needle),
-            "agent_snapshot leaked {needle:?}: {snap_text}"
-        );
-    }
-
     let agent_ver = h.kernel.agent_compare(request()).unwrap();
     let ver_text = agent_ver.to_json().to_string();
     for needle in &forbidden {
@@ -684,5 +665,50 @@ fn the_gate_report_records_target_prerequisite_results_only_when_declared() {
             .iter_errors(&object)
             .map(|e| e.to_string())
             .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_gate_that_stops_early_reports_its_configured_checks_as_not_run() {
+    let mut h = Harness::new();
+    h.record();
+    *h.checkers.borrow_mut() = vec![ComponentIdentity {
+        name: "ext-diff".into(),
+        version: "1.0.0".into(),
+        digest: digest("ext-diff-binary"),
+    }];
+    // More hidden inputs than the unit has: the gate stops before the target is prepared.
+    let proposal = h
+        .propose_policy(&policy_doc(
+            1,
+            3,
+            json!({"diff-check": {
+                "kind": "differential",
+                "checker": {"name": "ext-diff", "digest": digest("ext-diff-binary")},
+                "scenarios": "selection",
+                "bound": ["policy"]
+            }}),
+        ))
+        .unwrap();
+    h.approve(&proposal);
+    let gate = h.gate();
+    assert!(!gate.event.passed);
+    let report = public_report_json(&h, &gate.event);
+    assert!(evidence_validator().is_valid(&report));
+    assert_eq!(report["items"][0]["check"], "diff-check");
+    assert_eq!(report["items"][0]["status"], "not-run");
+    assert!(h.check_requests.borrow().is_empty());
+}
+
+#[test]
+fn a_gate_without_a_copy_scan_records_that_none_ran() {
+    let mut h = Harness::new();
+    h.record();
+    let gate = h.gate();
+    let report = public_report_json(&h, &gate.event);
+    assert!(evidence_validator().is_valid(&report));
+    assert_eq!(
+        report["independence"]["copy_scan"],
+        json!({"status": "not-run"})
     );
 }

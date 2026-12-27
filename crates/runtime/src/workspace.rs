@@ -158,6 +158,7 @@ impl Runtime {
                         &self.root,
                         &self.workspace,
                         self.tool.target_name(),
+                        self.session.source.as_deref(),
                     ));
                     unstaged.revision(unit.clone()).map_err(|err| {
                         side_error(self.tool.name(), Some(self.tool.target_name()), err)
@@ -172,11 +173,13 @@ impl Runtime {
                     &self.root,
                     &self.workspace,
                     self.tool.target_name(),
+                    self.session.source.as_deref(),
                 ));
                 let mut target_side = self.tool.target(tool_session(
                     &staged.root,
                     &staged.workspace,
                     self.tool.target_name(),
+                    self.session.source.as_deref(),
                 ));
                 let scan =
                     self.local_copy_scan(&unit, &original_files, &staged, &mut target_side)?;
@@ -191,6 +194,7 @@ impl Runtime {
                     &self.root,
                     &self.workspace,
                     &self.tool,
+                    self.session.source.as_deref(),
                     &self.check_budget,
                 ));
                 if self.agent_channel {
@@ -218,6 +222,7 @@ impl Runtime {
                     &self.root,
                     &self.workspace,
                     self.tool.target_name(),
+                    self.session.source.as_deref(),
                 ));
                 let scan = self.separate_copy_scan(&unit, &original_files, &mut target_side)?;
                 let store = store_for(self.root.clone(), &self.config);

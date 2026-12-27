@@ -40,6 +40,7 @@ fn session(root: &Path) -> ToolSession {
         root: root.canonicalize().unwrap(),
         workspace: root.canonicalize().unwrap().join("migrated"),
         target: "target".into(),
+        source: None,
     }
 }
 

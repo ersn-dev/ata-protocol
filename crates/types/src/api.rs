@@ -294,26 +294,6 @@ pub struct FilesResponse {
     pub files: Vec<String>,
 }
 
-/// Canonical baseline set exported for user inspection.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BaselineResponse {
-    /// Digest of the canonical baseline text.
-    pub baseline_digest: String,
-    /// Canonical JSON baseline text.
-    pub text: String,
-}
-
-impl From<&BaselineSet> for BaselineResponse {
-    fn from(set: &BaselineSet) -> Self {
-        let text = set.to_canonical();
-        let baseline_digest = crate::json::digest(&text);
-        Self {
-            baseline_digest,
-            text,
-        }
-    }
-}
-
 /// A diagnostic comparison of one target build; never a verdict.
 #[derive(Debug, Clone)]
 pub struct CompareResponse {
@@ -715,22 +695,8 @@ pub struct AgentUnitState {
     pub reasons: Vec<String>,
     /// Who accepted what for the unit, and what waits for a decision; nothing hidden.
     pub decisions: Decisions,
-    /// Whether forward progress requires a human/user action.
-    pub requires_human: bool,
-    /// Exact user-channel CLI command to unblock progress, if applicable.
-    pub next_command: Option<String>,
     /// The latest authenticated gate outcome, if any; not a freshness claim.
     pub last_gate: Option<bool>,
-}
-
-/// Internal kernel-to-front-end projection of agent-facing progress and visible findings
-/// read from one state snapshot (never serialized on the wire directly).
-#[derive(Debug)]
-pub struct AgentSnapshot {
-    /// Projected unit progress.
-    pub state: AgentUnitState,
-    /// Fresh comparison or a sanitized error; absent before recording.
-    pub comparison: Option<Result<CompareReport, ApiError>>,
 }
 
 /// Agent-facing pending re-record item without candidate baseline digest.
@@ -830,7 +796,7 @@ impl From<ProposeResponse> for AgentProposalSummary {
     }
 }
 
-/// Agent-facing gate outcome with safe, non-hidden reasons and human handoff guidance.
+/// Agent-facing gate outcome with safe, non-hidden reasons.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentGateResponse {
     /// Whether the gate passed.
@@ -857,10 +823,6 @@ pub struct AgentGateResponse {
     pub sealed: SealedSummary,
     /// Safe, non-hidden reasons explaining why the gate did not pass.
     pub reasons: Vec<String>,
-    /// Whether resolving the gate failure requires a human/user action.
-    pub requires_human: bool,
-    /// Exact user-channel CLI command to unblock progress, if applicable.
-    pub next_command: Option<String>,
     /// Who accepted what the gate shows, without the differences of the hidden arm.
     pub decisions: Decisions,
     /// Whether a hidden arm was left out of `decisions`.
@@ -951,14 +913,10 @@ pub trait AgentKernelApi {
         &mut self,
         request: ProposeRemovalRequest,
     ) -> Result<AgentProposalSummary, ApiError>;
-    /// List the target files of a unit in the target workspace; creates none.
-    fn agent_files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
     /// Replay the current target and return the kernel's agent-facing comparison.
     fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError>;
     /// List the recorded inputs that `agent_compare` shows results for. Runs nothing.
     fn agent_inputs(&mut self, request: UnitRequest) -> Result<AgentInputs, ApiError>;
-    /// Read progress and visible findings from the same project transaction.
-    fn agent_snapshot(&mut self, request: UnitRequest) -> Result<AgentSnapshot, ApiError>;
     /// Submit a candidate contract and return redacted proposal metadata.
     fn agent_propose_contract(
         &mut self,

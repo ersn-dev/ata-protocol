@@ -1,5 +1,5 @@
-//! Contract: manifest loading, validation, bindings, checkers and context through the public
-//! `ata_host` API.
+//! Contract: manifest loading, validation, bindings and checkers through the public `ata_host`
+//! API.
 
 use ata_host::{MANIFEST_FILE, Tool};
 use ata_types::json::serde_json::{Value, json};
@@ -7,7 +7,6 @@ use ata_types::json::serde_json::{Value, json};
 use crate::json;
 
 mod checkers;
-mod context;
 mod project_files;
 #[cfg(unix)]
 mod references;
@@ -268,6 +267,7 @@ fn side_identities_name_the_source_and_the_target() {
         root: temp.path().to_owned(),
         workspace: temp.path().join("migrated"),
         target: "target".into(),
+        source: None,
     };
     assert_eq!(
         tool.original(session.clone()).identity_for("original").name,
@@ -290,6 +290,7 @@ fn the_pool_binds_the_original_revision_only_when_the_source_driver_declares_it(
             root: temp.path().canonicalize().unwrap(),
             workspace: temp.path().join("migrated"),
             target: "target".into(),
+            source: None,
         };
         let mut original = tool.unwrap().original(session);
         let mut revision = || original.revision("inc".into(), "original".into()).unwrap();
@@ -308,6 +309,7 @@ fn an_empty_pool_has_no_scenarios_and_an_empty_selection_launches_no_driver() {
         root: temp.path().canonicalize().unwrap(),
         workspace: temp.path().join("migrated"),
         target: "target".into(),
+        source: None,
     };
     let mut original = tool.unwrap().original(session);
     std::fs::write(temp.path().join("pool.jsonl"), "").unwrap();
@@ -376,6 +378,7 @@ fn multi_source_manifest_pools_targets_discover_and_snapshot() {
         root: temp.path().to_owned(),
         workspace: temp.path().join("migrated"),
         target: "target".into(),
+        source: None,
     };
     let target = tool.target(session.clone());
     assert!(target.accepts_source("original"));
@@ -425,6 +428,7 @@ fn discover_units(
         root: directory.to_owned(),
         workspace: directory.to_owned(),
         target: tool.target_name().to_owned(),
+        source: None,
     };
     tool.original(session).discover().map_err(|err| err.message)
 }
@@ -550,7 +554,6 @@ fn refine_composes_every_operation_and_checks_the_default_stage() {
     let err = discover_units(&tool.unwrap(), temp.path()).unwrap_err();
     assert!(err.contains("no scenario pool for unit \"nope\""), "{err}");
 
-    // `append` stays a context-only refinement.
     let (_temp, tool) = inc_fixture(|manifest| {
         manifest["operations"]["discover"] = json!({
             "mode": "refine", "base": ["python3", "operation.py", "discover"], "append": "deps.lock",
@@ -561,4 +564,62 @@ fn refine_composes_every_operation_and_checks_the_default_stage() {
         err.contains("discover operation: unexpected member \"append\""),
         "{err}"
     );
+}
+
+#[test]
+fn a_manifest_that_declares_the_removed_context_operation_is_sent_to_note() {
+    let (_temp, tool) = inc_fixture(|manifest| {
+        manifest["operations"]["context"] =
+            json!({"mode": "own", "command": ["python3", "operation.py", "context"]});
+    });
+    let err = tool.err().expect("a removed operation");
+    assert!(err.contains("`context`") && err.contains("`note`"), "{err}");
+}
+
+#[test]
+fn an_operation_learns_the_source_that_the_session_is_pinned_to() {
+    use ata_types::sides::OriginalSide as _;
+
+    let (temp, tool) = inc_fixture(|manifest| {
+        manifest["scenario_pools"] = json!({"original": "pool", "unpinned": "pool"});
+    });
+    let tool = tool.unwrap();
+    // Names one unit after what the request says of the source.
+    std::fs::write(
+        temp.path().join("operation.py"),
+        "import json, sys\n\
+         source = json.load(sys.stdin)['session'].get('source', 'unpinned')\n\
+         print(json.dumps({'ok': {'units': [source]}}))\n",
+    )
+    .unwrap();
+    for (source, seen) in [(Some("original"), "original"), (None, "unpinned")] {
+        let mut original = tool.original(ata_host::ToolSession {
+            root: temp.path().canonicalize().unwrap(),
+            workspace: temp.path().join("migrated"),
+            target: "target".into(),
+            source: source.map(str::to_owned),
+        });
+        assert_eq!(original.discover().unwrap()[0].id, seen);
+    }
+}
+
+#[test]
+fn a_process_that_was_given_no_input_keeps_the_end_of_its_stderr_in_its_error() {
+    use ata_types::sides::OriginalSide as _;
+
+    let (temp, tool) = inc_fixture(|_| ());
+    std::fs::write(
+        temp.path().join("operation.py"),
+        "import sys\nsys.stderr.write('x' * 100000 + ' the cause')\nsys.exit(1)\n",
+    )
+    .unwrap();
+    let mut original = tool.unwrap().original(ata_host::ToolSession {
+        root: temp.path().canonicalize().unwrap(),
+        workspace: temp.path().join("migrated"),
+        target: "target".into(),
+        source: None,
+    });
+    let err = original.discover().unwrap_err().message;
+    assert!(err.ends_with("the cause"), "{err}");
+    assert!(err.len() < 8192, "{}", err.len());
 }

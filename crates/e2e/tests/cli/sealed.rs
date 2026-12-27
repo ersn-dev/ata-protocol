@@ -11,6 +11,7 @@ use std::{
 
 use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
 use ata_types::{
+    api::{StatusRequest, UnitStatus},
     json::{parse_strict, serde_json::Value},
     sealed::REVEALED_BATCH_SCHEMA,
 };
@@ -56,6 +57,12 @@ impl Fixture {
         } else {
             &output.stdout
         })
+    }
+
+    /// How many inputs `ata inputs` lists.
+    fn listed_inputs(&self, authority: &str) -> usize {
+        let listed = self.json(&["--authority", authority, "inputs", "inc"], 0);
+        listed["units"][0]["inputs"].as_array().unwrap().len()
     }
 
     fn write_target(&self, source: &str) {
@@ -116,16 +123,14 @@ fn recorded_answer_port_fails_sealed_batch_and_reveals_permanently() {
         "def inc(n):\n    if n == 1:\n        return 2\n    if n == 2:\n        return 3\n    if n == -1:\n        raise ValueError('negative input')\n    return -999999\n",
     );
 
-    // Static compare passes (3/3) and makes no sealed input.
-    let cmp_before = fixture.json(&["--authority", auth, "compare", "inc"], 0);
-    assert_eq!(cmp_before["comparison"]["counts"]["match"], 3);
-    assert_eq!(
-        cmp_before["comparison"]["points"].as_array().unwrap().len(),
-        3
-    );
+    // `ata diff` passes (3/3) and makes no sealed input.
+    let diff_before = fixture.json(&["--authority", auth, "diff", "inc"], 0);
+    assert_eq!(diff_before["same"], 3, "{diff_before}");
+    assert_eq!(fixture.listed_inputs(auth), 3);
 
-    // Gate runs Phase 1 (passes) -> Phase 2 makes and runs a sealed batch -> lookup-table port FAILS!
-    let failed_gate = fixture.json(&["--authority", auth, "gate", "inc"], 1);
+    // The final check passes on those, then makes and runs a sealed batch: the lookup table fails.
+    let failed = fixture.json(&["--authority", auth, "--final", "inc"], 1);
+    let failed_gate = &failed["units"][0];
     assert_eq!(failed_gate["event"]["passed"], false);
     let revealed_digest = failed_gate["event"]["revealed_digest"]
         .as_str()
@@ -137,24 +142,32 @@ fn recorded_answer_port_fails_sealed_batch_and_reveals_permanently() {
     let revealed_count = revealed_json["entries"].as_array().unwrap().len();
     assert!(revealed_count >= 30);
 
-    // After reveal, those failing sealed scenarios are permanently visible in `ata compare`.
-    let cmp_after = fixture.json(&["--authority", auth, "compare", "inc"], 1);
-    assert_eq!(
-        cmp_after["comparison"]["points"].as_array().unwrap().len(),
-        3 + revealed_count
-    );
+    // After reveal, those failing sealed scenarios are permanently visible.
+    assert_eq!(fixture.listed_inputs(auth), 3 + revealed_count);
+    fixture.json(&["--authority", auth, "diff", "inc"], 1);
 
     // Fix the port to actually compute `n + 1` (matching `INC_PROGRAM`).
     fixture.write_target(INC_PROGRAM);
 
-    // Gate now passes (visible + previously revealed + next sealed batch).
-    let passed_gate = fixture.json(&["--authority", auth, "gate", "inc"], 0);
+    // The check now passes (visible + previously revealed + next sealed batch).
+    let passed = fixture.json(&["--authority", auth, "--final", "inc"], 0);
+    let passed_gate = &passed["units"][0];
     assert_eq!(passed_gate["event"]["passed"], true);
     assert!(passed_gate["event"]["revealed_digest"].is_string());
 
-    // Passing gate's own `revealed_digest` must not invalidate `ata status` freshness.
-    let status = fixture.json(&["--authority", auth, "status", "inc"], 0);
-    assert_eq!(status["units"][0]["status"], "verified");
+    // Its own `revealed_digest` must not make the check stale.
+    let config = ata_runtime::RuntimeConfig {
+        tool_roots: vec![fixture.tool_dir.clone()],
+        allow_direct: true,
+        authority_dir: Some(authority.path().to_path_buf()),
+        ..ata_runtime::RuntimeConfig::default()
+    };
+    let status = ata_runtime::open(fixture.root().to_path_buf(), config)
+        .unwrap()
+        .api()
+        .status(StatusRequest { unit: None })
+        .unwrap();
+    assert_eq!(status.units[0].status, UnitStatus::Verified);
 }
 
 #[test]
@@ -180,7 +193,8 @@ fn a_gate_runs_every_stored_input_and_publishes_no_seed() {
     fixture.json(&["--authority", auth, "reproduce", "inc"], 0);
 
     fixture.write_target(INC_PROGRAM);
-    let gate = fixture.json(&["--authority", auth, "gate", "inc"], 0);
+    let report = fixture.json(&["--authority", auth, "--final", "inc"], 0);
+    let gate = &report["units"][0];
     assert_eq!(gate["event"]["passed"], true);
     // A revealed scenario must not carry the seed: the unspent ones could be computed from it.
     let revealed = gate["event"]["revealed_digest"].as_str().unwrap();
@@ -195,11 +209,7 @@ fn a_gate_runs_every_stored_input_and_publishes_no_seed() {
     }
 
     // 3 recorded inputs and all revealed ones.
-    let cmp_after = fixture.json(&["--authority", auth, "compare", "inc"], 0);
-    assert_eq!(
-        cmp_after["comparison"]["points"].as_array().unwrap().len(),
-        63
-    );
+    assert_eq!(fixture.listed_inputs(auth), 63);
 }
 
 /// Write the executable `tool` script printing `stdout` into `bin`.

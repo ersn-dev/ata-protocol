@@ -211,29 +211,6 @@ fn an_absent_error_message_is_not_an_assertable_location() {
 }
 
 #[test]
-fn agent_context_conformance_cases_match_schema() {
-    let schema = validator(
-        "agent-context",
-        include_str!("../../../../schemas/agent-context.schema.json"),
-    );
-    let fixture = parse_strict(include_str!(
-        "../../../../conformance/agent-context/cases.json"
-    ))
-    .unwrap();
-    for case in fixture["cases"].as_array().unwrap() {
-        let name = case["name"].as_str().unwrap();
-        let envelope = &case["envelope"];
-        assert!(
-            schema.is_valid(envelope),
-            "{name}: schema rejected envelope"
-        );
-        let canonical = canonical_json(envelope).unwrap();
-        assert_eq!(canonical, case["canonical"], "{name}: canonical");
-        assert_eq!(digest(&canonical), case["digest"], "{name}: digest");
-    }
-}
-
-#[test]
 fn tool_snapshot_reader_and_schema_agree() {
     let schema = validator(
         "tool-snapshot",

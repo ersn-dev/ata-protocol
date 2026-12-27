@@ -311,3 +311,36 @@ fn the_note_of_the_manifest_is_shown_bound_and_kept() {
     assert_eq!(answer["manifest_note"], noted["note"], "{answer}");
     assert!(project.read(manifest).contains("Keep the exit codes."));
 }
+
+#[test]
+fn the_checkers_of_the_target_are_listed_as_a_policy_names_them() {
+    let project = started();
+    assert_eq!(status(&project)["checkers"], json!([]));
+    assert!(!text(&project).contains("Checkers"));
+
+    let manifest = "ata/ata-tool.json";
+    let mut checked = parse_strict(&project.read(manifest)).unwrap();
+    project.write("ata/lint.py", "raise SystemExit(0)\n");
+    checked["targets"]["new"]["files"] = json!({"lint": "lint.py"});
+    checked["targets"]["new"]["checkers"] = json!({"lint": {
+        "version": "1.2.0",
+        "kind": "x-lint",
+        "command": ["python3", "lint.py"],
+        "files": ["lint"],
+    }});
+    project.write(manifest, &checked.to_string());
+    let mut runtime = Runtime::replace_snapshot(project.folder.path().into(), project.config())
+        .map(|_| ata_runtime::open(project.folder.path().into(), project.config()).unwrap());
+    let known = runtime.as_mut().unwrap().checkers().unwrap();
+    assert_eq!(known.len(), 1);
+
+    let answer = status(&project);
+    assert_eq!(
+        answer["checkers"],
+        json!([{"name": "lint", "version": "1.2.0", "digest": known[0].digest}]),
+        "{answer}"
+    );
+    let line = format!("  lint  version 1.2.0  {}\n", known[0].digest);
+    let shown = text(&project);
+    assert!(shown.contains(&line), "{shown}");
+}

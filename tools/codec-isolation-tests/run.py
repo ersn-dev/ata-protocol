@@ -9,8 +9,9 @@ project: first one after the other, then both at once. For every session it chec
   manifest's `CODEC_TOOL`;
 - the session's evidence store (`.ata/`) names none of the other tool's identifiers;
 - sequential and concurrent runs produce byte-identical baselines and the same revisions;
-- the target matches and passes the gate; planted wrong targets are caught by plain comparison of
-  the custom types; the tolerant type's rounding-boundary unit (`ledger-boundary`) mismatches.
+- the target matches and passes the final check; planted wrong targets are caught by plain
+  comparison of the custom types; the tolerant type's rounding-boundary unit (`ledger-boundary`)
+  mismatches.
 
 Experiment setup: approve an all-preserve contract for `ledger` that compares error classes,
 not messages. The ledger implementations format one error differently. All other units
@@ -119,7 +120,7 @@ class Session:
             raise RuntimeError(f"{self.tool}: contract approval failed: {review}")
         return proposal["contract_digest"]
 
-    def run(self, gate_units, rendezvous=None):
+    def run(self, rendezvous=None):
         proc = self.ata_cmd(
             "start", "--tool", self.tool, "--workspace", "migrated", rendezvous=rendezvous
         )
@@ -128,26 +129,24 @@ class Session:
             self.approved_contract = self.approve_ledger_contract()
         else:
             self.approved_contract = None
-        self.compare = {}
+        self.final = {}
+        self.exit_codes = {}
         for unit in self.ids["units"]:
-            proc = self.ata_cmd("--json", "compare", unit)
-            # The JSON report is printed whether or not the cases match.
-            self.compare[unit] = json.loads(proc.stdout) if proc.stdout.startswith("{") else None
-            if self.compare[unit] is not None:
+            proc = self.ata_cmd("--json", "--final", unit)
+            # A report is printed whether or not the check passes; an error goes to stderr.
+            report = json.loads(proc.stdout)["units"][0] if proc.stdout else None
+            check(report is not None, f"{self.tool}: final check of {unit} failed: {proc.stderr[-500:]}")
+            self.final[unit] = report
+            self.exit_codes[unit] = proc.returncode
+            if report is not None:
                 expected = self.approved_contract if unit == "ledger" else None
-                check(self.compare[unit]["contract_digest"] == expected,
+                check(report["event"].get("contract_digest") == expected,
                       f"{self.tool}: {unit} did not use the expected contract {expected}")
-        self.gate = {unit: self.ata_cmd("gate", unit) for unit in gate_units}
         return self
 
-    def points(self, unit):
-        report = self.compare.get(unit)
-        return report["comparison"]["points"] if report else None
-
-    def statuses(self, unit):
-        points = self.points(unit)
-        return ([outcome["status"] for point in points for outcome in point["outcomes"]]
-                if points is not None else None)
+    def counts(self, unit):
+        report = self.final.get(unit)
+        return report["event"]["counts"] if report else None
 
     def codec_lines(self):
         lines = []
@@ -169,7 +168,10 @@ def comparable_objects(evidence):
     for name, content in evidence.items():
         if not name.startswith("objects/"):
             continue
-        value = json.loads(content)
+        try:
+            value = json.loads(content)
+        except ValueError:  # a file of the tool snapshot
+            value = None
         if isinstance(value, dict) and value.get("schema") == "urn:ata-protocol:schema:evidence:1":
             del value["inputs_digest"]
             # The report's digest (and therefore filename) also depends on its context.
@@ -213,14 +215,14 @@ def main():
                          "concurrent_rendezvous": "first recording driver loads"}}
     with tempfile.TemporaryDirectory(prefix="ata-codec-") as temp:
         temp = pathlib.Path(temp)
-        gate = {"ledger": ["ledger"], "calendar": ["calendar"]}
+        main_units = {"ledger": "ledger", "calendar": "calendar"}
 
-        sequential = {t: Session(ata, t, temp / "seq").run(gate[t]) for t in TOOL_IDS}
+        sequential = {t: Session(ata, t, temp / "seq").run() for t in TOOL_IDS}
         concurrent = {t: Session(ata, t, temp / "con") for t in TOOL_IDS}
         rendezvous = temp / "record-rendezvous"
         rendezvous.mkdir()
         with ThreadPoolExecutor(max_workers=len(concurrent)) as executor:
-            jobs = [executor.submit(s.run, gate[t], rendezvous) for t, s in concurrent.items()]
+            jobs = [executor.submit(s.run, rendezvous) for t, s in concurrent.items()]
             for job in jobs:
                 job.result()
         lifetimes = {}
@@ -240,12 +242,11 @@ def main():
             for tool, session in sessions.items():
                 other = next(t for t in TOOL_IDS if t != tool)
                 entry = check_scope(session, other)
-                main_unit = gate[tool][0]
-                entry["statuses"] = {u: session.statuses(u) for u in TOOL_IDS[tool]["units"]}
-                check(entry["statuses"][main_unit] and set(entry["statuses"][main_unit]) == {"match"},
-                      f"{mode} {tool}: {main_unit} statuses {entry['statuses'][main_unit]}")
-                entry["gate"] = {u: p.stdout.strip() for u, p in session.gate.items()}
-                check(all(p.returncode == 0 for p in session.gate.values()), f"{mode} {tool}: gate failed")
+                main_unit = main_units[tool]
+                entry["counts"] = {u: session.counts(u) for u in TOOL_IDS[tool]["units"]}
+                check(set(entry["counts"][main_unit] or {}) == {"match"},
+                      f"{mode} {tool}: {main_unit} counts {entry['counts'][main_unit]}")
+                check(session.exit_codes[main_unit] == 0, f"{mode} {tool}: final check failed")
                 if session.approved_contract is not None:
                     entry["approved_contract"] = session.approved_contract
                 report[tool] = entry
@@ -260,21 +261,23 @@ def main():
             summary["same_evidence_sequential_and_concurrent"][tool] = same
             check(same, f"{tool}: evidence differs beyond its session context")
             for unit in TOOL_IDS[tool]["units"]:
-                check(seq.compare[unit]["target_revision"] == con.compare[unit]["target_revision"],
+                check(seq.final[unit]["event"]["target_revision"] == con.final[unit]["event"]["target_revision"],
                       f"{tool}: {unit} target revision differs between sequential and concurrent runs")
 
-        summary["ledger_boundary"] = sequential["ledger"].points("ledger-boundary")
-        check(sequential["ledger"].statuses("ledger-boundary") == ["mismatch"],
-              "ledger-boundary did not mismatch")
+        boundary = sequential["ledger"].final["ledger-boundary"]
+        summary["ledger_boundary"] = boundary["differences"]
+        check(boundary["event"]["counts"] == {"mismatch": 1} and boundary["differences"],
+              f"ledger-boundary did not mismatch: {boundary['event']['counts']}")
 
         summary["mutants"] = {}
         for tool, label, old, new, expected in MUTANTS:
-            session = Session(ata, tool, temp / "mut" / label, (old, new)).run(gate[tool])
-            statuses = session.statuses(gate[tool][0])
-            caught = bool(statuses) and "mismatch" in statuses and session.gate[gate[tool][0]].returncode != 0
-            summary["mutants"][label] = {"tool": tool, "mismatches": statuses and statuses.count("mismatch"),
+            session = Session(ata, tool, temp / "mut" / label, (old, new)).run()
+            unit = main_units[tool]
+            counts = session.counts(unit) or {}
+            caught = bool(counts.get("mismatch")) and session.exit_codes[unit] != 0
+            summary["mutants"][label] = {"tool": tool, "mismatches": counts.get("mismatch", 0),
                                          "caught": caught, "expected_caught": expected}
-            check(caught == expected, f"mutant {label}: caught={caught}, expected {expected}: {statuses}")
+            check(caught == expected, f"mutant {label}: caught={caught}, expected {expected}: {counts}")
     summary["failures"] = failures
     print(json.dumps(summary, indent=2))
     return 1 if failures else 0

@@ -11,7 +11,7 @@ use std::{
 use ata_runtime::{Runtime, RuntimeConfig};
 use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool, turn_sealed_inputs_off};
 use ata_types::{
-    api::{DecideRequest, ProposalRequest, SetModeRequest},
+    api::{DecideRequest, ProposalRequest, SetModeRequest, UnitRequest},
     decisions::DecisionMode,
     json::{
         canonical_json, parse_strict,
@@ -91,40 +91,33 @@ impl Fixture {
     }
 
     fn baseline_digest(&self) -> String {
-        let reply = self.json(&["show", "baseline", "inc"], 0);
-        reply["baseline_digest"].as_str().unwrap().to_owned()
+        let unit = "inc".to_owned();
+        let set = self.user().api().baseline(UnitRequest { unit }).unwrap();
+        set.digest()
     }
 
-    fn baseline_ids(&self) -> Vec<String> {
-        let reply = self.json(&["show", "baseline", "inc"], 0);
-        let set = parse_strict(reply["text"].as_str().unwrap()).unwrap();
-        set["scenarios"]
+    /// The ids that `ata inputs` lists.
+    fn input_ids(&self) -> Vec<String> {
+        let reply = self.json(&["inputs", "inc"], 0);
+        reply["units"][0]["inputs"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|scenario| scenario["scenario_id"].as_str().unwrap().to_owned())
+            .map(|input| input["scenario_id"].as_str().unwrap().to_owned())
             .collect()
     }
 
+    /// The one unit as `ata` alone answers about it.
     fn status(&self) -> Value {
-        self.json(&["status", "inc"], 0)["units"][0].clone()
+        self.json(&[], 0)["units"][0].clone()
     }
 
-    /// Gate and return the outcome status of every compared scenario.
-    fn gate(&self, passed: bool) -> Vec<(String, String)> {
-        let reply = self.json(&["gate", "inc"], i32::from(!passed));
-        assert_eq!(reply["event"]["passed"], passed, "{reply}");
-        reply["comparison"]["points"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|point| {
-                (
-                    point["scenario_id"].as_str().unwrap().to_owned(),
-                    point["outcomes"][0]["status"].as_str().unwrap().to_owned(),
-                )
-            })
-            .collect()
+    /// Run the final check and return the report of the unit.
+    fn check(&self, passed: bool) -> Value {
+        let reply = self.json(&["--final", "inc"], i32::from(!passed));
+        let unit = reply["units"][0].clone();
+        assert_eq!(unit["event"]["passed"], passed, "{reply}");
+        unit
     }
 
     /// The user channel of the project, as an interactive command opens it.
@@ -174,6 +167,18 @@ fn check_exit(output: Output, args: &[&str], exit: i32) -> Output {
     output
 }
 
+/// Of `total` compared outputs, only the one of the input 2 differs.
+fn assert_only_two_differs(report: &Value, total: u64) {
+    assert_eq!(report["outputs_total"], total, "{report}");
+    assert_eq!(report["outputs_matched"], total - 1, "{report}");
+    let differences = report["differences"].as_array().unwrap();
+    assert_eq!(differences.len(), 1, "{report}");
+    assert_eq!(differences[0]["count"], 1, "{report}");
+    let example = &differences[0]["example"];
+    assert_eq!(example["expected"]["text"], "3", "{report}");
+    assert_eq!(example["actual"]["text"], "0", "{report}");
+}
+
 fn body(n: i64) -> Value {
     json!({
         "steps": [{"action": "call", "input": {"$map": [["fn", "inc"], ["args", [n]]]}}],
@@ -192,30 +197,17 @@ fn id(n: i64) -> String {
 const WRONG_FOR_TWO: &str = "def inc(n):\n    return 0 if n == 2 else n + 1\n";
 
 #[test]
-fn an_input_that_failed_a_gate_keeps_failing_after_more_are_added() {
+fn an_input_that_failed_a_check_keeps_failing_after_more_are_added() {
     let fixture = Fixture::new(INC_PROGRAM, &[1], &[]);
     fixture.add(&[2], 0);
     fixture.write_target(WRONG_FOR_TWO);
-    assert!(
-        fixture
-            .gate(false)
-            .contains(&(id(2), "mismatch".to_owned()))
-    );
+    assert_only_two_differs(&fixture.check(false), 2);
 
     fixture.add(&[3, 4], 0);
-    let outcomes = fixture.gate(false);
-    assert_eq!(outcomes.len(), 4, "{outcomes:?}");
-    for (scenario, status) in outcomes {
-        let expected = if scenario == id(2) {
-            "mismatch"
-        } else {
-            "match"
-        };
-        assert_eq!(status, expected, "{scenario}");
-    }
+    assert_only_two_differs(&fixture.check(false), 4);
 
     fixture.write_target(INC_PROGRAM);
-    assert_eq!(fixture.gate(true).len(), 4);
+    assert_eq!(fixture.check(true)["outputs_matched"], 4);
 }
 
 #[test]
@@ -228,7 +220,9 @@ fn a_unit_without_inputs_gets_its_first_baseline_from_add_inputs() {
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("inc: nothing is recorded yet"), "{text}");
     assert!(text.contains("Next: ata add FILE --part inc"), "{text}");
-    assert_eq!(fixture.status()["status"], "discovered");
+    let status = fixture.status();
+    assert_eq!(status["state"], "not-checked", "{status}");
+    assert_eq!(status["inputs"], 0, "{status}");
 
     let args = ["add", "-", "--part", "inc", "--json"];
     let mut child = fixture
@@ -248,9 +242,9 @@ fn a_unit_without_inputs_gets_its_first_baseline_from_add_inputs() {
     let added = parse_strict(std::str::from_utf8(&output.stdout).unwrap().trim()).unwrap();
     assert_eq!(added["added"], 2, "{added}");
 
-    assert_eq!(fixture.baseline_ids(), [id(1), id(2)]);
+    assert_eq!(fixture.input_ids(), [id(1), id(2)]);
     fixture.write_target(INC_PROGRAM);
-    assert_eq!(fixture.gate(true).len(), 2);
+    assert_eq!(fixture.check(true)["outputs_total"], 2);
 }
 
 #[test]
@@ -258,7 +252,7 @@ fn only_an_approved_removal_takes_an_input_out() {
     // Without a snapshot the edited pool file is what every command reads.
     let fixture = Fixture::new(INC_PROGRAM, &[1, 2], &["--no-snapshot"]);
     fixture.write_target(INC_PROGRAM);
-    fixture.gate(true);
+    fixture.check(true);
     let digest = fixture.baseline_digest();
 
     let pool = fixture.tool_dir.join("pool.jsonl");
@@ -274,11 +268,7 @@ fn only_an_approved_removal_takes_an_input_out() {
     assert_eq!(recorded["recording"]["pending"], json!([]), "{recorded}");
     assert_eq!(fixture.baseline_digest(), digest);
     fixture.write_target(WRONG_FOR_TWO);
-    assert!(
-        fixture
-            .gate(false)
-            .contains(&(id(2), "mismatch".to_owned()))
-    );
+    assert_only_two_differs(&fixture.check(false), 2);
 
     let removal = fixture.json(
         &["remove-inputs", "inc", &id(2), "--reason", "not wanted"],
@@ -287,15 +277,11 @@ fn only_an_approved_removal_takes_an_input_out() {
     assert_eq!(removal["proposal"]["action"], "remove-inputs", "{removal}");
     // Undecided: the input still counts, and the gate still runs.
     assert_eq!(fixture.baseline_digest(), digest);
-    assert!(
-        fixture
-            .gate(false)
-            .contains(&(id(2), "mismatch".to_owned()))
-    );
+    assert_only_two_differs(&fixture.check(false), 2);
 
     fixture.approve(removal["proposal"]["id"].as_str().unwrap());
-    assert_eq!(fixture.baseline_ids(), [id(1)]);
-    assert_eq!(fixture.gate(true), [(id(1), "match".to_owned())]);
+    assert_eq!(fixture.input_ids(), [id(1)]);
+    assert_eq!(fixture.check(true)["outputs_total"], 1);
 
     // A removed input stays removed although the pool lists it again.
     fs::write(&pool, full).unwrap();
@@ -303,14 +289,14 @@ fn only_an_approved_removal_takes_an_input_out() {
         fixture.record_again(0)["recording"]["unchanged"],
         json!(["inc"])
     );
-    assert_eq!(fixture.baseline_ids(), [id(1)]);
+    assert_eq!(fixture.input_ids(), [id(1)]);
 }
 
 #[test]
 fn a_changed_original_keeps_the_baseline_until_it_is_restored() {
     let fixture = Fixture::new(INC_PROGRAM, &[1, 2], &[]);
     fixture.write_target(INC_PROGRAM);
-    fixture.gate(true);
+    fixture.check(true);
     let digest = fixture.baseline_digest();
 
     let original = fixture.project.path().join("src/subject.py");
@@ -323,13 +309,15 @@ fn a_changed_original_keeps_the_baseline_until_it_is_restored() {
     );
     assert_eq!(fixture.baseline_digest(), digest);
 
-    // The agent goes on comparing and gating against the old results; only the gate cannot pass.
-    fixture.json(&["compare", "inc"], 0);
+    // Work goes on against the old results; only the check cannot pass.
+    let compared = fixture.json(&["diff", "inc"], 0);
+    assert_eq!(compared["same"], 2, "{compared}");
     fixture.write_target(WRONG_FOR_TWO);
-    let compared = fixture.json(&["compare", "inc"], 1);
-    assert_eq!(compared["baseline_digest"], digest.as_str(), "{compared}");
+    let compared = fixture.json(&["diff", "inc"], 1);
+    assert_eq!(compared["different"], 1, "{compared}");
     fixture.write_target(INC_PROGRAM);
-    fixture.json(&["gate", "inc"], 1);
+    let checked = fixture.check(false);
+    assert_eq!(checked["event"]["baseline_digest"], digest.as_str());
 
     let refused = fixture.add(&[3], 2);
     let message = refused["message"].as_str().unwrap();
@@ -341,7 +329,7 @@ fn a_changed_original_keeps_the_baseline_until_it_is_restored() {
 
     fs::write(&original, INC_PROGRAM).unwrap();
     assert_eq!(fixture.add(&[3], 0)["added"], 1);
-    assert_eq!(fixture.gate(true).len(), 3);
+    assert_eq!(fixture.check(true)["outputs_total"], 3);
 }
 
 #[test]
@@ -357,7 +345,7 @@ fn an_input_with_unstable_output_is_refused_by_name() {
     assert!(!message.contains(&id(2)), "{refused}");
     // All or nothing: the stable input of the same request is not published either.
     assert_eq!(fixture.baseline_digest(), digest);
-    assert_eq!(fixture.baseline_ids(), [id(1)]);
+    assert_eq!(fixture.input_ids(), [id(1)]);
 }
 
 /// Allows any result of `inc`.
@@ -389,8 +377,8 @@ fn a_migration_with_an_undecided_contract_reaches_a_report_without_any_decision(
     let proposal = propose_any_result(&fixture);
 
     // The stricter rule still counts, and the report says what waits.
-    let report = fixture.json(&["gate", "inc"], 1);
-    assert_eq!(report["event"]["passed"], false, "{report}");
+    let report = fixture.check(false);
+    assert_eq!(report["end_state"], "waiting-for-decision", "{report}");
     assert_eq!(report["decisions"]["mode"], "ask", "{report}");
     assert_eq!(report["decisions"]["accepted"], json!([]), "{report}");
     assert_eq!(
@@ -399,13 +387,13 @@ fn a_migration_with_an_undecided_contract_reaches_a_report_without_any_decision(
         "{report}"
     );
 
-    let text = String::from_utf8(fixture.run(&["gate", "inc"], 1).stdout).unwrap();
+    let text = String::from_utf8(fixture.run(&["--final", "inc"], 1).stdout).unwrap();
     let mode = text.find("decision mode: ask").expect(&text);
     let verdict = text.find("Failed.").expect(&text);
     let waiting = text.find(&proposal).expect(&text);
     assert!(mode < verdict && verdict < waiting, "{text}");
     fixture.write_target(INC_PROGRAM);
-    fixture.gate(true);
+    fixture.check(true);
 }
 
 #[test]
@@ -421,37 +409,29 @@ fn what_a_mode_accepted_is_named_before_the_verdict() {
         .unwrap();
     let proposal = propose_any_result(&fixture);
 
-    for (command, verdict) in [
-        (
-            "gate",
-            "1 difference was accepted by the agent's decision (mode auto).",
-        ),
-        ("status", "1 proposal took effect without the user."),
-    ] {
-        let text = String::from_utf8(fixture.run(&[command, "inc"], 0).stdout).unwrap();
-        let mode = text.find("decision mode: auto").expect(&text);
-        let accepted = text.find(&format!("{proposal} set-contract under auto"));
-        let accepted = accepted.expect(&text);
-        let verdict = text.find(verdict).expect(&text);
-        assert!(mode < accepted && accepted < verdict, "{text}");
-    }
+    let text = String::from_utf8(fixture.run(&["--final", "inc"], 0).stdout).unwrap();
+    let mode = text.find("decision mode: auto").expect(&text);
+    let accepted = text
+        .find(&format!("{proposal} rules change under auto"))
+        .expect(&text);
+    let verdict = text
+        .find("1 difference was accepted by the agent (mode auto).")
+        .expect(&text);
+    assert!(mode < accepted && accepted < verdict, "{text}");
 
-    let gate_text = String::from_utf8(fixture.run(&["gate", "inc"], 0).stdout).unwrap();
-    assert!(!gate_text.contains("gate: passed\n"), "{gate_text}");
-    let mode = gate_text.find("decision mode: auto").expect(&gate_text);
-    let accepted = gate_text
-        .find(&format!("{proposal} set-contract under auto"))
-        .expect(&gate_text);
-    let verdict = gate_text
-        .find("1 difference was accepted by the agent's decision (mode auto).")
-        .expect(&gate_text);
-    assert!(mode < accepted && accepted < verdict, "{gate_text}");
+    let text = String::from_utf8(fixture.run(&[], 0).stdout).unwrap();
+    assert!(text.contains("Decision mode: auto"), "{text}");
+    assert!(text.contains("Accepted without the user:"), "{text}");
+    assert!(
+        text.contains(&format!("{proposal} rules change under auto")),
+        "{text}"
+    );
 }
 
 #[test]
-fn show_proposal_surfaces_prior_auto_must_change_expectation() {
+fn a_review_surfaces_the_earlier_auto_must_change_expectation() {
     let fixture = Fixture::new(INC_PROGRAM, &[1, 2], &[]);
-    let scenario_id = fixture.baseline_ids().remove(0);
+    let scenario_id = fixture.input_ids().remove(0);
     fixture
         .user()
         .api()
@@ -509,7 +489,9 @@ fn show_proposal_surfaces_prior_auto_must_change_expectation() {
         0,
     );
     let id = proposed["proposal"]["id"].as_str().unwrap();
-    let shown = String::from_utf8(fixture.run(&["show", "proposal", id], 0).stdout).unwrap();
+    let proposal = id.to_owned();
+    let reviewed = fixture.user().api().proposal(ProposalRequest { proposal });
+    let shown = reviewed.unwrap().review.join("\n");
     assert!(
         shown.contains("accepted under auto") && shown.contains("999999"),
         "{shown}"

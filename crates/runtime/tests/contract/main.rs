@@ -1,8 +1,7 @@
 //! Behavior contract of `ata-runtime`: end-to-end runs of real tools (`behaviors`, `calc`,
-//! `textkit-go`, `textkit-pyo3`) through the embedded runtime, and the agent context it builds.
+//! `textkit-go`, `textkit-pyo3`) through the embedded runtime.
 //!
 //! - `behaviors`: `tools/behaviors` gate outcomes for each behavior kind and wrong target.
-//! - `context`: agent context projection, tool contributions, and checker identities.
 //! - `scenarios`: tool scenarios per tool (`calc`, `textkit-go`, `textkit-pyo3`).
 //! - `final_check`: sealed inputs are made by the gate, not before; agent answers to additions.
 //! - `sealed_inputs`: which sealed inputs are kept, and when making them stops.
@@ -12,7 +11,6 @@
 //! and installed `textkit-pyo3` fixture.
 
 mod behaviors;
-mod context;
 mod final_check;
 mod scenarios;
 mod sealed_inputs;
@@ -209,6 +207,7 @@ print(json.dumps({'ok': {'artifacts': {
             root: self.root.clone(),
             workspace: self.workspace.clone(),
             target: TARGET.into(),
+            source: None,
         })
     }
 

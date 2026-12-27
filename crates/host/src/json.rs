@@ -376,7 +376,7 @@ impl Argv {
             .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(Stdio::piped());
         Ok(command)
     }
 }

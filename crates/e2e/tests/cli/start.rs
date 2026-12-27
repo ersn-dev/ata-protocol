@@ -11,7 +11,7 @@ use std::{
 use ata_runtime::RuntimeConfig;
 use ata_testkit::{INC_PROGRAM, install_test_tool};
 use ata_types::{
-    api::{DecideRequest, ProposalRequest, SetModeRequest},
+    api::{ApiError, DecideRequest, ErrorCode, ProposalRequest, ProposalResponse, SetModeRequest},
     decisions::DecisionMode,
     independence::GateSummaryRequest,
     json::{
@@ -119,9 +119,21 @@ impl Project {
         found
     }
 
-    fn status(&self) -> String {
-        let status = self.ata(&["status"], 0);
-        status["units"][0]["status"].as_str().unwrap().to_owned()
+    /// The one unit as `ata` alone answers about it.
+    fn unit(&self) -> Value {
+        self.ata(&[], 0)["units"][0].clone()
+    }
+
+    /// The recorded proposal as the user reviews it.
+    fn proposal(&self, proposal: &str) -> Result<ProposalResponse, ApiError> {
+        let config = RuntimeConfig {
+            authority_dir: Some(self.config.path().join("authority")),
+            ..RuntimeConfig::default()
+        };
+        let mut runtime = ata_runtime::open(self.folder.path().into(), config).unwrap();
+        runtime.api().proposal(ProposalRequest {
+            proposal: proposal.to_owned(),
+        })
     }
 
     pub(super) fn decide(&self, proposal: &str, approve: bool) {
@@ -227,7 +239,7 @@ fn a_right_program_passes_and_a_wrong_one_fails() {
     assert!(!project.path("src/__pycache__").exists());
     assert!(!project.path("out.txt").exists());
 
-    let gate = project.ata(&["gate"], 0);
+    let gate = project.ata(&["--final"], 0);
     assert_eq!(gate["units"][0]["event"]["passed"], true, "{gate}");
     for wrong in [
         RIGHT.replace("* value", "* value + 1"),
@@ -237,7 +249,7 @@ fn a_right_program_passes_and_a_wrong_one_fails() {
         format!("{RIGHT}open(\"debug.log\", \"w\").write(\"x\")\n"),
     ] {
         project.write("port/new.py", &wrong);
-        let gate = project.ata(&["gate"], 1);
+        let gate = project.ata(&["--final"], 1);
         assert_eq!(gate["units"][0]["event"]["passed"], false, "{wrong}");
     }
 }
@@ -267,7 +279,7 @@ fn a_built_program_need_not_exist_before_the_first_build() {
         "port/build.py",
         "import os, shutil\nos.makedirs('out', exist_ok=True)\nshutil.copy('new.txt', 'out/new.py')\n",
     );
-    project.ata(&["compare", "main"], 0);
+    project.ata(&["diff"], 0);
 }
 
 #[test]
@@ -442,7 +454,10 @@ fn a_second_start_goes_on_and_never_changes_the_migration() {
         assert_eq!(same["recording"]["unchanged"], json!(["main"]), "{same}");
     }
     let state = project.ata(&["start"], 0);
-    assert_eq!(state["units"][0]["status"], "recorded", "{state}");
+    assert_eq!(state["units"][0]["unit"], "main", "{state}");
+    let unit = project.unit();
+    assert_eq!(unit["state"], "not-checked", "{unit}");
+    assert_eq!(unit["inputs"], 3, "{unit}");
 
     for (args, expected) in [
         (
@@ -525,7 +540,7 @@ fn a_changed_original_is_recorded_again_only_when_asked() {
         published["recording"]["recorded"][0]["unit"], "main",
         "{published}"
     );
-    project.ata(&["compare", "main"], 0);
+    project.ata(&["diff"], 0);
 }
 
 #[test]
@@ -539,13 +554,15 @@ fn an_unstable_program_can_be_repaired_and_started_again() {
     let message = unstable["message"].as_str().unwrap();
     assert!(message.contains("the input 2 and 1 more"), "{message}");
     assert!(message.contains("fixed date or seed"), "{message}");
-    assert_eq!(project.status(), "discovered");
+    let unit = project.unit();
+    assert_eq!(unit["inputs"], 0, "{unit}");
+    assert_eq!(unit["next"], "ata start --inputs FILE", "{unit}");
     let empty = project.ata(&["start"], 2);
     assert_eq!(empty["next"], "ata start --inputs FILE", "{empty}");
 
     project.write("src/old.py", OLD);
     project.start(&[], 0);
-    project.ata(&["compare", "main"], 0);
+    project.ata(&["diff"], 0);
 }
 
 #[test]
@@ -654,7 +671,7 @@ fn a_manifest_that_exists_is_started_as_it_is() {
         refused["message"]
             .as_str()
             .unwrap()
-            .contains("ata add FILE --part UNIT"),
+            .contains("scenario body"),
         "{refused}"
     );
     assert!(!project.path(".ata").exists());
@@ -724,12 +741,12 @@ fn undecided_ignore_file_lets_first_start_record_and_gate_passes_after_approval(
     );
 
     // Before approval, the final check still counts changing.log and fails.
-    let failed = project.ata(&["gate"], 1);
+    let failed = project.ata(&["--final"], 1);
     assert_eq!(failed["units"][0]["event"]["passed"], false, "{failed}");
 
     // After approval, the final check passes.
     project.decide(proposal_id, true);
-    let passed = project.ata(&["gate"], 0);
+    let passed = project.ata(&["--final"], 0);
     assert_eq!(passed["units"][0]["event"]["passed"], true, "{passed}");
 
     // Repeating ata start after approval opens no new proposal.
@@ -784,8 +801,8 @@ fn combined_diff_options_open_one_proposal_and_repeat_start_does_not_duplicate()
         "{repeat_bare}"
     );
     // Confirm no p-2 was created.
-    let err = project.ata(&["show", "proposal", "p-2"], 2);
-    assert_eq!(err["code"], "unknown_proposal", "{err}");
+    let err = project.proposal("p-2").unwrap_err();
+    assert_eq!(err.code, ErrorCode::UnknownProposal, "{err}");
 }
 
 #[test]
@@ -816,10 +833,10 @@ fn start_again_updating_new_side_takes_effect_immediately_and_stales_earlier_gat
     project.start(&["--ignore-file", "debug.log"], 0);
     // Approve the --ignore-file proposal so gate passes cleanly.
     project.decide("p-1", true);
-    let gate1 = project.ata(&["gate"], 0);
+    let gate1 = project.ata(&["--final"], 0);
     assert_eq!(gate1["units"][0]["event"]["passed"], true, "{gate1}");
     assert_eq!(gate1["units"][0]["tool"]["replacement_count"], 0);
-    assert_eq!(project.status(), "verified");
+    assert_eq!(project.unit()["state"], "done");
 
     // Add a second entry point in the same new folder and a build script.
     project.write("port/alt.py", RIGHT);
@@ -863,11 +880,10 @@ fn start_again_updating_new_side_takes_effect_immediately_and_stales_earlier_gat
     assert_eq!(saved_after["marks"], saved_before["marks"]);
 
     // Earlier passing gate is now stale.
-    let status = project.ata(&["status"], 0);
-    assert_eq!(status["units"][0]["status"], "recorded", "{status}");
-    assert_eq!(status["tool"]["snapshot_replaced"], true, "{status}");
-    assert_eq!(status["tool"]["replacement_count"], 1, "{status}");
-    let reasons = status["units"][0]["reasons"].to_string();
+    let status = project.ata(&[], 0);
+    assert_eq!(status["units"][0]["state"], "not-checked", "{status}");
+    assert_eq!(status["setup_changes"], 1, "{status}");
+    let reasons = status["units"][0]["last_check"]["stale_reasons"].to_string();
     assert!(
         reasons.contains("tool snapshot changed since gate"),
         "{status}"
@@ -884,18 +900,19 @@ fn start_again_updating_new_side_takes_effect_immediately_and_stales_earlier_gat
     assert_eq!(diff["same"], 3 + 30, "{diff}"); // the gate revealed 30
 
     // Next gate passes and reports replacement_count: 1 in JSON and human output.
-    let gate2 = project.ata(&["gate"], 0);
+    let gate2 = project.ata(&["--final"], 0);
     assert_eq!(gate2["units"][0]["event"]["passed"], true, "{gate2}");
     assert_eq!(gate2["units"][0]["tool"]["snapshot_replaced"], true);
     assert_eq!(gate2["units"][0]["tool"]["replacement_count"], 1);
 
-    let gate_human =
-        String::from_utf8(project.command(&["gate"]).output().unwrap().stdout).unwrap();
-    assert!(gate_human.contains("replaced 1 time"), "{gate_human}");
+    let final_human = project.shown(&["--final", "--verbose"]);
+    assert!(final_human.contains("replaced 1 time"), "{final_human}");
 
-    let status_human =
-        String::from_utf8(project.command(&["status"]).output().unwrap().stdout).unwrap();
-    assert!(status_human.contains("replaced 1 time"), "{status_human}");
+    let status_human = project.shown(&[]);
+    assert!(
+        status_human.contains("the setup was replaced once"),
+        "{status_human}"
+    );
 
     // Repeating `ata start --again` with the EXACT same commands does NOT increment replacement_count.
     let repeat = project.ata(
@@ -915,9 +932,21 @@ fn start_again_updating_new_side_takes_effect_immediately_and_stales_earlier_gat
     );
     assert_eq!(repeat["setup_changed"], false, "{repeat}");
     assert_eq!(repeat["setup_changes"], 1, "{repeat}");
-    let status_repeat = project.ata(&["status"], 0);
-    assert_eq!(status_repeat["units"][0]["status"], "verified");
-    assert_eq!(status_repeat["tool"]["replacement_count"], 1);
+    let status_repeat = project.ata(&[], 0);
+    // With a build step `ata` alone cannot tell whether the program is still the same.
+    let unit = &status_repeat["units"][0];
+    assert_eq!(unit["state"], "not-checked", "{status_repeat}");
+    assert_eq!(unit["last_check"]["passed"], true, "{status_repeat}");
+    assert_eq!(
+        unit["last_check"]["target_unknown"], true,
+        "{status_repeat}"
+    );
+    assert_eq!(
+        unit["last_check"]["stale_reasons"],
+        json!([]),
+        "{status_repeat}"
+    );
+    assert_eq!(status_repeat["setup_changes"], 1);
 }
 
 #[test]
@@ -961,7 +990,7 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
     assert_eq!(published1["setup_changed"], false, "{published1}");
     assert_eq!(published1["setup_changes"], 1, "{published1}");
     assert_eq!(published1["recording"]["recorded"][0]["unit"], "main");
-    let gate1 = project.ata(&["gate"], 0);
+    let gate1 = project.ata(&["--final"], 0);
     assert_eq!(gate1["units"][0]["event"]["passed"], true, "{gate1}");
     assert_eq!(gate1["units"][0]["tool"]["replacement_count"], 1);
 
@@ -992,7 +1021,7 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
     project.decide(&p2, true);
     project.ata(&["start", "--again"], 0);
 
-    let gate2 = project.ata(&["gate"], 0);
+    let gate2 = project.ata(&["--final"], 0);
     assert_eq!(gate2["units"][0]["event"]["passed"], true, "{gate2}");
     assert_eq!(gate2["units"][0]["tool"]["replacement_count"], 2);
     let summary2 = project.gate_summary();
@@ -1000,8 +1029,7 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
         summary2["units"][0]["components"]["tool"]["replacement_count"],
         2
     );
-    let gate2_human =
-        String::from_utf8(project.command(&["gate"]).output().unwrap().stdout).unwrap();
+    let gate2_human = project.shown(&["--final", "--verbose"]);
     assert!(gate2_human.contains("2 time"), "{gate2_human}");
 
     // Changing --old, --pass-env, and --timeout-seconds via human output also updates setup and
@@ -1049,7 +1077,7 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
     assert_eq!(published3["setup_changes"], 3, "{published3}");
     let gate3 = json_of(
         project
-            .command(&["gate"])
+            .command(&["--final"])
             .env("MY_FLAG", "on")
             .arg("--json"),
         0,
@@ -1132,7 +1160,7 @@ fn start_again_keeps_folders_fixed_and_refuses_non_generated_manifests() {
     }
     assert_eq!(project.read("ata/ata-tool.json"), manifest_before);
     assert_eq!(project.read(".ata/work/diff.json"), diff_before);
-    assert!(project.ata(&["status"], 0).get("tool").is_none());
+    assert_eq!(project.ata(&[], 0)["setup_changes"], 0);
 
     // Without `--again`, different commands are still refused and hint `--again`.
     let without_again = project.ata(
@@ -1258,7 +1286,7 @@ fn ignore_file_and_diff_proposals_follow_auto_mode_and_wait_after_rejection() {
     assert!(!shown_auto.contains("still counts"), "{shown_auto}");
 
     // Gate passes immediately because p-1 is already active under `auto`, and reports it.
-    let gate = project.ata(&["gate"], 0);
+    let gate = project.ata(&["--final"], 0);
     assert_eq!(gate["units"][0]["event"]["passed"], true, "{gate}");
 
     // Repeating `ata start` opens no new proposal and does not hide mode acceptances on verified status.
@@ -1286,7 +1314,7 @@ fn ignore_file_and_diff_proposals_follow_auto_mode_and_wait_after_rejection() {
         notes.contains("took effect at once under decision mode auto, without the user"),
         "{notes}"
     );
-    let gate_after_diff = project.ata(&["gate"], 0);
+    let gate_after_diff = project.ata(&["--final"], 0);
     assert_eq!(
         gate_after_diff["units"][0]["event"]["passed"], true,
         "{gate_after_diff}"
@@ -1336,13 +1364,13 @@ fn ignore_file_and_diff_proposals_follow_auto_mode_and_wait_after_rejection() {
     );
 
     // Because p-2 waits, the gate still fails until the user explicitly approves it.
-    let failed_gate = blocked.ata(&["gate"], 1);
+    let failed_gate = blocked.ata(&["--final"], 1);
     assert_eq!(
         failed_gate["units"][0]["event"]["passed"], false,
         "{failed_gate}"
     );
     blocked.decide("p-2", true);
-    let passed_gate = blocked.ata(&["gate"], 0);
+    let passed_gate = blocked.ata(&["--final"], 0);
     assert_eq!(
         passed_gate["units"][0]["event"]["passed"], true,
         "{passed_gate}"
@@ -1493,13 +1521,13 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
         "{refused_custom}"
     );
     assert_eq!(custom.read("ata/ata-tool.json"), custom_manifest_text);
-    assert!(custom.ata(&["status"], 0).get("tool").is_none());
-    let gate_custom = custom.ata(&["gate"], 1);
+    assert_eq!(custom.ata(&[], 0)["setup_changes"], 0);
+    let gate_custom = custom.ata(&["--final"], 1);
     assert_eq!(
         gate_custom["units"][0]["event"]["passed"], false,
         "{gate_custom}"
     );
-    let checkers = custom.ata(&["show", "checkers"], 0);
+    let checkers = custom.ata(&[], 0);
     assert_eq!(checkers["checkers"][0]["name"], "must_pass", "{checkers}");
 
     // (b) A generated migration later hardened by the user via `ata snapshot` refuses `--again`.
@@ -1530,11 +1558,8 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
         "{refused_hardened}"
     );
     assert_eq!(hardened.read("ata/ata-tool.json"), custom_manifest_text);
-    let status_hardened = hardened.ata(&["status"], 0);
-    assert_eq!(
-        status_hardened["tool"]["replacement_count"], 1,
-        "{status_hardened}"
-    );
+    let status_hardened = hardened.ata(&[], 0);
+    assert_eq!(status_hardened["setup_changes"], 1, "{status_hardened}");
 
     // (c) A pool-backed manifest at `ata/ata-tool.json` with identical generated shape but non-empty
     // `ata/inputs.jsonl` initialized via `--manifest` also refuses `ata start --again --old ...`.
@@ -1583,9 +1608,9 @@ fn start_again_with_nondeterministic_old_leaves_manifest_and_snapshot_untouched(
         "import sys, time\nprint(time.time_ns(), sys.argv[1:])\n",
     );
     project.start(&[], 0);
-    let gate = project.ata(&["gate"], 0);
+    let gate = project.ata(&["--final"], 0);
     assert_eq!(gate["units"][0]["event"]["passed"], true, "{gate}");
-    assert_eq!(project.status(), "verified");
+    assert_eq!(project.unit()["state"], "done");
 
     let manifest_before = project.read("ata/ata-tool.json");
     let diff_before = project.read(".ata/work/diff.json");
@@ -1612,9 +1637,9 @@ fn start_again_with_nondeterministic_old_leaves_manifest_and_snapshot_untouched(
     );
     assert_eq!(project.read("ata/ata-tool.json"), manifest_before);
     assert_eq!(project.read(".ata/work/diff.json"), diff_before);
-    let status = project.ata(&["status"], 0);
-    assert_eq!(status["units"][0]["status"], "verified", "{status}");
-    assert!(status.get("tool").is_none(), "{status}");
+    let status = project.ata(&[], 0);
+    assert_eq!(status["units"][0]["state"], "done", "{status}");
+    assert_eq!(status["setup_changes"], 0, "{status}");
 }
 
 #[test]
@@ -1714,10 +1739,9 @@ fn non_generated_manifest_options_use_actual_points_and_skip_absent_components()
     assert_eq!(proposals.len(), 1, "{started}");
     assert_eq!(proposals[0]["proposal"], "p-1", "{started}");
     assert_eq!(proposals[0]["paths"], json!(["done:$.stderr"]), "{started}");
-    let no_p2 = with_stderr.ata(&["show", "proposal", "p-2"], 2);
-    assert_eq!(no_p2["code"], "unknown_proposal", "{no_p2}");
-    let p1 = with_stderr.ata(&["show", "proposal", "p-1"], 0);
-    let reason = p1["proposal"]["reason"].as_str().unwrap();
+    let no_p2 = with_stderr.proposal("p-2").unwrap_err();
+    assert_eq!(no_p2.code, ErrorCode::UnknownProposal, "{no_p2}");
+    let reason = with_stderr.proposal("p-1").unwrap().proposal.reason;
     assert!(!reason.contains("stderr, stderr"), "{reason}");
 
     // (b) `--ignore-file` on a manifest that does not observe `changed_files` opens no bogus
@@ -1738,8 +1762,8 @@ fn non_generated_manifest_options_use_actual_points_and_skip_absent_components()
         0,
     );
     assert_eq!(started_file["proposals"], json!([]), "{started_file}");
-    let no_p1 = with_file.ata(&["show", "proposal", "p-1"], 2);
-    assert_eq!(no_p1["code"], "unknown_proposal", "{no_p1}");
+    let no_p1 = with_file.proposal("p-1").unwrap_err();
+    assert_eq!(no_p1.code, ErrorCode::UnknownProposal, "{no_p1}");
 }
 
 #[test]

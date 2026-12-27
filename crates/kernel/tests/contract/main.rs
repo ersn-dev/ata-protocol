@@ -28,6 +28,7 @@ use ata_types::api::*;
 use ata_types::compare::{ComparisonInForce, ComparisonSource};
 use ata_types::contract::CompareSettings;
 use ata_types::json::{canonical_json, digest, serde_json::json};
+use ata_types::policy::ToolPolicyDefaults;
 use ata_types::scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario};
 use ata_types::sides::{
     CheckerRequest, ComponentIdentity, EvidenceItem, EvidenceStatus, OriginalSide,
@@ -412,11 +413,15 @@ struct Target {
     checkers_error: Rc<RefCell<Option<String>>>,
     check_requests: Rc<RefCell<Vec<CheckerRequest>>>,
     run_check: Rc<RefCell<Option<CheckResponder>>>,
+    default_policy: Rc<RefCell<Option<ToolPolicyDefaults>>>,
     default_compare: Rc<Cell<Option<CompareSettings>>>,
     prerequisites: Rc<RefCell<Prerequisites>>,
 }
 
 impl TargetSide for Target {
+    fn default_policy(&self, _source: &str) -> Option<ToolPolicyDefaults> {
+        self.default_policy.borrow().clone()
+    }
     fn required_commands(&mut self) -> Result<BTreeMap<String, PrerequisiteResult>, SideError> {
         self.prerequisites
             .borrow()
@@ -473,9 +478,15 @@ impl TargetSide for Target {
                 .collect(),
         );
         let extra = self.extra_target.borrow();
-        let has_baseline = scenarios
-            .first()
-            .is_some_and(|s| s.scenario_id == multi_id());
+        // On the agent channel the hidden ones are not asked for.
+        let known = crate::scenarios();
+        let mut unasked = known.clone();
+        unasked.retain(|known| {
+            let is_it = |asked: &Scenario| asked.scenario_id == known.scenario_id;
+            !scenarios.iter().any(is_it)
+        });
+        let is_unasked = |id: &str| unasked.iter().any(|s| s.scenario_id == id);
+        let has_baseline = unasked.len() < known.len();
         if !has_baseline {
             let mut out = ExecutionReply {
                 observations: Vec::new(),
@@ -496,10 +507,6 @@ impl TargetSide for Target {
             }
             return Ok(out);
         }
-        if extra.is_empty() {
-            assert_eq!(scenarios.len(), 2, "inputs only, whole selection");
-        }
-        assert_eq!(scenarios[1].body["steps"][0]["input"], 1);
         let values = self.values.borrow();
         let mut out = match &*self.target_reply.borrow() {
             TargetReply::Values => reply(&values, None),
@@ -540,7 +547,12 @@ impl TargetSide for Target {
                 });
             }
         };
-        for scenario in scenarios.iter().skip(2) {
+        out.observations
+            .retain(|record| !is_unasked(&record.scenario_id));
+        out.failures
+            .retain(|failure| !is_unasked(&failure.scenario_id));
+        let is_extra = |s: &&Scenario| known.iter().all(|k| k.scenario_id != s.scenario_id);
+        for scenario in scenarios.iter().filter(is_extra) {
             for point in scenario.points() {
                 if let Some(obs) = extra.get(&(scenario.scenario_id.clone(), point.name.clone())) {
                     out.observations.push(PointObservation::new(
@@ -599,6 +611,7 @@ struct Harness {
     run_check: Rc<RefCell<Option<CheckResponder>>>,
     original_received: Rc<RefCell<Option<PointObservation>>>,
     scenario_change: Rc<Cell<ScenarioChange>>,
+    default_policy: Rc<RefCell<Option<ToolPolicyDefaults>>>,
     default_compare: Rc<Cell<Option<CompareSettings>>>,
     original_prerequisites: Rc<RefCell<BTreeMap<String, PrerequisiteResult>>>,
     target_prerequisites: Rc<RefCell<Prerequisites>>,
@@ -624,6 +637,7 @@ impl Harness {
         let original_received = Rc::new(RefCell::new(None));
         let scenario_change = Rc::new(Cell::new(ScenarioChange::default()));
         let default_compare = Rc::new(Cell::new(None));
+        let default_policy = Rc::new(RefCell::new(None));
         let original_prerequisites = Rc::new(RefCell::new(BTreeMap::new()));
         let target_prerequisites = Rc::new(RefCell::new(Ok(BTreeMap::new())));
         let kernel = Kernel::new(
@@ -648,6 +662,7 @@ impl Harness {
                 check_requests: check_requests.clone(),
                 run_check: run_check.clone(),
                 default_compare: default_compare.clone(),
+                default_policy: default_policy.clone(),
                 prerequisites: target_prerequisites.clone(),
             }),
             Box::new(BuiltinComparator),
@@ -674,6 +689,7 @@ impl Harness {
             original_received,
             scenario_change,
             default_compare,
+            default_policy,
             original_prerequisites,
             target_prerequisites,
         };

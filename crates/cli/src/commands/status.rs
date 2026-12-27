@@ -58,6 +58,21 @@ fn write_head(out: &mut impl Write, migration: &MigrationStatus) -> io::Result<(
         1 => writeln!(out, "; the setup was replaced once")?,
         count => writeln!(out, "; the setup was replaced {count} times")?,
     }
+    if !migration.checkers.is_empty() {
+        writeln!(
+            out,
+            "Checkers of the new program, as a check policy names them:"
+        )?;
+        for checker in &migration.checkers {
+            writeln!(
+                out,
+                "  {}  version {}  {}",
+                printable(&checker.name),
+                printable(&checker.version),
+                checker.digest
+            )?;
+        }
+    }
     if let Some(note) = &migration.note {
         writeln!(out, "Note from the manifest (its text, not from ATA):")?;
         for line in note.lines() {

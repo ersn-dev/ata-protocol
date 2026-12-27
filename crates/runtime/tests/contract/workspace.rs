@@ -4,11 +4,13 @@
 use std::{fs, path::Path, time::Duration};
 
 use ata_host::{MANIFEST_FILE, store::FsStore};
-use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, open, open_agent};
+use ata_runtime::{
+    AgentRuntime, InitOptions, Runtime, RuntimeConfig, ToolSource, open, open_agent,
+};
 use ata_types::{
     api::{
-        ApiError, GateEnvironment, ProposeContractRequest, RecordRequest, SetModeRequest,
-        UnitRequest,
+        AgentKernelApi as _, ApiError, GateEnvironment, GateResponse, ProposeContractRequest,
+        RecordRequest, SetModeRequest, UnitRequest,
     },
     decisions::{AcceptedBy, DecisionMode},
     independence::GateSummaryRequest,
@@ -516,6 +518,18 @@ fn user_again_forces_rerun() {
     assert!(call_count(&log) > first_calls);
 }
 
+/// `ata --final inc --again` on the agent channel.
+fn final_gate_again(agent: &mut AgentRuntime) -> GateResponse {
+    let units = vec!["inc".into()];
+    let report = agent.final_check(
+        units,
+        GateEnvironment::Local,
+        VerificationMode::Default,
+        true,
+    );
+    report.unwrap().units.remove(0).gate
+}
+
 #[test]
 fn agent_again_under_ask_refuses_and_records_timestamp() {
     let project = Project::new(&["rate.txt"], |_| ());
@@ -532,8 +546,8 @@ fn agent_again_under_ask_refuses_and_records_timestamp() {
     drop(runtime);
 
     let mut agent = open_agent(project.path(""), config.clone()).unwrap();
-    let refused = agent.agent_gate_with_again("inc".into(), true).unwrap();
-    assert!(refused.passed, "{:?}", refused.reasons);
+    let refused = final_gate_again(&mut agent);
+    assert!(refused.event.passed, "{:?}", refused.event.reasons);
     assert!(refused.cached);
     assert!(refused.rerun_refused);
     assert_eq!(refused.runs, 1);
@@ -575,8 +589,8 @@ fn agent_again_under_auto_forces_rerun() {
     drop(runtime);
 
     let mut agent = open_agent(project.path(""), config.clone()).unwrap();
-    let forced = agent.agent_gate_with_again("inc".into(), true).unwrap();
-    assert!(forced.passed, "{:?}", forced.reasons);
+    let forced = final_gate_again(&mut agent);
+    assert!(forced.event.passed, "{:?}", forced.event.reasons);
     assert!(!forced.cached);
     assert!(!forced.rerun_refused);
     assert_eq!(forced.runs, 2);
@@ -666,4 +680,75 @@ fn separate_gate_with_auto_contract_reuses_reproduce_and_counts_differences() {
         "{:?}",
         gate.decisions
     );
+}
+
+/// Passes the driver's requests on and writes each of them to stderr, as a logging driver does,
+/// and to a file that shows that it did.
+const LOGGING_DRIVER: &str = r#"
+import os, subprocess, sys
+log = open(os.environ["ATA_TEST_SEEN"], "ab", buffering=0)
+driver = subprocess.Popen([sys.executable, "driver.py"], stdin=subprocess.PIPE)
+for line in sys.stdin.buffer:
+    log.write(line)
+    sys.stderr.buffer.write(line)
+    sys.stderr.flush()
+    driver.stdin.write(line)
+    driver.stdin.flush()
+    if b'"shutdown"' in line:
+        break
+driver.stdin.close()
+sys.exit(driver.wait())
+"#;
+
+/// A final check runs hidden and sealed inputs, and `ata reproduce` the hidden ones, also for a
+/// person in a terminal. Only the stderr of a whole process can be read, so this test runs itself
+/// once per channel.
+#[test]
+fn what_a_driver_writes_to_stderr_is_never_passed_on() {
+    const CHANNEL: &str = "ATA_TEST_CHANNEL";
+    let unit = || "inc".to_owned();
+    if let Ok(channel) = std::env::var(CHANNEL) {
+        let project = Project::new(&["rate.txt"], |manifest| {
+            manifest["files"]["log"] = json!("log.py");
+            for pointer in ["/targets/target/driver", "/sources/original/driver"] {
+                let driver = manifest.pointer_mut(pointer).unwrap();
+                driver["command"] = json!(["python3", "log.py"]);
+                driver["files"] = json!(["driver", "codec", "log"]);
+            }
+        });
+        project.write("tool/log.py", LOGGING_DRIVER);
+        let mut runtime = project.init().unwrap();
+        runtime.record(RecordRequest { units: None }).unwrap();
+        drop(runtime);
+        let (root, config) = (project.path(""), project.config());
+        let (env, mode) = (GateEnvironment::Local, VerificationMode::Default);
+        if channel == "agent" {
+            let mut runtime = open_agent(root, config).unwrap();
+            runtime.agent_compare(UnitRequest { unit: unit() }).unwrap();
+            runtime.final_check(vec![unit()], env, mode, false).unwrap();
+        } else {
+            let mut runtime = open(root, config).unwrap();
+            runtime.final_check(vec![unit()], env, mode, false).unwrap();
+            runtime.reproduce(unit()).unwrap();
+        }
+        return;
+    }
+    let folder = tempfile::tempdir().unwrap();
+    for channel in ["agent", "person"] {
+        let seen = folder.path().join(channel);
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "workspace::what_a_driver_writes_to_stderr_is_never_passed_on",
+                "--nocapture",
+            ])
+            .env(CHANNEL, channel)
+            .env("ATA_TEST_SEEN", &seen)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "{channel}: {stderr}");
+        assert!(fs::read_to_string(&seen).unwrap().contains("\"scenarios\""));
+        assert!(!stderr.contains("\"scenarios\""), "{channel}: {stderr}");
+    }
 }

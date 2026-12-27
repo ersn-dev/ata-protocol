@@ -91,6 +91,7 @@ impl Fixture {
             root: self.root.clone(),
             workspace: self.workspace.clone(),
             target: TARGET.into(),
+            source: None,
         }
     }
 

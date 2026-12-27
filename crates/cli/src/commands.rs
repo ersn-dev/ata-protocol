@@ -9,7 +9,6 @@
 //! - `inputs`: `ata inputs`, the recorded inputs that may be shown.
 //! - `fuzzer`: `ata fuzzer default`, the built-in language-neutral fuzzer.
 //! - `operation`: `ata operation <name>`, the default tool operations.
-//! - `scenarios`: `ata scenarios encode`, canonical scenario pools from scenario bodies.
 //! - `start`: `ata start`, connecting two programs and recording the old one.
 //! - `status`: `ata` alone, how the migration stands.
 //! - `tool_use`: logging the daily commands, and their section in the final report.
@@ -23,7 +22,6 @@ pub(crate) mod fuzzer;
 pub(crate) mod hidden;
 pub(crate) mod inputs;
 pub(crate) mod operation;
-pub(crate) mod scenarios;
 pub(crate) mod start;
 pub(crate) mod status;
 pub(crate) mod tool_use;

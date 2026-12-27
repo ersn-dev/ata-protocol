@@ -69,6 +69,7 @@ fn partition_binding(
     policy: Option<&str>,
     contract: Option<&str>,
     baseline: Option<&Baseline>,
+    k: u64,
 ) -> (String, Json) {
     let eligible_ids = eligible_ids(baseline);
     let eligible = digest(canonical_json(&json!(eligible_ids)).expect("ids are canonicalizable"));
@@ -78,6 +79,7 @@ fn partition_binding(
         "contract": contract,
         "root": baseline.map(|baseline| baseline.root),
         "eligible": eligible,
+        "count": k,
     });
     (format!("hidden-{}", &digest(unit)[7..]), binding)
 }
@@ -97,7 +99,7 @@ pub(crate) fn persisted_partition(
     baseline: Option<&Baseline>,
     k: u64,
 ) -> Result<Option<BTreeSet<String>>, ApiError> {
-    let (key, binding) = partition_binding(unit, policy, contract, baseline);
+    let (key, binding) = partition_binding(unit, policy, contract, baseline, k);
     Ok(
         match read_partition(tx, key, &binding, eligible_ids(baseline), k)? {
             Persisted::Current(ids) => Some(ids),
@@ -172,7 +174,7 @@ pub(super) fn hidden_partition(
     baseline: Option<&Baseline>,
     k: u64,
 ) -> Result<BTreeSet<String>, ApiError> {
-    let (key, binding) = partition_binding(unit, policy, contract, baseline);
+    let (key, binding) = partition_binding(unit, policy, contract, baseline, k);
     let eligible_ids = eligible_ids(baseline);
     let former = match read_partition(tx, key.clone(), &binding, eligible_ids, k)? {
         Persisted::Current(ids) => return Ok(ids),

@@ -121,7 +121,7 @@ impl Kernel {
         }
         if ctx.ledger.active(unit).is_none() {
             if ctx.awaits_recovery(unit) {
-                problems.push(self.reason_shown(unit, "historical baseline is unauthenticated"));
+                problems.push(self.reason_shown("historical baseline is unauthenticated"));
             }
             return (false, problems);
         }
@@ -151,7 +151,7 @@ impl Kernel {
                     }
                 }
             }
-            Ok(_) => problems.push(self.reason_shown(unit, "stale original revision")),
+            Ok(_) => problems.push(self.reason_shown("stale original revision")),
             Err(err) => {
                 let err = crate::side_failure("original.revision", err);
                 problems.push(self.error_shown(err, "original revision could not be verified"));
@@ -160,9 +160,9 @@ impl Kernel {
         (true, problems)
     }
 
-    fn reason_shown(&self, unit: &str, reason: &str) -> String {
+    fn reason_shown(&self, reason: &str) -> String {
         match self.agent_channel {
-            true => agent_reason(unit, reason),
+            true => agent_reason(reason),
             false => reason.to_owned(),
         }
     }

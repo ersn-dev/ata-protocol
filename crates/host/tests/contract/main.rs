@@ -13,9 +13,6 @@ mod manifest;
 mod prerequisite;
 mod store;
 
-/// Size bound of a canonical context contribution (tool protocol).
-pub const MAX_CONTEXT_BYTES: usize = 64 * 1024;
-
 /// Raw stdout bound of one operation reply (tool protocol).
 pub const MAX_REPLY_BYTES: u64 = 1024 * 1024;
 

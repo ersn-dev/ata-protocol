@@ -264,20 +264,9 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     .unwrap();
 
     // 2. Default mode gate passes out of the box (no hand-written policy.json or contract.json).
-    let gate_default = harness.human(&["--authority", auth, "gate", "inc"], 0);
-    assert!(gate_default.contains("check: default"), "{gate_default}");
-    assert!(
-        gate_default.contains("defaults: contract=tool, policy=tool, checkers=tool"),
-        "{gate_default}"
-    );
-    assert!(
-        gate_default.contains("secret inputs: pass"),
-        "{gate_default}"
-    );
-
-    let gate_default_json = harness.json(&["--authority", auth, "gate", "inc"], 0);
+    let gate_default_json = harness.json(&["--authority", auth, "--final", "inc"], 0);
     let report_default = harness.read_object(
-        gate_default_json["event"]["report_digest"]
+        gate_default_json["units"][0]["event"]["report_digest"]
             .as_str()
             .unwrap(),
     );
@@ -296,13 +285,13 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     assert_eq!(items_default[0]["kind"], "x-fast_lint");
 
     // 3. `--verbose` is display-only and never changes mode, verdict, or inputs_digest.
-    let gate_verbose_json = harness.json(&["--authority", auth, "gate", "inc", "--verbose"], 0);
+    let gate_verbose_json = harness.json(&["--authority", auth, "--final", "inc", "--verbose"], 0);
     assert_eq!(
-        gate_verbose_json["event"]["inputs_digest"],
-        gate_default_json["event"]["inputs_digest"]
+        gate_verbose_json["units"][0]["event"]["inputs_digest"],
+        gate_default_json["units"][0]["event"]["inputs_digest"]
     );
     let report_verbose = harness.read_object(
-        gate_verbose_json["event"]["report_digest"]
+        gate_verbose_json["units"][0]["event"]["report_digest"]
             .as_str()
             .unwrap(),
     );
@@ -311,9 +300,9 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
     assert_eq!(report_verbose["independence"]["sealed"]["batch_size"], 32);
 
     // 4. `--strict` enables `optional: true` checkers and uses `strict_batch_size` (70).
-    let gate_strict_human = harness.human(&["--authority", auth, "gate", "inc", "--strict"], 0);
+    let gate_strict_human = harness.human(&["--authority", auth, "--final", "inc", "--strict"], 0);
     assert!(
-        gate_strict_human.contains("check: strict"),
+        gate_strict_human.contains("check mode: strict"),
         "{gate_strict_human}"
     );
 
@@ -337,8 +326,8 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
         format!("# FAIL_DEEP_AUDIT\n{TARGET_WITH_DIFFERENT_STDOUT}"),
     )
     .unwrap();
-    harness.human(&["--authority", auth, "gate", "inc"], 0);
-    let strict_fail = harness.human(&["--authority", auth, "gate", "inc", "--strict"], 1);
+    harness.human(&["--authority", auth, "--final", "inc"], 0);
+    let strict_fail = harness.human(&["--authority", auth, "--final", "inc", "--strict"], 1);
     assert!(
         strict_fail.contains("deep_audit") && strict_fail.contains("failed"),
         "{strict_fail}"
@@ -346,9 +335,10 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
 
     // 5. Unexpected behavioral diff (outside `may_differ`) still fails loudly.
     fs::write(&target_file, WRONG_VALUE_TARGET).unwrap();
-    let wrong_fail = harness.human(&["--authority", auth, "gate", "inc"], 1);
+    let wrong_fail = harness.json(&["--authority", auth, "--final", "inc"], 1);
+    let reasons = wrong_fail["units"][0]["event"]["reasons"].to_string();
     assert!(
-        wrong_fail.contains("mismatches outside the approved contract"),
+        reasons.contains("mismatches outside the approved contract"),
         "{wrong_fail}"
     );
 }
@@ -382,10 +372,8 @@ fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
         fs::create_dir_all(target_file.parent().unwrap()).unwrap();
         fs::write(&target_file, CLEAN_TARGET_NO_STDOUT).unwrap();
 
-        let gate_out = harness.human(&["--authority", auth, "gate", "inc"], 0);
+        let gate_out = harness.human(&["--authority", auth, "--final", "inc", "--verbose"], 0);
         assert!(gate_out.contains("tool: unpinned"), "{gate_out}");
-        assert!(gate_out.contains("secret inputs: pass"), "{gate_out}");
-        assert!(gate_out.contains("not pinned by a snapshot"), "{gate_out}");
 
         let summary = harness.gate_summary(auth);
         assert_eq!(summary["independence"]["checks"][2]["status"], "pass");
@@ -425,8 +413,7 @@ fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
         fs::create_dir_all(target_file.parent().unwrap()).unwrap();
         fs::write(&target_file, CLEAN_TARGET_NO_STDOUT).unwrap();
 
-        let gate_out = harness.human(&["--authority", auth, "gate", "inc"], 0);
-        assert!(gate_out.contains("copied source: not-run"), "{gate_out}");
+        harness.json(&["--authority", auth, "--final", "inc"], 0);
         let summary = harness.gate_summary(auth);
         let check = &summary["independence"]["checks"][1];
         assert_eq!(check["check"], "copied-source");
@@ -465,8 +452,7 @@ fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
         fs::create_dir_all(target_file.parent().unwrap()).unwrap();
         fs::write(&target_file, CLEAN_TARGET_NO_STDOUT).unwrap();
 
-        let gate_out = harness.human(&["--authority", auth, "gate", "inc"], 0);
-        assert!(gate_out.contains("secret inputs: not-run"), "{gate_out}");
+        harness.json(&["--authority", auth, "--final", "inc"], 0);
         let summary = harness.gate_summary(auth);
         let check = &summary["independence"]["checks"][2];
         assert_eq!(check["check"], "secret-inputs");

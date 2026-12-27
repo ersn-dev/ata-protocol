@@ -2,6 +2,7 @@
 //! while writing and is never gate evidence.
 //!
 //! - `session`: the same with the commands, options and inputs of the migration in a project.
+//! - `recording`: the new program against what was recorded, for a manifest that ATA did not write.
 //! - `copies`: a copy of the project folder per run, and which files the run changed.
 //! - `input`: the two command lines and the inputs, from a folder of samples or JSON lines.
 //! - `group`: where two outputs first differ, and which differences look alike.
@@ -14,6 +15,7 @@ mod input;
 mod kept;
 mod multiply;
 mod reader;
+mod recording;
 mod session;
 mod shrink;
 
@@ -27,6 +29,7 @@ pub use input::{ProgramInput, read_inputs, read_samples};
 pub(crate) use input::{join, read_input, split, text_or_bytes, value_start};
 pub(crate) use kept::describe;
 pub(crate) use reader::{check_reader, database_of, matches};
+pub use recording::{RecordingDiff, RecordingGroup};
 pub use session::{SessionDiffRequest, diff_session};
 
 use std::{
@@ -138,7 +141,7 @@ pub struct ProgramOutput {
 }
 
 /// The comparison of two programs. Every input is the same, different or not checked.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct DiffReport {
     /// The inputs, in the order they ran: the given ones, those from generators, then the ones
     /// made from the given ones.
@@ -191,6 +194,9 @@ pub struct DiffReport {
     pub(crate) observed_files: BTreeSet<String>,
     /// Contract proposals opened for newly seen paths matching saved options.
     pub proposals: Vec<OptionProposal>,
+    /// The comparison with a recording, for a manifest that ATA did not write. The inputs and the
+    /// groups are then in here, and what only two commands have stays empty.
+    pub recording: Option<RecordingDiff>,
 }
 
 /// What the compared inputs used, so that what is missing can be seen.
@@ -255,18 +261,23 @@ pub enum Verdict {
 impl DiffReport {
     /// How many inputs differ.
     pub fn different(&self) -> usize {
-        self.groups.iter().map(|group| group.inputs.len()).sum()
+        match &self.recording {
+            Some(recording) => recording.different,
+            None => self.groups.iter().map(|group| group.inputs.len()).sum(),
+        }
     }
 
     /// The overall result. An unchecked input never counts as a match, and nothing does when the
     /// project itself changed: the programs may not have run on what it was.
     pub fn verdict(&self) -> Verdict {
-        if !self.groups.is_empty() {
+        let recording = self.recording.as_ref();
+        if !self.groups.is_empty() || recording.is_some_and(|found| !found.groups.is_empty()) {
             Verdict::Difference
         } else if !self.not_checked.is_empty()
             || !self.changed_in_project.is_empty()
             || !self.outside.is_empty()
             || self.skipped > 0
+            || recording.is_some_and(|found| found.unasked > 0)
         {
             Verdict::NotChecked
         } else {
@@ -294,6 +305,11 @@ impl DiffReport {
 
     /// What this comparison does not say.
     pub fn notes(&self) -> Vec<String> {
+        if let Some(recording) = &self.recording {
+            let mut notes = recording.notes();
+            notes.extend(self.remarks.iter().cloned());
+            return notes;
+        }
         let mut notes = vec![
             "Only these inputs were compared, and not what the programs do outside the project folder.".to_owned(),
         ];
@@ -407,8 +423,12 @@ impl DiffReport {
 
     /// What to do next.
     pub fn next(&self) -> String {
+        if let Some(recording) = &self.recording {
+            let part = self.part.as_deref().unwrap_or_default();
+            return recording.next(part, self.verdict());
+        }
         let go_on = match &self.part {
-            Some(part) => format!("run the final check: ata gate {part}"),
+            Some(part) => format!("run the final check: ata --final {part}"),
             None => "continue with the next part".to_owned(),
         };
         match self.verdict() {
@@ -448,7 +468,7 @@ impl DiffReport {
             }
             Verdict::NotChecked if self.not_checked.is_empty() => {
                 let part = self.part.as_deref().unwrap_or_default();
-                return format!("compare the inputs that did not run as well: ata compare {part}");
+                return format!("the inputs that did not run are more than one run of a program; the final check runs them too: ata --final {part}");
             }
             Verdict::NotChecked => {
                 "change what kept these inputs from being checked, then run the same command again"
@@ -847,23 +867,8 @@ pub fn diff(mut request: DiffRequest) -> Result<DiffReport, ApiError> {
     let given = request.inputs.len();
     let mut collector = Collector {
         report: DiffReport {
-            inputs: Vec::new(),
             given,
-            generated: 0,
-            part: None,
-            skipped: 0,
-            remarks: Vec::new(),
-            same: 0,
-            groups: Vec::new(),
-            not_checked: Vec::new(),
-            old_always_failed: false,
-            new_always_failed: false,
-            changed_in_project: Vec::new(),
-            ignored_in_project: Vec::new(),
-            unused_readers: Vec::new(),
-            too_large: 0,
             stderr_ignored: request.ignore_stderr.then_some(0),
-            dropped: 0,
             wanted_more,
             never_changed: kept::never_changed(&request.inputs),
             marked: request
@@ -875,8 +880,7 @@ pub fn diff(mut request: DiffRequest) -> Result<DiffReport, ApiError> {
                 options: options.map(str::to_owned).collect(),
                 ..Tried::default()
             },
-            observed_files: BTreeSet::new(),
-            proposals: Vec::new(),
+            ..DiffReport::default()
         },
         count: 0,
         groups: Groups::new(programs.names.clone()),
@@ -1189,30 +1193,10 @@ mod tests {
     #[test]
     fn an_unchecked_input_is_never_a_match() {
         let report = |groups, not_checked| DiffReport {
-            inputs: Vec::new(),
-            given: 0,
-            generated: 0,
-            part: None,
-            skipped: 0,
-            remarks: Vec::new(),
             same: 5,
             groups,
             not_checked,
-            old_always_failed: false,
-            new_always_failed: false,
-            changed_in_project: Vec::new(),
-            ignored_in_project: Vec::new(),
-            unused_readers: Vec::new(),
-            too_large: 0,
-            stderr_ignored: None,
-            dropped: 0,
-            wanted_more: false,
-            never_changed: Vec::new(),
-            marked: false,
-            outside: Vec::new(),
-            tried: Tried::default(),
-            observed_files: BTreeSet::new(),
-            proposals: Vec::new(),
+            ..DiffReport::default()
         };
         let unchecked = || vec![(0, "slow".to_owned())];
         assert_eq!(

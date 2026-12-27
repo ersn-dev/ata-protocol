@@ -219,9 +219,12 @@ impl StoreTransaction for Transaction {
     }
 
     fn history(&mut self) -> Result<History, ApiError> {
-        let session = self
-            .session()?
-            .ok_or_else(|| error(ErrorCode::NoSession, "initialize a session first"))?;
+        let session = self.session()?.ok_or_else(|| {
+            error(
+                ErrorCode::NoSession,
+                "nothing is set up here yet; run `ata start` first",
+            )
+        })?;
         let session_digest = digest(session.to_canonical());
         let local = self.local_paths_for_session(&session)?;
         let original_pin: Option<Head> = read_string(&local.head)?
@@ -405,9 +408,12 @@ impl Transaction {
                 Ok(dirs.scoped(&root_scope(&self.canonical_root)))
             }
             Authority::ByProject(_) => {
-                let session = self
-                    .session()?
-                    .ok_or_else(|| error(ErrorCode::NoSession, "initialize a session first"))?;
+                let session = self.session()?.ok_or_else(|| {
+                    error(
+                        ErrorCode::NoSession,
+                        "nothing is set up here yet; run `ata start` first",
+                    )
+                })?;
                 Ok(dirs.scoped(&session.project_id))
             }
         }

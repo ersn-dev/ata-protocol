@@ -1,17 +1,16 @@
-//! `ata-mcp`: MCP server front-end exposing the kernel API to agent harnesses.
+//! `ata-mcp`: MCP server front-end offering the daily `ata` commands to agent harnesses.
 //!
 //! - `main`: stdio JSON-RPC loop, protocol handshake, and request routing.
-//! - `tools`: tool catalog, schemas, argument parsing, and dispatch to the kernel API.
+//! - `tools`: the seven tools, their schemas, and the runtime function behind each.
 
 mod tools;
 
 use std::ffi::OsString;
-use std::fs::OpenOptions;
 use std::io::{self, BufRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use ata_types::json::{digest, parse_strict};
+use ata_types::json::parse_strict;
 use serde_json::{Map, Value as Json, json};
 
 const LATEST: &str = "2025-11-25";
@@ -38,33 +37,7 @@ impl RpcError {
     }
 }
 
-type RpcResult = Result<tools::CallOutput, RpcError>;
-
-struct Client {
-    version: &'static str,
-    info: Json,
-}
-
-impl Client {
-    fn log_delivery(&self, path: &Path, delivery: &tools::ContextDelivery) -> io::Result<()> {
-        let record = json!({
-            "unit":delivery.unit,
-            "envelope_digest":digest(&delivery.text),
-            "protocol_version":self.version,
-            "clientInfo":self.info,
-        });
-        let mut log = OpenOptions::new().create(true).append(true).open(path)?;
-        writeln!(log, "{record}")?;
-        Ok(())
-    }
-}
-
-fn plain(result: Json) -> RpcResult {
-    Ok(tools::CallOutput {
-        result,
-        delivery: None,
-    })
-}
+type RpcResult = Result<Json, RpcError>;
 
 pub(crate) enum ProjectMode {
     /// Strict single-project lock when `--project <path>` is passed.
@@ -75,7 +48,7 @@ pub(crate) enum ProjectMode {
 
 fn dispatch(
     mode: &ProjectMode,
-    client: &mut Option<Client>,
+    initialized: &mut bool,
     method: &str,
     params: Option<Json>,
 ) -> RpcResult {
@@ -95,16 +68,13 @@ fn dispatch(
             let info = params.get("clientInfo");
             let name = info.and_then(|info| info["name"].as_str());
             let client_version = info.and_then(|info| info["version"].as_str());
-            let (Some(name), Some(client_version)) = (name, client_version) else {
+            if name.is_none() || client_version.is_none() {
                 return Err(RpcError::invalid_params(
                     "clientInfo requires name and version",
                 ));
-            };
-            *client = Some(Client {
-                version,
-                info: json!({"name":name,"version":client_version}),
-            });
-            plain(json!({
+            }
+            *initialized = true;
+            Ok(json!({
                 "protocolVersion":version,
                 "capabilities":{"tools":{}},
                 "serverInfo":{"name":"ata-mcp", "version":env!("CARGO_PKG_VERSION")},
@@ -113,46 +83,29 @@ fn dispatch(
         }
         "notifications/initialized" | "ping" => {
             params()?;
-            plain(json!({}))
+            Ok(json!({}))
         }
-        "tools/list" | "tools/call" if client.is_none() => {
+        "tools/list" | "tools/call" if !*initialized => {
             Err(RpcError::new(-32002, "Initialize MCP before using tools"))
         }
         "tools/list" => {
             params()?;
-            plain(tools::list(mode))
+            Ok(tools::list(mode))
         }
         "tools/call" => tools::call(mode, params()?),
         _ => Err(RpcError::new(-32601, format!("unknown method {method:?}"))),
     }
 }
 
-struct Reply {
-    message: Json,
-    delivery: Option<tools::ContextDelivery>,
-}
-
-impl Reply {
-    fn plain(message: Json) -> Self {
-        Self {
-            message,
-            delivery: None,
-        }
-    }
-}
-
-fn reply(mode: &ProjectMode, client: &mut Option<Client>, line: &[u8]) -> Option<Reply> {
+fn reply(mode: &ProjectMode, initialized: &mut bool, line: &[u8]) -> Option<Json> {
     let trimmed = line.strip_suffix(b"\n").unwrap_or(line);
     let request = std::str::from_utf8(trimmed)
         .ok()
         .and_then(|line| parse_strict(line).ok());
     let Some(request) = request else {
-        return Some(Reply::plain(
-            RpcError::new(-32700, "invalid JSON message").reply(Json::Null),
-        ));
+        return Some(RpcError::new(-32700, "invalid JSON message").reply(Json::Null));
     };
-    let invalid =
-        || Reply::plain(RpcError::new(-32600, "invalid JSON-RPC request").reply(Json::Null));
+    let invalid = || RpcError::new(-32600, "invalid JSON-RPC request").reply(Json::Null);
     let Json::Object(mut request) = request else {
         return Some(invalid());
     };
@@ -172,49 +125,25 @@ fn reply(mode: &ProjectMode, client: &mut Option<Client>, line: &[u8]) -> Option
     // Notifications get no reply and cannot invoke request-only operations.
     let id = id?;
     Some(
-        match dispatch(mode, client, &method, request.remove("params")) {
-            Ok(output) => Reply {
-                message: json!({"jsonrpc":"2.0", "id":id, "result":output.result}),
-                delivery: output.delivery,
-            },
-            Err(error) => Reply::plain(error.reply(id)),
+        match dispatch(mode, initialized, &method, request.remove("params")) {
+            Ok(result) => json!({"jsonrpc":"2.0", "id":id, "result":result}),
+            Err(error) => error.reply(id),
         },
     )
 }
 
-fn write_reply(
-    output: &mut impl Write,
-    delivery_log: Option<&Path>,
-    client: Option<&Client>,
-    reply: &Reply,
-) -> io::Result<()> {
-    serde_json::to_writer(&mut *output, &reply.message)?;
-    output.write_all(b"\n")?;
-    output.flush()?;
-    if let (Some(path), Some(client), Some(delivery)) = (delivery_log, client, &reply.delivery)
-        && let Err(error) = client.log_delivery(path, delivery)
-    {
-        eprintln!("ata-mcp: delivery log warning: {error}");
-    }
-    Ok(())
-}
-
 fn serve(mode: &ProjectMode, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
-    let mut client = None;
-    let delivery_log = std::env::var_os("ATA_CONTEXT_DELIVERY_LOG").map(PathBuf::from);
+    let mut initialized = false;
     let mut line = Vec::new();
     loop {
         line.clear();
         if input.read_until(b'\n', &mut line)? == 0 {
             return Ok(());
         }
-        if let Some(reply) = reply(mode, &mut client, &line) {
-            write_reply(
-                &mut output,
-                delivery_log.as_deref(),
-                client.as_ref(),
-                &reply,
-            )?;
+        if let Some(reply) = reply(mode, &mut initialized, &line) {
+            serde_json::to_writer(&mut output, &reply)?;
+            output.write_all(b"\n")?;
+            output.flush()?;
         }
     }
 }
@@ -255,33 +184,5 @@ fn main() -> ExitCode {
             eprintln!("usage: ata-mcp [--project <path>] | ata-mcp --version");
             code
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn non_context_reply_with_structured_content_does_not_log_or_panic() {
-        let dir = tempfile::tempdir().unwrap();
-        let log = dir.path().join("delivery.jsonl");
-        let client = Client {
-            version: LATEST,
-            info: json!({"name":"test", "version":"1"}),
-        };
-        // Carries structuredContent with no content[0].text; previously this panicked.
-        let reply = Reply::plain(json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {"structuredContent": {"unit": "inc"}, "isError": false},
-        }));
-        let mut out = Vec::new();
-        write_reply(&mut out, Some(&log), Some(&client), &reply).unwrap();
-        assert!(!out.is_empty());
-        assert!(
-            !log.exists(),
-            "non-context reply must not write delivery log"
-        );
     }
 }

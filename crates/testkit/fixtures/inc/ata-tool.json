@@ -10,14 +10,6 @@
         "operation.py",
         "discover"
       ]
-    },
-    "context": {
-      "mode": "own",
-      "command": [
-        "python3",
-        "operation.py",
-        "context"
-      ]
     }
   },
   "sources": {

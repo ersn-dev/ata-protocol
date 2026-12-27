@@ -8,7 +8,11 @@ use std::{
     thread,
 };
 
-use ata_types::json::{parse_strict, serde_json::Value};
+use ata_runtime::RuntimeConfig;
+use ata_types::{
+    api::StatusRequest,
+    json::{parse_strict, serde_json::Value},
+};
 use tempfile::TempDir;
 
 const ALPHA_OLD: &str = r#"import sys
@@ -171,7 +175,7 @@ fn run_migration(
     let diff = run_json(&root, &data_home, &["diff", "--extra", "0"], spec.diff_exit);
 
     barrier.wait();
-    let gate = run_json(&root, &data_home, &["gate"], spec.gate_exit);
+    let gate = run_json(&root, &data_home, &["--final"], spec.gate_exit);
 
     (started, added, diff, gate)
 }
@@ -248,24 +252,29 @@ fn concurrent_two_folder_migrations_stay_isolated_under_one_authority() {
         "two project folders must have distinct project_id values"
     );
 
+    // Each folder lists only its own inputs.
+    let listed = |root: &Path| run_json(root, &data_home, &["inputs", "main"], 0).to_string();
+    let (right_listed, wrong_listed) = (listed(&right_root), listed(&wrong_root));
+    assert!(right_listed.contains("\"10\"") && right_listed.contains("\"30\""));
+    assert!(!right_listed.contains("\"100\"") && !right_listed.contains("\"300\""));
+    assert!(wrong_listed.contains("\"100\"") && wrong_listed.contains("\"300\""));
+    assert!(!wrong_listed.contains("\"10\"") && !wrong_listed.contains("\"30\""));
+
     // Each recorded baseline holds only its own inputs and observations (no cross-talk).
-    let right_baseline = run_json(&right_root, &data_home, &["show", "baseline", "main"], 0);
-    let wrong_baseline = run_json(&wrong_root, &data_home, &["show", "baseline", "main"], 0);
-    let right_text = right_baseline["text"].as_str().unwrap();
-    let wrong_text = wrong_baseline["text"].as_str().unwrap();
-    assert_ne!(
-        right_baseline["baseline_digest"],
-        wrong_baseline["baseline_digest"]
-    );
-    let right_doc = parse_strict(right_text).unwrap();
-    let wrong_doc = parse_strict(wrong_text).unwrap();
+    let baseline = |root: &Path, report: &Value| {
+        let digest = report["units"][0]["event"]["baseline_digest"]
+            .as_str()
+            .unwrap();
+        let object = root.join(".ata/objects").join(&digest["sha256:".len()..]);
+        (digest.to_owned(), fs::read_to_string(object).unwrap())
+    };
+    let (right_digest, right_text) = baseline(&right_root, &right_gate);
+    let (wrong_digest, wrong_text) = baseline(&wrong_root, &wrong_gate);
+    assert_ne!(right_digest, wrong_digest);
+    let right_doc = parse_strict(&right_text).unwrap();
+    let wrong_doc = parse_strict(&wrong_text).unwrap();
     assert_eq!(right_doc["scenarios"].as_array().unwrap().len(), 3);
     assert_eq!(wrong_doc["scenarios"].as_array().unwrap().len(), 3);
-    assert!(right_text.contains("\"10\"") && right_text.contains("\"30\""));
-    assert!(!right_text.contains("\"100\"") && !right_text.contains("\"300\""));
-    assert!(wrong_text.contains("\"100\"") && wrong_text.contains("\"300\""));
-    assert!(!wrong_text.contains("\"10\"") && !wrong_text.contains("\"30\""));
-
     // Observations in each baseline contain only its own prefix (`alpha:` vs `beta:`).
     let right_obs = right_doc["observations"].to_string();
     let wrong_obs = wrong_doc["observations"].to_string();
@@ -294,7 +303,7 @@ fn concurrent_two_folder_migrations_stay_isolated_under_one_authority() {
     assert!(wrong_last_text.contains("beta:"), "{wrong_last_text}");
     assert!(!wrong_last_text.contains("alpha:"), "{wrong_last_text}");
 
-    // Right port passes gate; wrong port fails gate.
+    // Right port passes the final check; wrong port fails it.
     assert_eq!(
         right_gate["units"][0]["event"]["passed"], true,
         "{right_gate}"
@@ -305,22 +314,30 @@ fn concurrent_two_folder_migrations_stay_isolated_under_one_authority() {
     );
 
     // Both histories verify cleanly with zero corruption.
-    let right_status = run_json(&right_root, &data_home, &["status"], 0);
-    let wrong_status = run_json(&wrong_root, &data_home, &["status"], 0);
-    assert_eq!(
-        right_status["units"][0]["status"], "verified",
-        "{right_status}"
-    );
-    assert_eq!(
-        right_status["units"][0]["unauthenticated_decisions"],
-        Value::Array(vec![])
-    );
-    assert_eq!(
-        wrong_status["units"][0]["status"], "recorded",
-        "{wrong_status}"
-    );
-    assert_eq!(
-        wrong_status["units"][0]["unauthenticated_decisions"],
-        Value::Array(vec![])
-    );
+    let state = |root: &Path, expected: &str| {
+        let status = run_json(root, &data_home, &[], 0);
+        assert_eq!(status["units"][0]["state"], expected, "{status}");
+        assert_eq!(
+            status["units"][0]["problems"]
+                .as_array()
+                .unwrap()
+                .is_empty(),
+            expected == "done",
+            "{status}"
+        );
+    };
+    state(&right_root, "done");
+    state(&wrong_root, "fix");
+    for root in [&right_root, &wrong_root] {
+        let config = RuntimeConfig {
+            authority_dir: Some(data_home.join("ata")),
+            ..RuntimeConfig::default()
+        };
+        let status = ata_runtime::open(root.clone(), config)
+            .unwrap()
+            .api()
+            .status(StatusRequest { unit: None })
+            .unwrap();
+        assert!(status.units[0].unauthenticated_decisions.is_empty());
+    }
 }

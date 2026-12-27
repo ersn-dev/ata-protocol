@@ -19,7 +19,8 @@ use crate::reproduce::OriginalRun;
 use crate::{Kernel, error, invalid, side_failure, unknown};
 
 /// Why a baseline is stale while its unit's pool holds inputs nobody recorded.
-pub(crate) const UNRECORDED_INPUTS: &str = "stale baseline: the scenario pool has inputs that are not recorded; record the unit to add them";
+pub(crate) const UNRECORDED_INPUTS: &str =
+    "stale baseline: the scenario pool has inputs that are not recorded; `ata start` records them";
 
 /// What recording one unit comes to.
 enum Recorded {
@@ -588,7 +589,7 @@ impl Kernel {
         if scenarios.is_empty() {
             return Err(refusal(
                 &unit.id,
-                "its recorded baseline cannot be read and its scenario pool has no inputs; put the inputs in the pool file, then run `record`",
+                "its recorded baseline cannot be read and its scenario pool has no inputs; put the inputs in the pool file, then run `ata start`",
             ));
         }
         self.require_supported_inputs(unit, &scenarios, &named)?;
@@ -701,7 +702,7 @@ impl Kernel {
         refuse_requirements(ctx, unit, &new, &contract)?;
         if let Some(approved) = self.approved_candidate(ctx, unit)? {
             return Err(refuse(&format!(
-                "approved proposal {} is not published yet; run `record` first, which publishes it without another decision",
+                "approved proposal {} is not published yet; run `ata start --again` first, which publishes it without another decision",
                 approved.id
             )));
         }
@@ -711,12 +712,12 @@ impl Kernel {
                 return Err(refuse(if has_pool {
                     POOL_FIRST_AFTER_RECOVERY
                 } else {
-                    "the first baseline after a recovery needs the user's approval, and the scenario pool has no inputs. In a migration set up with --old and --new, run `ata start --inputs FILE`, which asks the user. With a manifest of your own, put the inputs in the pool file, then run `record`"
+                    "the first baseline after a recovery needs the user's approval, and the scenario pool has no inputs. In a migration set up with --old and --new, run `ata start --inputs FILE`, which asks the user. With a manifest of your own, put the inputs in the pool file, then run `ata start`"
                 }));
             }
             if has_pool {
                 return Err(refuse(
-                    "its scenario pool has inputs that are not recorded; run `record` first",
+                    "its scenario pool has inputs that are not recorded; run `ata start` first",
                 ));
             }
         }
@@ -968,7 +969,7 @@ impl Kernel {
 const FIRST_AFTER_RECOVERY: &str = "first baseline publication in this unit after recovery";
 const NEEDS_APPROVAL: &str = "it needs the user's approval";
 const POOL_FIRST_AFTER_RECOVERY: &str =
-    "the first baseline after a recovery needs the user's approval; run `record` first";
+    "the first baseline after a recovery needs the user's approval; run `ata start` first";
 
 fn no_recordings() -> RecordResponse {
     RecordResponse {
@@ -1098,8 +1099,8 @@ fn canonical_pool(unit: &DiscoveredUnit, inputs: Vec<Scenario>) -> Result<Vec<Sc
     })
 }
 
-/// Scenarios with canonical bodies. Callers can change a scenario after decoding it, so its
-/// id is checked again before it becomes evidence.
+/// Scenarios with canonical bodies and the provenance they came with. Callers can change a
+/// scenario after decoding it, so its id is checked again before it becomes evidence.
 fn canonical(scenarios: Vec<Scenario>) -> Result<Vec<Scenario>, String> {
     scenarios
         .into_iter()
@@ -1112,7 +1113,10 @@ fn canonical(scenarios: Vec<Scenario>) -> Result<Vec<Scenario>, String> {
                     scenario.scenario_id
                 ));
             }
-            Ok(canonical)
+            Ok(Scenario {
+                provenance: scenario.provenance,
+                ..canonical
+            })
         })
         .collect()
 }
@@ -1192,7 +1196,7 @@ fn other_original(unit: &DiscoveredUnit, change: &str) -> ApiError {
     refusal(
         &unit.id,
         format!(
-            "{change}; restore it to add inputs, or run `record` to ask the user for a new baseline"
+            "{change}; restore it to add inputs, or run `ata start --again` to ask the user for a new baseline"
         ),
     )
 }

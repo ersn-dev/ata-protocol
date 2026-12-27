@@ -3,7 +3,7 @@
 //! - Setup: selector and workspace checks at `init` and reopen.
 //! - Loop: a wrong target, its correction, `verified`, and stale evidence after another edit.
 //! - Review: `decide` refused without a terminal; the user decision runs in a re-run of this binary.
-//! - Inspection: `ata show` checkers, baseline, proposal and context output.
+//! - Inspection: the checkers that `ata` lists for a check policy.
 
 use std::{
     env, fs,
@@ -14,7 +14,7 @@ use std::{
 use ata_runtime::{Runtime, RuntimeConfig};
 use ata_testkit::{INC_PROGRAM, fake_project, install_test_tool};
 use ata_types::{
-    api::{DecideRequest, ProposalRequest},
+    api::{DecideRequest, ProposalRequest, StatusRequest, UnitStatus},
     json::{
         canonical_json, parse_strict,
         serde_json::{self, Value},
@@ -83,11 +83,30 @@ impl Fixture {
         assert_eq!(response["recording"]["recorded"][0]["unit"], "inc");
     }
 
-    fn files(&self) -> PathBuf {
-        let response = self.json(&["show", "files", "inc"], 0);
-        self.root()
-            .join("migrated")
-            .join(response["files"][0].as_str().unwrap())
+    /// The one file of the new program that the draft tool asks for, in an existing folder.
+    fn target(&self) -> PathBuf {
+        let workspace = self.root().join("migrated");
+        fs::create_dir_all(&workspace).unwrap();
+        workspace.join("subject.py")
+    }
+
+    /// `ata --final inc` and what it says about the unit.
+    fn final_inc(&self, exit: i32) -> Value {
+        self.json(&["--final", "inc"], exit)["units"][0].clone()
+    }
+
+    /// The kernel's status of the unit. `ata` alone runs nothing, so it cannot tell whether a
+    /// program that has to be prepared changed since the last check.
+    fn status(&self) -> UnitStatus {
+        let config = RuntimeConfig {
+            tool_roots: vec![self.tool_dir.clone()],
+            allow_direct: true,
+            authority_dir: Some(self.config.path().join("authority")),
+            ..RuntimeConfig::default()
+        };
+        let mut runtime = ata_runtime::open(self.root().to_owned(), config).unwrap();
+        let status = runtime.api().status(StatusRequest { unit: None }).unwrap();
+        status.units[0].status
     }
 }
 
@@ -111,7 +130,7 @@ fn read_json(output: &[u8]) -> Value {
 #[test]
 fn rejects_invalid_selectors_and_workspaces() {
     let fixture = Fixture::new();
-    assert_eq!(fixture.json(&["status"], 2)["code"], "no_session");
+    assert_eq!(fixture.json(&["--final"], 2)["code"], "no_session");
     for (tool, target, workspace, code, detail) in [
         (
             "../inc-fixture",
@@ -182,7 +201,7 @@ fn rejects_invalid_selectors_and_workspaces() {
     let mut session = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
     session["target"] = Value::from("../target");
     fs::write(path, canonical_json(&session).unwrap()).unwrap();
-    assert_eq!(fixture.json(&["status"], 2)["code"], "invalid_state_file");
+    assert_eq!(fixture.json(&[], 2)["code"], "invalid_state_file");
 }
 
 #[cfg(unix)]
@@ -209,15 +228,16 @@ fn resolves_symlinks_at_init_and_reopen() {
     fs::create_dir(root.join("inside")).unwrap();
     symlink(root.join("inside"), root.join("migrated")).unwrap();
     init("migrated/new/work", 0);
-    let files = fixture.json(&["show", "files", "inc"], 0);
-    let file = files["files"][0].as_str().unwrap();
-    assert!(root.join("inside/new/work").join(file).is_file());
+    // A program written in the real folder is the one that the check runs.
+    fs::create_dir_all(root.join("inside/new/work")).unwrap();
+    fs::write(root.join("inside/new/work/subject.py"), INC_PROGRAM).unwrap();
+    fixture.final_inc(0);
 
     // A saved session may become invalid without changing session.json itself.
     fs::remove_file(root.join("migrated")).unwrap();
     symlink(outside.path(), root.join("migrated")).unwrap();
     assert_eq!(
-        fixture.json(&["show", "files", "inc"], 2)["code"],
+        fixture.json(&["--final", "inc"], 2)["code"],
         "invalid_state_file"
     );
     assert!(!outside.path().join("new").exists());
@@ -248,15 +268,20 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
 
     let fixture = Fixture::new();
     fixture.init();
-    let target = fixture.files();
     fs::write(
-        target,
+        fixture.target(),
         INC_PROGRAM.replace("return n + 1", "return 8 if n == 1 else n + 1"),
     )
     .unwrap();
-    let compare = fixture.json(&["compare", "inc"], 1);
-    let point = &compare["comparison"]["points"][0];
-    assert_eq!(point["outcomes"][0]["status"], "mismatch");
+    let diff = fixture.json(&["diff", "inc"], 1);
+    assert_eq!(diff["different"], 1, "{diff}");
+    let listed = fixture.json(&["inputs", "inc"], 0);
+    let failing = listed["units"][0]["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|input| input.to_string().contains(r#"["args",[1]]"#))
+        .unwrap_or_else(|| panic!("no input 1: {listed}"));
     let contract = ata_types::json::serde_json::json!({
         "schema": "urn:ata-protocol:schema:contract:1",
         "unit": "inc",
@@ -264,7 +289,7 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
         "compare": {"key_order": true, "messages": false},
         "rules": {"new-value": {
             "category": "must-change",
-            "selector": {"scenario": point["scenario_id"], "path": "after-call:$.result.ok"},
+            "selector": {"scenario": failing["scenario_id"], "path": "after-call:$.result.ok"},
             "expected": {"result": {"ok": 8}}
         }}
     });
@@ -285,11 +310,8 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
     let refused = fixture.json(&["decide", id, "--approve"], 2);
     assert_eq!(refused["code"], "invalid_request");
     assert!(refused["message"].as_str().unwrap().contains("terminals"));
-    // A proposal alone changes nothing: the gate still fails on the mismatch.
-    assert_eq!(
-        fixture.json(&["gate", "inc"], 1)["event"]["counts"]["mismatch"],
-        1
-    );
+    // A proposal alone changes nothing: the check still fails on the mismatch.
+    assert_eq!(fixture.final_inc(1)["event"]["counts"]["mismatch"], 1);
 
     let output = fixture
         .command(env::current_exe().unwrap())
@@ -301,55 +323,47 @@ fn refuse_noninteractive_decision_and_accept_through_runtime() {
         .output()
         .unwrap();
     check_exit(&output, 0);
-    let gate = fixture.json(&["gate", "inc"], 0);
+    let gate = fixture.final_inc(0);
     assert_eq!(gate["event"]["passed"], true);
     assert_eq!(gate["event"]["counts"]["meets-new-expectation"], 1);
-    assert_eq!(
-        fixture.json(&["status"], 0)["units"][0]["status"],
-        "verified"
-    );
+    assert_eq!(fixture.status(), UnitStatus::Verified);
 }
 
 #[test]
 fn correcting_a_wrong_target_verifies_the_unit_until_the_next_edit() {
     let fixture = Fixture::with_tool(&[1, 10], &["result", "args_after", "stdout"]);
     fixture.init();
-    let target = fixture.files();
-    let status = || fixture.json(&["status"], 0)["units"][0]["status"].clone();
+    let target = fixture.target();
     let wrong_program = format!(
         "{INC_PROGRAM}\n_original = inc\ndef inc(n):\n    return None if n == 1 else _original(n)\n"
     );
 
     fs::write(&target, &wrong_program).unwrap();
-    let compare = fixture.json(&["compare", "inc"], 1);
-    let [wrong_case, correct_case] = compare["comparison"]["points"]
-        .as_array()
-        .unwrap()
-        .as_slice()
-    else {
-        panic!("expected both baseline points: {compare}")
-    };
-    assert_eq!(wrong_case["outcomes"][0]["status"], "mismatch");
-    assert_eq!(correct_case["outcomes"][0]["status"], "match");
-    let diff = &wrong_case["outcomes"][0]["differences"][0];
+    let compare = fixture.json(&["diff", "inc"], 1);
+    assert_eq!(
+        (&compare["same"], &compare["different"]),
+        (&Value::from(1), &Value::from(1)),
+        "{compare}"
+    );
+    let diff = &compare["groups"][0]["example"]["difference"];
     assert_eq!(diff["path"], "after-call:$.result.ok");
-    assert_eq!(diff["expected"], "2");
-    assert_eq!(diff["actual"], "null");
-    let failed = fixture.json(&["gate", "inc"], 1)["event"].clone();
+    assert_eq!(diff["expected"]["text"], "2");
+    assert_eq!(diff["actual"]["text"], "null");
+    let failed = fixture.final_inc(1)["event"].clone();
     assert_eq!(failed["passed"], false);
-    assert_eq!(status(), "recorded");
+    assert_eq!(fixture.status(), UnitStatus::Recorded);
 
-    // Without unit arguments the gate runs for every supported discovered unit.
+    // Without unit arguments the final check runs every supported discovered unit.
     fs::write(&target, INC_PROGRAM).unwrap();
-    let gates = fixture.json(&["gate"], 0);
+    let gates = fixture.json(&["--final"], 0);
     assert_eq!(gates["units"].as_array().unwrap().len(), 1);
     let passed = gates["units"][0]["event"].clone();
     assert_eq!(passed["passed"], true);
-    // 2 visible baseline points + 30 sealed inputs made during the passing gate.
+    // 2 visible baseline points + 30 sealed inputs made during the passing check.
     assert_eq!(passed["counts"]["match"], 32);
     assert!(passed["revealed_digest"].is_string());
     assert_eq!(passed["baseline_digest"], failed["baseline_digest"]);
-    assert_eq!(status(), "verified");
+    assert_eq!(fixture.status(), UnitStatus::Verified);
 
     let log = fs::read_to_string(fixture.root().join(".ata/log.jsonl")).unwrap();
     let logged: Vec<_> = log
@@ -359,30 +373,32 @@ fn correcting_a_wrong_target_verifies_the_unit_until_the_next_edit() {
             _ => None,
         })
         .collect();
-    assert_eq!(logged, [failed, passed]);
+    // The report for an agent words the reasons differently from the logged event.
+    let without_reasons = |mut event: Value| {
+        event.as_object_mut().unwrap().remove("reasons");
+        event
+    };
+    let logged: Vec<_> = logged.into_iter().map(without_reasons).collect();
+    assert_eq!(logged, [failed, passed].map(without_reasons));
 
     // Editing the target afterwards makes the passing evidence stale.
     fs::write(&target, &wrong_program).unwrap();
-    assert_eq!(status(), "recorded");
+    assert_eq!(fixture.status(), UnitStatus::Recorded);
 }
 
 #[test]
-fn checkers_command_lists_empty_and_declared_checkers() {
+fn ata_lists_empty_and_declared_checkers() {
     let fixture = Fixture::new();
     fixture.init();
 
-    // Without declared checkers: human output prints `(no checkers)` and JSON returns empty array.
-    let empty_human = fixture.ata().args(["show", "checkers"]).output().unwrap();
-    check_exit(&empty_human, 0);
-    assert_eq!(
-        String::from_utf8_lossy(&empty_human.stdout),
-        "(no checkers)\n"
-    );
-    let empty_json = fixture.json(&["show", "checkers"], 0);
-    assert_eq!(
-        empty_json,
-        ata_types::json::serde_json::json!({"checkers": []})
-    );
+    let checkers = || fixture.json(&[], 0)["checkers"].clone();
+    let shown = || {
+        let output = fixture.ata().output().unwrap();
+        check_exit(&output, 0);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(checkers(), ata_types::json::serde_json::json!([]));
+    assert!(!shown().contains("Checkers"), "{}", shown());
 
     // Add a checker to the installed tool manifest and verify both outputs.
     fs::write(
@@ -405,8 +421,7 @@ fn checkers_command_lists_empty_and_declared_checkers() {
 
     // Because init snapshots the tool by default, editing the source manifest changes nothing
     // until the user explicitly replaces the snapshot on the local channel.
-    let still_empty = fixture.json(&["show", "checkers"], 0);
-    assert_eq!(still_empty["checkers"].as_array().unwrap().len(), 0);
+    assert_eq!(checkers(), ata_types::json::serde_json::json!([]));
 
     let config = RuntimeConfig {
         tool_roots: vec![fixture.tool_dir.clone()],
@@ -418,131 +433,14 @@ fn checkers_command_lists_empty_and_declared_checkers() {
     assert!(replaced.replaces.starts_with("sha256:"));
     assert!(replaced.snapshot_digest.starts_with("sha256:"));
 
-    let json = fixture.json(&["show", "checkers"], 0);
-    let checkers = json["checkers"].as_array().unwrap();
+    let listed = checkers();
+    let checkers = listed.as_array().unwrap();
     assert_eq!(checkers.len(), 1);
     assert_eq!(checkers[0]["name"], "lint");
     assert_eq!(checkers[0]["version"], "1.2.3");
     let digest = checkers[0]["digest"].as_str().unwrap();
     assert!(digest.starts_with("sha256:"));
 
-    let human = fixture.ata().args(["show", "checkers"]).output().unwrap();
-    check_exit(&human, 0);
-    assert_eq!(
-        String::from_utf8_lossy(&human.stdout),
-        format!("lint  v1.2.3  {digest}\n")
-    );
-}
-
-#[test]
-fn baseline_proposal_and_context_commands_emit_json_and_human_output() {
-    let fixture = Fixture::new();
-    fixture.init();
-    let _target = fixture.files();
-
-    // 1. `ata show baseline <unit>` in JSON and plain-text modes.
-    let baseline_json = fixture.json(&["show", "baseline", "inc"], 0);
-    let baseline_digest = baseline_json["baseline_digest"].as_str().unwrap();
-    assert!(baseline_digest.starts_with("sha256:"));
-    let baseline_doc = parse_strict(baseline_json["text"].as_str().unwrap()).unwrap();
-    assert_eq!(baseline_doc["schema"], "urn:ata-protocol:schema:baseline:1");
-    assert_eq!(baseline_doc["unit"], "inc");
-    assert_eq!(baseline_doc["source"], "original");
-    assert_eq!(baseline_doc["scenarios"].as_array().unwrap().len(), 3);
-    assert_eq!(baseline_doc["observations"].as_array().unwrap().len(), 3);
-
-    let baseline_human = fixture
-        .ata()
-        .args(["show", "baseline", "inc"])
-        .output()
-        .unwrap();
-    check_exit(&baseline_human, 0);
-    let baseline_text = String::from_utf8_lossy(&baseline_human.stdout);
-    assert!(
-        baseline_text.contains("Baseline for \"inc\" (original)"),
-        "{baseline_text}"
-    );
-    assert!(baseline_text.contains(baseline_digest), "{baseline_text}");
-    assert!(baseline_text.contains("revision:"), "{baseline_text}");
-    assert!(
-        baseline_text.contains("scenarios: 3 (3 observations)"),
-        "{baseline_text}"
-    );
-
-    // 2. `ata show proposal <id>` in JSON and plain-text modes.
-    let contract = ata_types::json::serde_json::json!({
-        "schema": "urn:ata-protocol:schema:contract:1",
-        "unit": "inc",
-        "revision": 1,
-        "compare": {"key_order": true, "messages": false},
-        "rules": {}
-    });
-    let contract_file = fixture.root().join("contract.json");
-    fs::write(&contract_file, contract.to_string()).unwrap();
-    let proposed = fixture.json(
-        &[
-            "propose",
-            "inc",
-            "--contract",
-            contract_file.to_str().unwrap(),
-            "--reason",
-            "Relax error messages",
-        ],
-        0,
-    );
-    let proposal_id = proposed["proposal"]["id"].as_str().unwrap();
-
-    let proposal_json = fixture.json(&["show", "proposal", proposal_id], 0);
-    assert_eq!(proposal_json["proposal"]["id"], proposal_id);
-    assert_eq!(proposal_json["proposal"]["unit"], "inc");
-    assert_eq!(proposal_json["proposal"]["action"], "set-contract");
-    assert_eq!(proposal_json["proposal"]["reason"], "Relax error messages");
-    let proposal_digest = proposal_json["proposal_digest"].as_str().unwrap();
-    assert!(proposal_digest.starts_with("sha256:"));
-    assert!(proposal_json["review"].is_array());
-
-    let proposal_human = fixture
-        .ata()
-        .args(["show", "proposal", proposal_id])
-        .output()
-        .unwrap();
-    check_exit(&proposal_human, 0);
-    let proposal_text = String::from_utf8_lossy(&proposal_human.stdout);
-    assert!(
-        proposal_text.contains(&format!("Proposal {proposal_id}: set-contract for \"inc\"")),
-        "{proposal_text}"
-    );
-    assert!(proposal_text.contains(proposal_digest), "{proposal_text}");
-    assert!(
-        proposal_text.contains("reason: \"Relax error messages\""),
-        "{proposal_text}"
-    );
-
-    // 3. `ata show context <unit>` in JSON and plain-text modes.
-    let context_json = fixture.json(&["show", "context", "inc"], 0);
-    assert_eq!(
-        context_json["schema"],
-        "urn:ata-protocol:schema:agent-context:0"
-    );
-    assert_eq!(context_json["unit"], "inc");
-    assert_eq!(context_json["source"], "original");
-    assert_eq!(context_json["tool"], "inc-fixture");
-    assert_eq!(context_json["target"], "target");
-    assert_eq!(context_json["status"], "recorded");
-    assert!(context_json["items"].is_array());
-    assert!(context_json["text"].is_array());
-
-    let context_human = fixture
-        .ata()
-        .args(["show", "context", "inc"])
-        .output()
-        .unwrap();
-    check_exit(&context_human, 0);
-    let context_text = String::from_utf8_lossy(&context_human.stdout);
-    assert!(
-        context_text.contains("Context for \"inc\" (original -> target, tool \"inc-fixture\")"),
-        "{context_text}"
-    );
-    assert!(context_text.contains("status: recorded"), "{context_text}");
-    assert!(context_text.contains("items:"), "{context_text}");
+    let line = format!("  lint  version 1.2.3  {digest}\n");
+    assert!(shown().contains(&line), "{}", shown());
 }

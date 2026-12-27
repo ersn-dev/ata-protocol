@@ -8,7 +8,7 @@
 //! - `final_check`: `ata --final` reports, end states, cache/`--again`, PTY mode, and crash stderr.
 //! - `default_operations`: default discover/prepare operations run by the binary itself.
 //! - `http_sequence_driver`: the shipped `http-sequence` driver over NDJSON.
-//! - `independence_and_confidence`: cheat checks, honest gate reports, and `Runtime::gate_summary`.
+//! - `independence`: cheat checks, honest final reports, and `Runtime::gate_summary`.
 //! - `inputs`: adding and removing inputs, changed originals, and unstable results.
 //! - `list_inputs`: `ata inputs`, removing a generator, and what daily commands hide.
 //! - `recovery`: `ata start` after `ata recover`.
@@ -32,7 +32,7 @@ mod default_operations;
 mod diff;
 mod final_check;
 mod http_sequence_driver;
-mod independence_and_confidence;
+mod independence;
 mod inputs;
 mod list_inputs;
 mod recovery;
