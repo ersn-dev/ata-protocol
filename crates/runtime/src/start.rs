@@ -12,17 +12,16 @@ use std::{
     env, fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
+    slice,
 };
 
 use ata_host::{Tool, folder::slash_path, store::FsStore};
-use ata_kernel::compare::BuiltinComparator;
 use ata_types::{
     api::{
         AddInputsRequest, AgentKernelApi, ApiError, ErrorCode, KernelApi, ProposalRequest,
         RecordRequest, RecordResponse, StatusEntry, StatusRequest, StatusResponse, UnitInputs,
         UnitRequest, UnitStatus,
     },
-    compare::{Comparator as _, CompareRequest, PlannedPoint},
     contract::{Category, Rule},
     json::{
         parse_strict,
@@ -38,11 +37,13 @@ use ata_types::{
 use crate::{
     InitOptions, RecordRun, Runtime, RuntimeConfig, SourceDefaults, ToolSource,
     add::{bodies_only, choose},
+    changing::compare_runs,
     channel::daily,
     diff::{ProgramInput, check_reader, describe, inside, invalid, read_input},
     open::{open, project_root, read_session, resolve_manifest_path, store_for},
     proposals::{
-        ExclusionOptions, OptionProposal, changed_files_in, option_exclusions_for_recording,
+        ExclusionOptions, OptionProposal, changed_files_in, merge_proposals,
+        option_exclusions_for_recording,
     },
     side_error,
     snapshot::{active_snapshot_file_bytes, active_snapshot_manifest, require_runnable},
@@ -136,7 +137,8 @@ pub struct StartReport {
     pub status: StatusResponse,
     /// The commands and options that `ata diff` keeps, when there are some.
     pub saved: Option<SavedDiff>,
-    /// Contract proposals opened or waiting for the saved `ata diff` options.
+    /// Contract proposals opened or waiting for the saved `ata diff` options, and for values that
+    /// change on every run.
     pub proposals: Vec<OptionProposal>,
     /// What needs attention, in whole sentences.
     pub warnings: Vec<String>,
@@ -321,8 +323,12 @@ pub fn start(
             is_generated,
         )?;
         let units = request.part.map(|part| vec![part]);
-        let run = runtime
-            .record_discovering(RecordRequest { units })
+        let (run, proposals) = runtime
+            .record_changing(&target_units, None, before, |runtime| {
+                runtime.record_discovering(RecordRequest {
+                    units: units.clone(),
+                })
+            })
             .map_err(|err| runtime.shown_error(err))?;
         let after = runtime.sync_option_proposals(
             &target_units,
@@ -331,7 +337,7 @@ pub fn start(
             &trial_files,
             is_generated,
         )?;
-        (run, merge_proposals(before, after))
+        (run, merge_proposals(proposals, after))
     } else {
         runtime.go_on(
             &inputs,
@@ -342,6 +348,7 @@ pub fn start(
             is_generated,
         )?
     };
+    warnings.extend(proposals.iter().filter_map(OptionProposal::type_note));
     let status = runtime.kernel.status(StatusRequest { unit: None })?;
     // Without a recording nothing is hidden, and the marks are for the one that may still wait
     // for the user's decision.
@@ -751,14 +758,6 @@ fn verify_updated_old_side(
     let first = run_once()?;
     let second = run_once()?;
 
-    let mut contract = runtime.kernel.active_contract(UNIT)?;
-    for (_, candidate) in runtime.kernel.pending_contract_proposals(UNIT)? {
-        for rule in candidate.rules {
-            if rule.category == Category::Excluded {
-                contract.rules.push(rule);
-            }
-        }
-    }
     let observed = changed_files_in(&first.observations);
     let ignore_stderr = options.ignore_stderr || saved.is_some_and(|s| s.ignore_stderr);
     let mut ignore_files = options.ignore_files.clone();
@@ -767,49 +766,27 @@ fn verify_updated_old_side(
         ignore_files.extend(saved.ignore_files.iter().cloned());
         readers.extend(saved.readers.iter().cloned());
     }
-    for (idx, selector) in
+    let exclusions =
         option_exclusions_for_recording(root, ignore_stderr, &ignore_files, &readers, &observed)
             .into_iter()
             .enumerate()
-    {
-        contract.rules.push(Rule {
-            id: format!("start-option-excl-{idx}"),
-            category: Category::Excluded,
-            scenario: None,
-            path: selector,
-            expected: None,
-            expected_json: None,
-        });
-    }
+            .map(|(idx, selector)| Rule {
+                id: format!("start-option-excl-{idx}"),
+                category: Category::Excluded,
+                scenario: None,
+                path: selector,
+                expected: None,
+                expected_json: None,
+            })
+            .collect();
+    let contract = runtime.kernel.contract_for_recording(UNIT, exclusions)?;
 
-    let mut plan = Vec::new();
-    for scenario in &recorded.scenarios {
-        for decl in scenario.points() {
-            let Some(obs) = first
-                .observations
-                .iter()
-                .find(|record| {
-                    record.scenario_id == scenario.scenario_id && record.point == decl.name
-                })
-                .map(|record| record.observation.clone())
-            else {
-                return Err(invalid(
-                    "the old program did not return every recorded observation; nothing was changed.",
-                ));
-            };
-            plan.push(PlannedPoint {
-                scenario_id: scenario.scenario_id.clone(),
-                point: decl.name,
-                components: decl.components,
-                baseline: Some(obs),
-            });
-        }
-    }
-    let report = BuiltinComparator.reproduce(CompareRequest {
-        plan,
-        contract,
-        reply: Some(second),
-    });
+    let report = compare_runs(&recorded.scenarios, &first.observations, second, contract)
+        .ok_or_else(|| {
+            invalid(
+                "the old program did not return every recorded observation; nothing was changed.",
+            )
+        })?;
     if !report.complete() || !report.no_mismatch() {
         return Err(invalid(
             "two runs on the old program gave different results on recorded inputs; nothing was changed. Make the old program give the same output every time, for example with a fixed date or seed, then run the same command again",
@@ -1117,6 +1094,16 @@ impl Inputs {
         names.map(String::as_str).collect()
     }
 
+    /// The request that records them for `unit`.
+    pub(crate) fn request(&self, unit: &str) -> AddInputsRequest {
+        AddInputsRequest {
+            units: vec![UnitInputs {
+                unit: unit.to_owned(),
+                scenarios: self.scenarios.clone(),
+            }],
+        }
+    }
+
     /// The error of a recording as [`Inputs::named_in`] says it, and what helps.
     pub(crate) fn explained(&self, error: ApiError) -> ApiError {
         let mut error = self.named_in(error);
@@ -1193,7 +1180,8 @@ impl Runtime {
 
     /// Record what is not recorded yet: the given inputs, or units that an interrupted start
     /// left. Opens `set-contract` proposals for saved options before recording so undecided
-    /// exclusions let unstable ignored files record, and checks again after recording.
+    /// exclusions let unstable ignored files record, and checks again after recording. Values
+    /// that change on every run are proposed on the way.
     fn go_on(
         &mut self,
         inputs: &Inputs,
@@ -1236,7 +1224,7 @@ impl Runtime {
                 Some(names[choose(&names, part, "with --part")?].to_owned())
             }
         };
-        let before =
+        let mut proposals =
             self.sync_option_proposals(&supported, saved, explicit, trial_files, is_generated)?;
         let new: Vec<_> = units
             .into_iter()
@@ -1245,19 +1233,21 @@ impl Runtime {
             .collect();
         // The pool of a manifest that ATA wrote is empty, so the inputs alone are the recording.
         if !new.is_empty() && !(is_generated && given_to.is_some()) {
-            let request = RecordRequest { units: Some(new) };
-            let response = self.kernel.record(request);
-            run.response = response.map_err(|err| self.shown_error(err))?;
+            let recorded = self.record_changing(&new, None, proposals, |runtime| {
+                runtime.kernel.record(RecordRequest {
+                    units: Some(new.clone()),
+                })
+            });
+            (run.response, proposals) = recorded.map_err(|err| self.shown_error(err))?;
         }
         if let Some(unit) = given_to {
-            let request = AddInputsRequest {
-                units: vec![UnitInputs {
-                    unit: unit.clone(),
-                    scenarios: inputs.scenarios.clone(),
-                }],
-            };
-            let response = self.kernel.record_inputs(request);
-            let added = response.map_err(|err| inputs.explained(err))?;
+            let units = slice::from_ref(&unit);
+            let given = Some(inputs.scenarios.as_slice());
+            let recorded = self.record_changing(units, given, proposals, |runtime| {
+                runtime.kernel.record_inputs(inputs.request(&unit))
+            });
+            let added;
+            (added, proposals) = recorded.map_err(|err| inputs.explained(err))?;
             run.response.without_inputs.retain(|known| *known != unit);
             match run.response.recorded.iter_mut().find(|r| r.unit == unit) {
                 // Its pool was recorded just before; one entry says both.
@@ -1275,7 +1265,7 @@ impl Runtime {
         }
         let after =
             self.sync_option_proposals(&supported, saved, explicit, trial_files, is_generated)?;
-        Ok((run, merge_proposals(before, after)))
+        Ok((run, merge_proposals(proposals, after)))
     }
 
     fn sync_option_proposals(
@@ -1408,40 +1398,6 @@ impl Runtime {
             )
         })
     }
-}
-
-/// Combine proposals synced before and after recording:
-/// - Proposals accepted under a decision mode before recording already took effect and stay in
-///   the report even when the post-recording check finds them covered by the active contract.
-/// - An `opened: true` on a still-waiting proposal from before recording stays `true` when the
-///   post-recording check finds the same proposal still covers all paths.
-fn merge_proposals(before: Vec<OptionProposal>, after: Vec<OptionProposal>) -> Vec<OptionProposal> {
-    let mut merged = Vec::new();
-    let mut opened_before = BTreeSet::new();
-    for entry in before {
-        if entry.accepted_by.is_some() {
-            merged.push(entry);
-        } else {
-            if entry.opened {
-                opened_before.insert((entry.unit.clone(), entry.proposal.clone()));
-            }
-            if !after.iter().any(|later| later.unit == entry.unit) {
-                merged.push(entry);
-            }
-        }
-    }
-    for mut entry in after {
-        if opened_before.contains(&(entry.unit.clone(), entry.proposal.clone())) {
-            entry.opened = true;
-        }
-        if !merged
-            .iter()
-            .any(|kept| kept.unit == entry.unit && kept.proposal == entry.proposal)
-        {
-            merged.push(entry);
-        }
-    }
-    merged
 }
 
 /// Add [`AGENTS_LINE`] as the last line of `AGENTS.md` unless it is there. A failure is part of

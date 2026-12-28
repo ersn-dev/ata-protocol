@@ -9,7 +9,9 @@
 //! - `add`: `ata add`, which records more inputs or saves a generator of inputs for `ata diff`.
 //! - `channel`: the agent channel of the daily commands `ata start`, `ata add` and `ata diff`.
 //! - `diff`: `ata diff`, comparing two programs on given or on recorded inputs.
-//! - `proposals`: contract proposals for saved `ata diff` options (`--ignore-file`, `--read-with`, `--ignore-stderr`).
+//! - `proposals`: contract proposals for saved `ata diff` options (`--ignore-file`, `--read-with`, `--ignore-stderr`)
+//!   and for values that change on every run.
+//! - `changing`: finding such values when a recording is refused for them.
 //! - `start`: `ata start`, which connects two programs or a manifest and records the original.
 //! - `work`: working files in `.ata/work`, which are notes and no evidence.
 //! - `final_report`: grouped final-check report, coverage summary, and end-state classification.
@@ -69,6 +71,7 @@ fn storage_failure(message: String) -> ApiError {
 }
 
 pub mod add;
+mod changing;
 mod channel;
 pub mod diff;
 pub mod example;

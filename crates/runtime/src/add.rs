@@ -1,12 +1,12 @@
 //! `ata add`: record more inputs of a migration, or save a program that prints inputs for
 //! `ata diff`.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, slice};
 
 use ata_types::{
     api::{
-        AddInputsRequest, AgentAddedInputs, AgentKernelApi, ApiError, KernelApi, StatusRequest,
-        UnitInputs, UnitRequest, UnitStatus,
+        AgentAddedInputs, AgentKernelApi, ApiError, KernelApi, StatusRequest, UnitRequest,
+        UnitStatus,
     },
     state::Store as _,
 };
@@ -16,6 +16,7 @@ use crate::{
     channel::daily,
     diff::{check_generator, invalid},
     open::{open, project_root, store_for},
+    proposals::OptionProposal,
     start::{Inputs, MARKS_DROPPED, nothing_set_up},
     unshared,
     work::{NOT_SAVED, SavedDiff},
@@ -54,6 +55,8 @@ pub struct AddReport {
     pub removed: bool,
     /// How many of the given inputs were given more than once.
     pub repeated: usize,
+    /// Contract proposals opened for values that change on every run.
+    pub proposals: Vec<OptionProposal>,
     /// What to know, in whole sentences.
     pub notes: Vec<String>,
     /// What to do next.
@@ -101,6 +104,7 @@ pub fn add(
                 inputs: None,
                 removed: false,
                 repeated: 0,
+                proposals: Vec::new(),
                 notes,
                 next: "ata diff".into(),
             });
@@ -127,6 +131,7 @@ pub fn add(
                 inputs: None,
                 removed: true,
                 repeated: 0,
+                proposals: Vec::new(),
                 notes,
                 next: "ata diff".into(),
             });
@@ -145,13 +150,14 @@ pub fn add(
     if !is_first {
         runtime.require_same_original(entry)?;
     }
-    let units = vec![UnitInputs {
-        unit: part.clone(),
-        scenarios: inputs.scenarios.clone(),
-    }];
     // Only the new inputs run, so an error of the old program tells of no hidden one.
-    let added = runtime.kernel.add_inputs(AddInputsRequest { units });
-    let mut added = added.map_err(|err| inputs.explained(err))?;
+    let given = Some(inputs.scenarios.as_slice());
+    let units = slice::from_ref(&part);
+    let added = runtime.record_changing(units, given, Vec::new(), |runtime| {
+        runtime.kernel.add_inputs(inputs.request(&part))
+    });
+    let (mut added, proposals) = added.map_err(|err| inputs.explained(err))?;
+    notes.extend(proposals.iter().filter_map(OptionProposal::type_note));
     if let Some((mut saved, is_rebuilt)) = saved {
         saved.marks.extend(inputs.marks);
         let unit = part.clone();
@@ -173,6 +179,7 @@ pub fn add(
         }),
         removed: false,
         repeated: inputs.repeated,
+        proposals,
         notes,
         next: match is_generated {
             true => "ata diff".into(),

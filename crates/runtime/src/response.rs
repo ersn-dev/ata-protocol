@@ -35,6 +35,9 @@ fn option_proposals(proposals: &[OptionProposal]) -> Vec<Value> {
                 "paths": entry.paths,
                 "opened": entry.opened,
             });
+            if !entry.match_type.is_empty() {
+                value["match_type"] = json!(entry.match_type);
+            }
             if let Some(mode) = entry.accepted_by {
                 value["accepted_by"] = json!(mode);
             }
@@ -230,6 +233,9 @@ pub fn add(report: &AddReport) -> Value {
         value["added"] = json!(inputs.added);
         value["known"] = json!(inputs.known);
         value["repeated"] = json!(report.repeated);
+    }
+    if !report.proposals.is_empty() {
+        value["proposals"] = json!(option_proposals(&report.proposals));
     }
     if report.removed {
         value["removed"] = json!(true);

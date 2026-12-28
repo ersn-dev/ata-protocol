@@ -28,67 +28,67 @@
       "x-reason": "An untitled draft is a client error, not a server failure."
     },
     "request-id-created": {
-      "category": "excluded",
+      "category": "match-type",
       "selector": {
         "path": "created:$.result.ok{\"headers\"}{\"x-request-id\"}"
       },
-      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+      "x-reason": "Request ids are per-request correlation tokens: a response has one, in any format."
     },
     "request-id-publish-rejected": {
-      "category": "excluded",
+      "category": "match-type",
       "selector": {
         "path": "publish-rejected:$.result.ok{\"headers\"}{\"x-request-id\"}"
       },
-      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+      "x-reason": "Request ids are per-request correlation tokens: a response has one, in any format."
     },
     "request-id-still-draft": {
-      "category": "excluded",
+      "category": "match-type",
       "selector": {
         "path": "still-draft:$.result.ok{\"headers\"}{\"x-request-id\"}"
       },
-      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+      "x-reason": "Request ids are per-request correlation tokens: a response has one, in any format."
     },
     "request-id-published": {
-      "category": "excluded",
+      "category": "match-type",
       "selector": {
         "path": "published:$.result.ok{\"headers\"}{\"x-request-id\"}"
       },
-      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+      "x-reason": "Request ids are per-request correlation tokens: a response has one, in any format."
     },
     "request-id-read-back": {
-      "category": "excluded",
+      "category": "match-type",
       "selector": {
         "path": "read-back:$.result.ok{\"headers\"}{\"x-request-id\"}"
       },
-      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+      "x-reason": "Request ids are per-request correlation tokens: a response has one, in any format."
     },
     "request-id-republish-conflict": {
-      "category": "excluded",
+      "category": "match-type",
       "selector": {
         "path": "republish-conflict:$.result.ok{\"headers\"}{\"x-request-id\"}"
       },
-      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+      "x-reason": "Request ids are per-request correlation tokens: a response has one, in any format."
     },
     "request-id-titled": {
-      "category": "excluded",
+      "category": "match-type",
       "selector": {
         "path": "titled:$.result.ok{\"headers\"}{\"x-request-id\"}"
       },
-      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+      "x-reason": "Request ids are per-request correlation tokens: a response has one, in any format."
     },
     "request-id-edit-refused": {
-      "category": "excluded",
+      "category": "match-type",
       "selector": {
         "path": "edit-refused:$.result.ok{\"headers\"}{\"x-request-id\"}"
       },
-      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+      "x-reason": "Request ids are per-request correlation tokens: a response has one, in any format."
     },
     "request-id-not-found": {
-      "category": "excluded",
+      "category": "match-type",
       "selector": {
         "path": "not-found:$.result.ok{\"headers\"}{\"x-request-id\"}"
       },
-      "x-reason": "Request ids are per-request correlation tokens; their format is not behavior."
+      "x-reason": "Request ids are per-request correlation tokens: a response has one, in any format."
     }
   }
 }
