@@ -378,6 +378,78 @@ fn an_undecided_exclusion_lets_a_recording_pass_but_no_gate() {
 }
 
 #[test]
+fn an_undecided_type_check_lets_a_recording_pass_but_no_gate() {
+    let h = Calc::discovered(&[1]);
+    h.unstable.borrow_mut().insert(id(1));
+    let rules = json!({"log": {
+        "category": "match-type",
+        "selector": {"path": "after-call:$.result.ok"}
+    }});
+    let proposal = h.propose_contract(rules, &[]).unwrap();
+    assert_eq!(h.record().recorded[0].unit, UNIT);
+    let gate = h.gate();
+    assert!(!gate.passed);
+    assert!(
+        gate.reasons.join("\n").contains("does not reproduce"),
+        "{:?}",
+        gate.reasons
+    );
+    h.decide(&proposal, true).unwrap();
+    let gate = h.gate();
+    assert!(gate.passed, "{:?}", gate.reasons);
+}
+
+#[test]
+fn a_recording_drops_a_type_check_only_where_an_exclusion_covers_all_of_it() {
+    let h = Calc::new(&[1]);
+    let field = "after-call:$.result.ok{\"a\"}";
+    let rule = |category: &str, selector: Json| {
+        let rules = json!({"one": {"category": category, "selector": selector}});
+        h.propose_contract(rules, &[]).unwrap()
+    };
+    let categories = || {
+        let contract = h.kernel().contract_for_recording(UNIT, Vec::new()).unwrap();
+        let mut rules = contract.rules.iter().map(|rule| rule.category.as_str());
+        let mut found: Vec<_> = rules.by_ref().collect();
+        found.sort_unstable();
+        found
+    };
+    rule("match-type", json!({"path": field}));
+    // An exclusion for one input leaves the check of the others.
+    let whole = "after-call:$.result.ok";
+    rule("excluded", json!({"path": whole, "scenario": id(1)}));
+    assert_eq!(categories(), ["excluded", "match-type"]);
+    rule("excluded", json!({"path": whole}));
+    assert_eq!(categories(), ["excluded", "excluded"]);
+}
+
+#[test]
+fn only_inputs_that_are_not_known_are_left_to_record() {
+    let h = Calc::new(&[1]);
+    h.returns(10, 100);
+    h.queue(vec![sealed(10)]);
+    assert!(h.gate().passed);
+    let ids = |inputs: Vec<ata_types::scenario::Scenario>| -> Vec<String> {
+        inputs.into_iter().map(|input| input.scenario_id).collect()
+    };
+    assert_eq!(ids(h.kernel().known_inputs(UNIT).unwrap()), [1, 10].map(id));
+    let given = Some([1, 2, 10].map(scenario).to_vec());
+    let new = h.kernel().inputs_to_record(UNIT, given).unwrap();
+    assert_eq!(ids(new), [id(2)]);
+
+    // A new requirement in the pool has no result to record.
+    h.pool.borrow_mut().extend([3, 4, 10].map(scenario));
+    let required = json!({"new": {
+        "category": "new-requirement",
+        "selector": {"scenario": id(3), "path": "after-call:$"},
+        "expected": {"result": {"ok": 30}},
+    }});
+    h.propose_contract(required, &[3]).unwrap();
+    let new = h.kernel().inputs_to_record(UNIT, None).unwrap();
+    assert_eq!(ids(new), [id(4)]);
+}
+
+#[test]
 fn propose_contract_works_before_first_baseline_for_scenario_wide_rules() {
     let h = Calc::discovered(&[1]);
     let contract = json!({

@@ -251,8 +251,8 @@ pub struct MakeBatch {
     pub inputs: Vec<Scenario>,
     /// Scenario ids that must not be made again.
     pub known_ids: BTreeSet<String>,
-    /// The contract in force. Its `excluded` rules, and nothing else in it, relax the comparison
-    /// of the two runs.
+    /// The contract in force. Its `excluded` and `match-type` rules, and nothing else in it, relax
+    /// the comparison of the two runs.
     pub contract: Contract,
     /// How many inputs the check needs at least.
     pub minimum: u64,

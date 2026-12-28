@@ -111,6 +111,37 @@
       "valid": false
     },
     {
+      "name": "match-type rule on a value",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"id\":{\"category\":\"match-type\",\"selector\":{\"path\":\"done:$.result.ok{\\\"id\\\"}\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"revision\":1}",
+      "canonical": "{\"compare\":{\"key_order\":true,\"messages\":false},\"revision\":1,\"rules\":{\"id\":{\"category\":\"match-type\",\"selector\":{\"path\":\"done:$.result.ok{\\\"id\\\"}\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\"}",
+      "digest": "sha256:3c7bba2f6724870c9366ae22cfb995c1e815ee1e1bbd1312659ccfe6d8f2bced"
+    },
+    {
+      "name": "match-type rule on a root path is rejected",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"id\":{\"category\":\"match-type\",\"selector\":{\"path\":\"done:$\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"revision\":1}",
+      "valid": false
+    },
+    {
+      "name": "match-type rule on a whole result is rejected",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"id\":{\"category\":\"match-type\",\"selector\":{\"path\":\"done:$.result\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"revision\":1}",
+      "valid": false
+    },
+    {
+      "name": "match-type rule on an error message is rejected",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"id\":{\"category\":\"match-type\",\"selector\":{\"path\":\"done:$.result.error.message\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"revision\":1}",
+      "valid": false
+    },
+    {
+      "name": "match-type rule carrying expected is rejected",
+      "format": "contract",
+      "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"id\":{\"category\":\"match-type\",\"selector\":{\"path\":\"done:$.result.ok\"},\"expected\":{\"result\":{\"ok\":1}}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"revision\":1}",
+      "valid": false
+    },
+    {
       "name": "new-requirement rule with scenario, root path and normalized expectation",
       "format": "contract",
       "input": "{\"compare\":{\"key_order\":true,\"messages\":false},\"rules\":{\"req\":{\"category\":\"new-requirement\",\"expected\":{\"result\":{\"ok\":{\"$bool\":true},\"x-note\":{\"$int\":\"07\"}}},\"selector\":{\"path\":\"done:$\",\"scenario\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}}},\"schema\":\"urn:ata-protocol:schema:contract:1\",\"unit\":\"unit\",\"revision\":1}",

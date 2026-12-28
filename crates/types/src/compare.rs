@@ -473,6 +473,7 @@ fn outcome_from_json(o: &Json) -> Option<Outcome> {
     let category = match o.get("category")?.as_str()? {
         "preserve" => Category::Preserve,
         "may-differ" => Category::MayDiffer,
+        "match-type" => Category::MatchType,
         "excluded" => Category::Excluded,
         "must-change" => Category::MustChange,
         "new-requirement" => Category::NewRequirement,

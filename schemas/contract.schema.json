@@ -51,11 +51,15 @@
     "rootPath": {
       "pattern": "^[a-z0-9][a-z0-9._-]*:\\$(?![\\s\\S])"
     },
+    "noValuePath": {
+      "description": "A point root, a whole result, or anything of an error.",
+      "pattern": "^[a-z0-9][a-z0-9._-]*:\\$(\\.result(\\.error[^\\r\\n]*)?)?(?![\\s\\S])"
+    },
     "rule": {
       "type": "object",
       "required": ["category", "selector"],
       "properties": {
-        "category": {"enum": ["may-differ", "excluded", "must-change", "new-requirement"]},
+        "category": {"enum": ["may-differ", "match-type", "excluded", "must-change", "new-requirement"]},
         "selector": {"$ref": "#/$defs/selector"},
         "expected": {"$ref": "urn:ata-protocol:schema:scenario:0#/$defs/observation"}
       },
@@ -74,6 +78,10 @@
         {
           "if": {"properties": {"category": {"const": "may-differ"}}},
           "then": {"properties": {"selector": {"properties": {"path": {"not": {"$ref": "#/$defs/rootPath"}}}}}}
+        },
+        {
+          "if": {"properties": {"category": {"const": "match-type"}}},
+          "then": {"properties": {"selector": {"properties": {"path": {"not": {"$ref": "#/$defs/noValuePath"}}}}}}
         }
       ]
     }

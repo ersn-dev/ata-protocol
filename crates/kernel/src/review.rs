@@ -118,6 +118,22 @@ impl Kernel {
             )
         };
         for rule in &candidate.rules {
+            // How a rule that loosens the comparison is put: over a branch, over every
+            // scenario, and in place of an assertion.
+            let relaxation = match rule.category {
+                Category::Excluded => Some(("excludes", "covers", "an exclusion")),
+                Category::MayDiffer => Some((
+                    "permits differences across",
+                    "permits differences across",
+                    "a permission",
+                )),
+                Category::MatchType => Some((
+                    "checks only the type across",
+                    "checks only the type in",
+                    "a type check",
+                )),
+                Category::Preserve | Category::MustChange | Category::NewRequirement => None,
+            };
             let change = match before.get(rule.id.as_str()) {
                 None => "added",
                 Some(old)
@@ -136,16 +152,11 @@ impl Kernel {
                     review.push(format!("  old: {}", describe(old)));
                     review.push(format!("  new: {}", describe(rule)));
                     if old.category == Category::MustChange
-                        && matches!(rule.category, Category::Excluded | Category::MayDiffer)
+                        && let Some((_, _, replacement)) = relaxation
                     {
                         review.push(format!(
-                            "weakened: rule {:?} turns an assertion into {}",
-                            rule.id,
-                            if rule.category == Category::Excluded {
-                                "an exclusion"
-                            } else {
-                                "a permission"
-                            }
+                            "weakened: rule {:?} turns an assertion into {replacement}",
+                            rule.id
                         ));
                     }
                     if old.category == Category::NewRequirement
@@ -171,11 +182,15 @@ impl Kernel {
                 }
                 None => review.push(format!("{change} rule {:?}: {}", rule.id, describe(rule))),
             }
-            if matches!(rule.category, Category::Excluded | Category::MayDiffer) {
-                let is_exclusion = rule.category == Category::Excluded;
-                if is_exclusion {
+            if let Some((over_branch, over_scenarios, _)) = relaxation {
+                if rule.category == Category::Excluded {
                     review.push(format!(
                         "warning: rule {:?} also exempts its selected locations from baseline reproduction",
+                        rule.id
+                    ));
+                } else if rule.category == Category::MatchType {
+                    review.push(format!(
+                        "warning: rule {:?} checks only the type, not the value, also in baseline reproduction",
                         rule.id
                     ));
                 }
@@ -187,27 +202,16 @@ impl Kernel {
                     [Segment::Component(_)]
                     | [Segment::Component(_), Segment::Ok | Segment::Error] => {
                         review.push(format!(
-                            "warning: rule {:?} {} a whole component or result branch",
-                            rule.id,
-                            if is_exclusion {
-                                "excludes"
-                            } else {
-                                "permits differences across"
-                            }
-                        ))
+                            "warning: rule {:?} {over_branch} a whole component or result branch",
+                            rule.id
+                        ));
                     }
                     _ => {}
                 }
                 if rule.scenario.is_none() {
                     review.push(format!(
-                        "warning: rule {:?} {} every scenario at point {:?}",
-                        rule.id,
-                        if is_exclusion {
-                            "covers"
-                        } else {
-                            "permits differences across"
-                        },
-                        rule.path.point
+                        "warning: rule {:?} {over_scenarios} every scenario at point {:?}",
+                        rule.id, rule.path.point
                     ));
                 }
             }

@@ -20,6 +20,7 @@ const statuses = [
 const allowedStatusesByCategory = {
   preserve: ['match', 'mismatch', 'missing', 'not-run'],
   'may-differ': ['match', 'differs-as-allowed', 'missing', 'not-run'],
+  'match-type': ['match', 'differs-as-allowed', 'mismatch', 'missing', 'not-run'],
   'excluded': ['excluded', 'missing', 'not-run'],
   'must-change': ['meets-new-expectation', 'mismatch', 'missing', 'not-run'],
   'new-requirement': ['meets-requirement', 'mismatch', 'missing', 'not-run'],

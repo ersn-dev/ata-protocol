@@ -336,6 +336,7 @@ const fn plain_category(category: Category) -> &'static str {
     match category {
         Category::Excluded => "ignored",
         Category::MayDiffer => "allowed to differ",
+        Category::MatchType => "checked by type only",
         Category::MustChange => "changed as required",
         Category::NewRequirement => "new requirement",
         Category::Preserve => "relaxed comparison",
