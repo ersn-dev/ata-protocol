@@ -253,7 +253,7 @@ Requires the gate to verify bindings and authority, re-execute reproducible base
 Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180), [#177](https://github.com/ersn-dev/ata-protocol/issues/177)): `ata --final` takes the place of `ata gate`. The spec now says what the code binds: `inputs_digest` covers the unit, the session and the identities of both sides, and every other binding is its own member, checked on its own. The stored plan and target records cover Phase 1; what ran in Phase 2 is in the revealed batch.
 
 ### <a id="adr-022"></a>ADR-022: One kernel API
-- **Status:** Accepted (revised 2026-12-27)
+- **Status:** Accepted (revised 2026-12-27, 2026-12-28)
 - **Spec:** [verification.md](spec/verification.md)
 
 Defines one shared kernel API (`record`, `baseline`, `propose`, `proposal`, `decide`, `verify`, `gate`, `status`, `recover`) for all callers, enforcing local-only `decide`/`recover` authority and point-keyed reports without case-level waivers. Rejects direct state writes, client-side gate assembly, and freezing unexercised API endpoints before prototype evidence.
@@ -261,6 +261,8 @@ Defines one shared kernel API (`record`, `baseline`, `propose`, `proposal`, `dec
 Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180)): three commands read what the kernel already knows, without running a program. `ata` says where the work stands, `ata inputs` lists the visible inputs, and `ata --show-hidden` shows the user the hidden results of the last gate in a terminal. `ata` has a state of its own, `not-checked`, for a gate that is missing or stale, so that an old pass never reads as `done`. It exits with `0` whenever the status could be read, because it reports and does not judge. Rejects running the comparison again to show hidden results, as `ata compare` did: that takes a full run and can show something else than what the gate saw.
 
 Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180)): the commands `ata gate`, `ata status`, `ata compare`, `ata show` and `ata scenarios` are removed, without aliases. The kernel operations behind the new commands stay. `ata diff` shows the kernel's diagnostic comparison also for a migration with a hand-written manifest, on the visible recorded inputs only; it runs no sealed input and records no gate. Rejects keeping `ata compare` for those migrations, which would leave two commands for the same question.
+
+Revised 2026-12-28 ([#169](https://github.com/ersn-dev/ata-protocol/issues/169)): unused kernel API surface (`files`, `gate_summary`, and the seven unused `AgentKernelApi` wrapper methods) is removed. `AgentKernelApi` keeps `agent_inputs` and `agent_status`; agent-channel enforcement for all other operations stays on `Kernel::restrict_to_agent()`.
 
 ### <a id="adr-023"></a>ADR-023: Product scope: verification authority plus reusable migration infrastructure
 - **Status:** Accepted (revised 2026-12-06, 2026-12-07, 2026-12-13, 2026-12-23)
