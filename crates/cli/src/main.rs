@@ -242,7 +242,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
                     writeln!(
                         out,
                         "Replaced tool snapshot: {} (replaces {}, replacement #{})",
-                        response.snapshot_digest, response.replaces, response.replacement_count
+                        response.snapshot_digest,
+                        response.replaces.as_deref().unwrap_or("none"),
+                        response.replacement_count
                     )?;
                     Ok(())
                 },
@@ -442,31 +444,13 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
         }
         Command::Recover => {
             require_terminal("recover", ReadsStdout::No)?;
-            let input = io::stdin();
-            let prompt = io::stderr();
-            let mut prompt = prompt.lock();
-            writeln!(
-                prompt,
-                "Recovery starts a new trusted history. Earlier proposals, decisions, baselines and gates lose authority; the first baseline of each unit will need approval."
-            )
-            .map_err(io_failure)?;
-            write!(prompt, "Type recover to continue: ").map_err(io_failure)?;
-            prompt.flush().map_err(io_failure)?;
-            let mut confirmation = String::new();
-            input.read_line(&mut confirmation).map_err(io_failure)?;
-            if confirmation.trim_end_matches(['\r', '\n']) != "recover" {
-                return Err(invalid_request("not confirmed; nothing recorded"));
-            }
-            let mut runtime = ata_runtime::open(project, config())?;
-            let response = runtime.api().recover()?;
-            let next = ata_runtime::start::after_recover(&mut runtime)?;
+            let recovery = ata_runtime::recovery::review(project, config())?;
+            let (input, prompt) = (io::stdin(), io::stderr());
+            let recovered =
+                commands::recover::confirm(recovery, &mut input.lock(), &mut prompt.lock())?;
             output.emit(
-                || response::recover(&response),
-                |out| {
-                    writeln!(out, "Recovered: {}", response.recovered.description())?;
-                    writeln!(out, "Next: {next}")?;
-                    Ok(())
-                },
+                || response::recover(&recovered.response),
+                |out| commands::recover::show(out, &recovered),
             )?;
         }
         Command::Reproduce { units } => {

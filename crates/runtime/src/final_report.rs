@@ -26,6 +26,14 @@ use crate::{
 /// Maximum characters shown in a plain-text value preview before truncating.
 const MAX_PREVIEW_CHARS: usize = 200;
 
+/// The next step when only stderr of runs that both failed differs: nothing in it waits for the
+/// person but the decision.
+pub(crate) fn propose_ignoring_stderr(unit: &str) -> String {
+    format!(
+        "propose it yourself, without asking: ata propose {unit} --ignore-stderr --reason \"crash stderr differs between languages\", then go on and run ata --final {unit}; only the decision is the person's"
+    )
+}
+
 /// The step out of a history that cannot be authenticated.
 pub(crate) const RECOVER: &str = "ata recover, which the person runs in a terminal";
 
@@ -760,9 +768,7 @@ fn classify_end_state_and_next(
         });
 
     let next = if only_crash_stderr {
-        format!(
-            "propose it yourself, without asking: ata propose {unit} --ignore-stderr --reason \"crash stderr differs between languages\", then go on and run ata --final {unit}; only the decision is the person's"
-        )
+        propose_ignoring_stderr(unit)
     } else if raw_reasons.iter().any(|r| {
         r.starts_with("unauthenticated history:")
             || r.starts_with("historical baseline is unauthenticated")

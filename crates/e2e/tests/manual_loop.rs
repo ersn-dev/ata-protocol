@@ -430,7 +430,7 @@ fn ata_lists_empty_and_declared_checkers() {
         ..RuntimeConfig::default()
     };
     let replaced = Runtime::replace_snapshot(fixture.root().to_owned(), config).unwrap();
-    assert!(replaced.replaces.starts_with("sha256:"));
+    assert!(replaced.replaces.unwrap().starts_with("sha256:"));
     assert!(replaced.snapshot_digest.starts_with("sha256:"));
 
     let listed = checkers();

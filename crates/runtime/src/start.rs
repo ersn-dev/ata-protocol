@@ -45,13 +45,13 @@ use crate::{
         ExclusionOptions, OptionProposal, changed_files_in, option_exclusions_for_recording,
     },
     side_error,
-    snapshot::{active_snapshot_file_bytes, active_snapshot_is_trusted, active_snapshot_manifest},
+    snapshot::{active_snapshot_file_bytes, active_snapshot_manifest, require_runnable},
     tool_session,
     work::{Marks, SavedDiff},
     workspace::{private_directory, resolve},
 };
 use manifest::{FOLDER, NAME, OBSERVED, POOL, Plan, SOURCE};
-pub(crate) use manifest::{MANIFEST, UNIT};
+pub(crate) use manifest::{MANIFEST, UNIT, is_generated_manifest};
 
 /// The line that `ata start` adds to `AGENTS.md`.
 pub const AGENTS_LINE: &str = "This migration uses ATA. Run `ata` first; when `ata --final` says the behavior check is done, no more ATA checks are needed unless you change the code.";
@@ -224,6 +224,9 @@ pub fn start(
     let root = project_root(project)?;
     let store = store_for(root.clone(), &config);
     let session = store.peek_session()?;
+    if session.as_ref().is_some_and(Session::is_snapshotted) {
+        require_runnable(&store)?;
+    }
     let options = Options::read(&root, &request)?;
     let inputs = request.inputs;
     let created = session.is_none();
@@ -358,12 +361,6 @@ pub fn start(
         saved.write(&store)?;
     }
 
-    if runtime.session.is_snapshotted() && !active_snapshot_is_trusted(&store)? {
-        warnings.push(format!(
-            "The pinned copy of {} is from before the recovery, so ATA cannot tell who pinned it. A person has to check the manifest that is there now and pin it in a terminal: ata snapshot",
-            runtime.session.tool_reference()
-        ));
-    }
     let defaults =
         (created && (used_tool_flag || !is_generated)).then(|| -> Result<_, ApiError> {
             Ok(ToolDefaults {
@@ -415,7 +412,7 @@ pub fn start(
 pub(crate) const MARKS_DROPPED: &str = "The policy hides some of the recorded inputs, and the first final check chooses which. The marks (vary) were not kept for ata diff; run ata --final, then add the marked inputs again.";
 
 /// The command that goes on after `ata recover`.
-pub fn after_recover(runtime: &mut Runtime) -> Result<String, ApiError> {
+pub(crate) fn after_recover(runtime: &Runtime) -> Result<String, ApiError> {
     let store = store_for(runtime.root.clone(), &runtime.config);
     let has_no_pool = runtime.is_generated() && has_empty_pool(&store)?;
     Ok(match has_no_pool {
@@ -653,8 +650,7 @@ fn update_generated_setup(
     }
     let pinned = active_snapshot_manifest(store)?;
     plan.keep_note(pinned.as_ref());
-    // A copy pinned before a recovery is pinned again, so that the trusted history names it.
-    if pinned.as_ref() == Some(&plan.manifest) && active_snapshot_is_trusted(store)? {
+    if pinned.as_ref() == Some(&plan.manifest) {
         return Ok((runtime, false));
     }
 
@@ -1184,7 +1180,7 @@ impl Runtime {
         let store = store_for(self.root.clone(), &self.config);
         matches!(
             active_snapshot_manifest(&store),
-            Ok(Some(manifest)) if manifest::is_generated_manifest(&manifest)
+            Ok(Some(manifest)) if is_generated_manifest(&manifest)
         )
     }
 

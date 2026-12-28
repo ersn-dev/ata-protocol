@@ -137,18 +137,19 @@ fn transcript_runtime_decision() {
         return;
     };
     let path = env::var_os("ATA_TRANSCRIPT_RESULT").unwrap();
-    let mut runtime =
-        ata_runtime::open(PathBuf::from("."), ata_runtime::RuntimeConfig::from_env()).unwrap();
-    let api = runtime.api();
+    let (project, config) = (PathBuf::from("."), ata_runtime::RuntimeConfig::from_env());
     if env::var_os("ATA_TRANSCRIPT_RECOVER").is_some() {
-        let recovered = api.recover().unwrap();
+        let recovery = ata_runtime::recovery::review(project, config).unwrap();
+        let recovered = recovery.confirm(true).unwrap();
         fs::write(
             path,
-            canonical_json(&response::recover(&recovered)).unwrap(),
+            canonical_json(&response::recover(&recovered.response)).unwrap(),
         )
         .unwrap();
         return;
     }
+    let mut runtime = ata_runtime::open(project, config).unwrap();
+    let api = runtime.api();
     let approve = env::var("ATA_TRANSCRIPT_APPROVE").unwrap().parse().unwrap();
     let reviewed = api
         .proposal(ProposalRequest {

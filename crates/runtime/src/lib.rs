@@ -5,6 +5,7 @@
 //! - `sealed_inputs`: making the sealed inputs of the final check on the original.
 //! - `workspace`: target workspace resolution, gate isolation (`--env local|separate`), copy scan.
 //! - `snapshot`: materializing pinned tool snapshots into a private temporary directory.
+//! - `recovery`: `ata recover`: what the pinned copy from before it runs, and the new history.
 //! - `add`: `ata add`, which records more inputs or saves a generator of inputs for `ata diff`.
 //! - `channel`: the agent channel of the daily commands `ata start`, `ata add` and `ata diff`.
 //! - `diff`: `ata diff`, comparing two programs on given or on recorded inputs.
@@ -79,6 +80,7 @@ pub mod independence;
 pub mod inputs;
 mod open;
 pub mod proposals;
+pub mod recovery;
 pub mod response;
 mod sealed_inputs;
 mod snapshot;

@@ -342,11 +342,19 @@ impl Ledger {
                                         invalid("invalid or reused baseline approval")
                                     })?;
                                 approved.consumed = true;
+                                let is_candidate = approved.proposal.candidate_digest.as_ref()
+                                    == Some(&entry.baseline_digest);
                                 match &approved.proposal.scenario_ids {
-                                    Some(ids) => Change::Remove(ids.clone()),
-                                    None if approved.proposal.candidate_digest.as_ref()
-                                        == Some(&entry.baseline_digest) =>
+                                    Some(ids) if entry.extends.is_none() => {
+                                        Change::Remove(ids.clone())
+                                    }
+                                    None if is_candidate
+                                        && entry.extends.is_some()
+                                        && active.is_none() =>
                                     {
+                                        Change::FirstInputs(new())
+                                    }
+                                    None if is_candidate && entry.extends.is_none() => {
                                         // An approved removal that was interrupted, and then
                                         // overtaken because the baseline was lost, still holds.
                                         let overtaken = ledger
@@ -361,7 +369,7 @@ impl Ledger {
                                             .collect();
                                         Change::Replace(overtaken)
                                     }
-                                    None => {
+                                    _ => {
                                         return Err(invalid(
                                             "baseline publication is not the approved candidate",
                                         ));
@@ -449,9 +457,15 @@ impl Ledger {
                         ledger.current_snapshot_seq = Some(line.seq);
                     }
                     (Some(current), Some(replaces)) if current == replaces => {
+                        // After a recovery the user can pin the copy from before it again.
+                        let is_pinned_again = *current == snapshot.snapshot_digest
+                            && trusted
+                            && ledger
+                                .current_snapshot_seq
+                                .is_some_and(|seq| !history.trusts(seq));
+                        ledger.snapshot_replacements += u64::from(!is_pinned_again);
                         ledger.current_snapshot = Some(snapshot.snapshot_digest.clone());
                         ledger.current_snapshot_seq = Some(line.seq);
-                        ledger.snapshot_replacements += 1;
                     }
                     _ if trusted => {
                         return Err(invalid(

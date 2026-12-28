@@ -13,7 +13,7 @@ use ata_host::store::FsStore;
 use ata_types::{
     api::{ApiError, ErrorCode},
     json::{parse_strict, serde_json::Value as Json},
-    state::{Event, Store, StoreTransaction, ToolSnapshot},
+    state::{Event, History, Store, StoreTransaction, ToolSnapshot},
 };
 
 /// A materialized tool snapshot on disk, removed automatically when dropped.
@@ -102,68 +102,113 @@ impl Drop for MaterializedTool {
     }
 }
 
+/// What a caller does with the pinned copy of the tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Use {
+    /// Run its commands. Only the trusted history can name such a copy.
+    Run,
+    /// Show how the migration stands, also while its history is not trusted.
+    Read,
+}
+
 pub(crate) fn materialize_active_snapshot(
     store: &FsStore,
+    used: Use,
 ) -> Result<(MaterializedTool, PathBuf), ApiError> {
     let mut tx = store.lock()?;
-    let active = active_snapshot(tx.as_mut())?.ok_or_else(|| ApiError {
-        code: ErrorCode::InvalidStateFile,
-        message: "snapshotted session has no snapshot event in history".into(),
-    })?;
-    let materialized = MaterializedTool::materialize(tx.as_ref(), &active.descriptor)?;
+    let descriptor = active_snapshot(tx.as_mut(), used)?
+        .ok_or_else(|| invalid_state("snapshotted session has no snapshot event in history"))?;
+    let materialized = MaterializedTool::materialize(tx.as_ref(), &descriptor)?;
     let manifest_path = materialized.manifest_path();
     Ok((materialized, manifest_path))
 }
 
-/// The snapshot whose tool runs.
-struct ActiveSnapshot {
-    descriptor: ToolSnapshot,
-    /// Whether the event that pinned it is in the trusted history. After a recovery it is not,
-    /// until the snapshot is replaced.
-    trusted: bool,
+/// Refuse a pinned copy that may not run, before anything is read from it.
+pub(crate) fn require_runnable(store: &FsStore) -> Result<(), ApiError> {
+    active_snapshot(store.lock()?.as_mut(), Use::Run).map(drop)
 }
 
-/// The latest snapshot of the trusted history or, when it has none, the latest one before it.
-fn active_snapshot(tx: &mut dyn StoreTransaction) -> Result<Option<ActiveSnapshot>, ApiError> {
+/// The digest of the latest snapshot in the trusted part of the history, or in the other part.
+fn latest_snapshot(history: &History, trusted: bool) -> Option<&str> {
+    let mut events = history.events.iter().rev();
+    events.find_map(|line| match &line.event {
+        Event::Snapshot(event) if history.trusts(line.seq) == trusted => {
+            Some(event.snapshot_digest.as_str())
+        }
+        _ => None,
+    })
+}
+
+/// The snapshot in use. After a recovery it is never the one from before, which anyone can have
+/// written into the log.
+fn active_snapshot(
+    tx: &mut dyn StoreTransaction,
+    used: Use,
+) -> Result<Option<ToolSnapshot>, ApiError> {
     let history = tx.history()?;
-    let latest = |trusted: bool| {
-        let mut events = history.events.iter().rev();
-        events.find_map(|line| match &line.event {
-            Event::Snapshot(event) if history.trusts(line.seq) == trusted => {
-                Some((event.snapshot_digest.clone(), trusted))
-            }
-            _ => None,
-        })
+    let digest = match latest_snapshot(&history, true) {
+        Some(digest) => digest,
+        None if history.trusted_from.is_some() && history.recovery.is_some() => {
+            return Err(unauthenticated(
+                "the pinned copy of the manifest and its files is from before the recovery and nobody confirmed it, so nothing of it runs. A person has to check the manifest in the project and pin it in a terminal: ata snapshot",
+            ));
+        }
+        None if history.trusted_from.is_none() && used == Use::Run => {
+            return Err(needs_recovery());
+        }
+        None => match latest_snapshot(&history, false) {
+            Some(digest) => digest,
+            None => return Ok(None),
+        },
     };
-    let Some((snapshot_digest, trusted)) = latest(true).or_else(|| latest(false)) else {
-        return Ok(None);
-    };
-    let descriptor_text = tx
-        .object(snapshot_digest.clone())?
-        .ok_or_else(|| ApiError {
-            code: ErrorCode::InvalidStateFile,
-            message: format!("tool snapshot descriptor {snapshot_digest} is missing"),
-        })?;
-    Ok(Some(ActiveSnapshot {
-        descriptor: descriptor_text.parse()?,
-        trusted,
-    }))
+    read_descriptor(tx, digest).map(Some)
 }
 
-/// Whether the trusted history says that the tool that runs was pinned. The other functions
-/// here only name what runs, which proves nothing about who pinned it.
-pub(crate) fn active_snapshot_is_trusted(store: &FsStore) -> Result<bool, ApiError> {
+fn read_descriptor(tx: &dyn StoreTransaction, digest: &str) -> Result<ToolSnapshot, ApiError> {
+    tx.object(digest.to_owned())?
+        .ok_or_else(|| invalid_state(format!("tool snapshot descriptor {digest} is missing")))?
+        .parse()
+}
+
+/// Said when the history of the migration is not trusted.
+pub(crate) fn needs_recovery() -> ApiError {
+    unauthenticated(
+        "the history of this migration cannot be authenticated, so nothing from its pinned copy runs. A person has to run ata recover in a terminal",
+    )
+}
+
+/// The copy that the untrusted history names.
+pub(crate) struct UntrustedCopy {
+    pub(crate) digest: String,
+    pub(crate) descriptor: ToolSnapshot,
+    pub(crate) manifest: Json,
+    pub(crate) files: MaterializedTool,
+}
+
+/// Read the copy that the untrusted history names last, to show it. Runs nothing.
+pub(crate) fn untrusted_copy(store: &FsStore) -> Result<UntrustedCopy, ApiError> {
     let mut tx = store.lock()?;
-    Ok(active_snapshot(tx.as_mut())?.is_some_and(|active| active.trusted))
+    let history = tx.history()?;
+    let digest = latest_snapshot(&history, false)
+        .ok_or_else(|| invalid_state("the history names no pinned copy"))?;
+    let descriptor = read_descriptor(tx.as_ref(), digest)?;
+    Ok(UntrustedCopy {
+        digest: digest.to_owned(),
+        manifest: read_manifest(tx.as_ref(), &descriptor)?,
+        files: MaterializedTool::materialize(tx.as_ref(), &descriptor)?,
+        descriptor,
+    })
 }
 
-/// Read and parse the manifest JSON of the active tool snapshot, if any. After a recovery its
-/// event may be untrusted ([`active_snapshot_is_trusted`]).
+/// Read and parse the manifest JSON of the active tool snapshot, if any.
 pub(crate) fn active_snapshot_manifest(store: &FsStore) -> Result<Option<Json>, ApiError> {
     let mut tx = store.lock()?;
-    let Some(ActiveSnapshot { descriptor, .. }) = active_snapshot(tx.as_mut())? else {
-        return Ok(None);
-    };
+    active_snapshot(tx.as_mut(), Use::Read)?
+        .map(|descriptor| read_manifest(tx.as_ref(), &descriptor))
+        .transpose()
+}
+
+fn read_manifest(tx: &dyn StoreTransaction, descriptor: &ToolSnapshot) -> Result<Json, ApiError> {
     let manifest_bytes = tx
         .object_bytes(descriptor.manifest.clone())?
         .ok_or_else(|| {
@@ -178,13 +223,12 @@ pub(crate) fn active_snapshot_manifest(store: &FsStore) -> Result<Option<Json>, 
             descriptor.manifest
         ))
     })?;
-    let manifest = parse_strict(&manifest_text).map_err(|err| {
+    parse_strict(&manifest_text).map_err(|err| {
         invalid_state(format!(
             "snapshotted manifest object {} is invalid JSON: {err}",
             descriptor.manifest
         ))
-    })?;
-    Ok(Some(manifest))
+    })
 }
 
 /// Read the raw bytes of a bound file in the active tool snapshot by its manifest-relative path.
@@ -193,7 +237,7 @@ pub(crate) fn active_snapshot_file_bytes(
     rel_path: &str,
 ) -> Result<Option<Vec<u8>>, ApiError> {
     let mut tx = store.lock()?;
-    let Some(ActiveSnapshot { descriptor, .. }) = active_snapshot(tx.as_mut())? else {
+    let Some(descriptor) = active_snapshot(tx.as_mut(), Use::Read)? else {
         return Ok(None);
     };
     let Some(entry) = descriptor.files.iter().find(|entry| entry.path == rel_path) else {
@@ -247,9 +291,16 @@ fn storage_error(path: &Path, err: std::io::Error) -> ApiError {
     }
 }
 
-fn invalid_state(message: String) -> ApiError {
+fn invalid_state(message: impl Into<String>) -> ApiError {
     ApiError {
         code: ErrorCode::InvalidStateFile,
-        message,
+        message: message.into(),
+    }
+}
+
+fn unauthenticated(message: &str) -> ApiError {
+    ApiError {
+        code: ErrorCode::UnauthenticatedHistory,
+        message: message.into(),
     }
 }

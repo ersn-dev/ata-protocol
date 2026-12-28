@@ -2,9 +2,17 @@
 
 #![cfg(unix)]
 
-use ata_types::{decisions::DecisionMode, json::serde_json::Value};
+use std::fs;
 
-use super::start::{Project, RIGHT};
+use ata_types::{
+    decisions::DecisionMode,
+    json::{
+        canonical_json, digest, parse_strict,
+        serde_json::{Value, json},
+    },
+};
+
+use super::start::{Project, RIGHT, START};
 
 const NEXT: &str = "ata start --inputs FILE";
 
@@ -18,10 +26,66 @@ fn lose_trust(project: &Project) {
 
 /// `ata recover`, confirmed in a terminal; what it showed.
 fn recover(project: &Project) -> String {
-    let output = ata_testkit::run_in_terminal(&project.command(&["recover"]), "recover\n");
+    answer_recover(project, "recover\n", 0)
+}
+
+/// `ata recover` in a terminal in which the person types `typed`; what it showed.
+fn answer_recover(project: &Project, typed: &str, exit: i32) -> String {
+    let output = ata_testkit::run_in_terminal(&project.command(&["recover"]), typed);
     let shown = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(output.status.code(), Some(0), "{shown}");
+    assert_eq!(output.status.code(), Some(exit), "{shown}");
     shown
+}
+
+fn log(project: &Project) -> Vec<Value> {
+    let log = project.read(".ata/log.jsonl");
+    log.lines()
+        .map(|line| parse_strict(line).unwrap())
+        .collect()
+}
+
+fn object(digest: &str) -> String {
+    format!(".ata/objects/{}", digest.strip_prefix("sha256:").unwrap())
+}
+
+/// The digest of the copy that the history names last.
+fn pinned_digest(project: &Project) -> String {
+    let events = log(project).into_iter().rev();
+    let mut pins = events.filter(|event| event["event"] == "snapshot");
+    pins.next().unwrap()["snapshot_digest"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// Let the history name a copy with another manifest, as anyone who can write to the project can.
+/// Without the key the lines cannot be signed again.
+fn pin_another_manifest(project: &Project, edit: impl Fn(&mut Value)) {
+    let store = |value: &Value| {
+        let text = canonical_json(value).unwrap();
+        let digest = digest(&text);
+        project.write(&object(&digest), &text);
+        digest
+    };
+    let mut copy = parse_strict(&project.read(&object(&pinned_digest(project)))).unwrap();
+    let manifest = project.read(&object(copy["manifest"].as_str().unwrap()));
+    let mut manifest = parse_strict(&manifest).unwrap();
+    edit(&mut manifest);
+    copy["manifest"] = json!(store(&manifest));
+    let other = store(&copy);
+    let mut lines = String::new();
+    let mut previous = Value::Null;
+    for mut event in log(project) {
+        if event["event"] == "snapshot" {
+            event["snapshot_digest"] = json!(other);
+        }
+        event["prev_digest"] = previous;
+        let line = canonical_json(&event).unwrap();
+        previous = json!(digest(&line));
+        lines.push_str(&line);
+        lines.push('\n');
+    }
+    project.write(".ata/log.jsonl", &lines);
 }
 
 /// The pool file, the live manifest and the pinned snapshots.
@@ -52,10 +116,28 @@ fn given_inputs_wait_for_the_user_and_then_the_migration_goes_on() {
     let project = Project::new();
     project.start(&[], 0);
     assert_eq!(project.ata(&["--final"], 0)["end_state"], "done");
-    let before = setup(&project);
+    let (pool, manifest, _) = setup(&project);
+    let copy = pinned_digest(&project);
     lose_trust(&project);
     let shown = recover(&project);
     assert!(shown.contains(&format!("Next: {NEXT}")), "{shown}");
+    for line in [
+        "old program: python3 src/old.py\n",
+        "new program: python3 port/new.py\n",
+        "files of the old program: src\n",
+        "files that both programs get: data\n",
+        "is the same as the files that are there now",
+    ] {
+        assert!(shown.contains(line), "{line} not in {shown}");
+    }
+    // The new history names the copy that was shown, and nothing was replaced.
+    let events = log(&project);
+    assert_eq!(events[events.len() - 2]["event"], "recover");
+    assert_eq!(events[events.len() - 1]["event"], "snapshot");
+    assert_eq!(pinned_digest(&project), copy);
+    assert_eq!(project.ata(&[], 0)["setup_changes"], 0);
+    let before = setup(&project);
+    assert_eq!((&before.0, &before.1), (&pool, &manifest));
 
     // Nothing to record by itself: the answer names the same command.
     let nothing = project.ata(&["start"], 2);
@@ -75,9 +157,7 @@ fn given_inputs_wait_for_the_user_and_then_the_migration_goes_on() {
     assert!(next.contains("ata decide"), "{next}");
     assert_eq!(setup(&project), before);
 
-    // The person sees that the pinned copy is not from the trusted history.
-    let warnings = answer["warnings"].to_string();
-    assert!(warnings.contains("from before the recovery"), "{warnings}");
+    assert_eq!(answer["warnings"], json!([]), "{answer}");
 
     // Undecided, it counts nowhere, and asking again opens no second proposal.
     let again = project.ata(&["start", "--inputs", "inputs.jsonl"], 2);
@@ -97,7 +177,7 @@ fn given_inputs_wait_for_the_user_and_then_the_migration_goes_on() {
     let output = ata_testkit::run_in_terminal(&decide, &format!("{proposal}\n"));
     let shown = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(0), "{shown}");
-    assert!(shown.contains("knows them"), "{shown}");
+    assert!(shown.contains("from 3 given inputs"), "{shown}");
     let published = project.ata(&["start"], 0);
     assert_eq!(unit_status(&published), "recorded", "{published}");
     assert_eq!(
@@ -165,26 +245,177 @@ fn a_mode_from_before_the_recovery_does_not_take_the_recording() {
     assert!(published["recording"]["recorded"][0]["proposal"].is_string());
 }
 
+/// The commands that must not run anything from a copy that nobody confirmed. `advice` is what the
+/// person has to run instead.
+fn nothing_runs(project: &Project, advice: &str) {
+    let before = project.read(".ata/log.jsonl");
+    let commands_again = [&START[..7], &["--again"]].concat();
+    for args in [
+        &["start"][..],
+        &["start", "--inputs", "inputs.jsonl"],
+        &["start", "--again"],
+        &START,
+        &commands_again,
+        &["add", "inputs.jsonl"],
+        &["diff"],
+        &["reproduce"],
+        &["--final"],
+        &["propose", "main", "--ignore-stderr", "--reason", "x"],
+    ] {
+        let refused = project.ata(args, 2);
+        assert_eq!(refused["code"], "unauthenticated_history", "{args:?}");
+        let message = refused["message"].as_str().unwrap();
+        assert!(message.contains(advice), "{args:?}: {message}");
+    }
+    assert_eq!(project.read(".ata/log.jsonl"), before);
+}
+
 #[test]
-fn naming_the_commands_again_pins_the_copy_in_the_new_history() {
+fn another_manifest_in_the_untrusted_history_never_runs_unseen() {
+    let project = Project::new();
+    project.start(&[], 0);
+    let ran = project.config.path().join("ran");
+    project.write(
+        "src/other.py",
+        &format!("open({ran:?}, \"w\").write(\"x\")\nprint(1)\n"),
+    );
+    let mine = pinned_digest(&project);
+    pin_another_manifest(&project, |manifest| {
+        manifest["sources"]["old"]["driver"]["slots"]["program"] =
+            json!(["python3", "src/other.py"]);
+    });
+    let other = pinned_digest(&project);
+    assert_ne!(other, mine);
+
+    nothing_runs(&project, "ata recover");
+    // `ata` alone runs nothing, so it can still say what to do.
+    let status = project.ata(&[], 0);
+    assert!(
+        status["next"].as_str().unwrap().contains("ata recover"),
+        "{status}"
+    );
+
+    // The person sees the other program before anything is confirmed.
+    let before = project.read(".ata/log.jsonl");
+    let shown = answer_recover(&project, "no\n", 2);
+    for part in [
+        "old program: python3 src/other.py\n",
+        "DIFFERS from the files that are there now",
+        "sources.old.driver.slots.program: pinned [\"python3\",\"src/other.py\"], now [\"python3\",\"src/old.py\"]",
+    ] {
+        assert!(shown.contains(part), "{part} not in {shown}");
+    }
+    assert_eq!(project.read(".ata/log.jsonl"), before);
+
+    // They can start the new history without it. Then it is refused until they pin their own.
+    let shown = answer_recover(&project, "recover-only\n", 0);
+    assert!(shown.contains("ata snapshot"), "{shown}");
+    nothing_runs(&project, "ata snapshot");
+    let refused = project.ata(&[], 2);
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("ata snapshot"), "{message}");
+    assert!(!ran.exists());
+
+    project.replace_snapshot();
+    assert_eq!(pinned_digest(&project), mine);
+    waiting(&project.ata(&["start", "--inputs", "inputs.jsonl"], 2));
+    assert!(!ran.exists());
+}
+
+#[test]
+fn a_confirmed_copy_is_the_one_that_was_shown() {
+    let project = Project::new();
+    project.start(&[], 0);
+    lose_trust(&project);
+    let config = ata_runtime::RuntimeConfig {
+        authority_dir: Some(project.config.path().join("authority")),
+        ..ata_runtime::RuntimeConfig::default()
+    };
+    let shown = pinned_digest(&project);
+    let recovery = ata_runtime::recovery::review(project.folder.path().into(), config).unwrap();
+    // The log changes while the person reads.
+    pin_another_manifest(&project, |manifest| {
+        manifest["original_files"]["old"] = json!("other");
+    });
+    assert_ne!(pinned_digest(&project), shown);
+    recovery.confirm(true).unwrap();
+    assert_eq!(pinned_digest(&project), shown);
+}
+
+#[test]
+fn a_damaged_or_missing_copy_is_pinned_from_the_project() {
+    let project = Project::new();
+    project.start(&[], 0);
+    let copy = pinned_digest(&project);
+    fs::remove_file(project.path(&object(&copy))).unwrap();
+    lose_trust(&project);
+    let next = project.ata(&[], 2);
+    let message = next["message"].as_str().unwrap();
+    assert!(message.contains("ata recover"), "{message}");
+    let shown = recover(&project);
+    assert!(shown.contains("cannot be used"), "{shown}");
+    assert!(shown.contains("ata snapshot"), "{shown}");
+    nothing_runs(&project, "ata snapshot");
+    project.replace_snapshot();
+    assert_eq!(project.ata(&["start"], 2)["next"], NEXT);
+
+    // A history that was cut before its first line names no copy at all.
+    let project = Project::new();
+    project.start(&[], 0);
+    project.write(".ata/log.jsonl", "");
+    let shown = recover(&project);
+    assert!(shown.contains("names no pinned copy"), "{shown}");
+    project.replace_snapshot();
+    assert_eq!(project.ata(&["start"], 2)["next"], NEXT);
+    assert_eq!(project.ata(&[], 0)["setup_changes"], 0);
+}
+
+#[test]
+fn naming_the_commands_again_after_a_recovery_changes_nothing() {
     let project = Project::new();
     project.start(&[], 0);
     lose_trust(&project);
     recover(&project);
-    let commands = [
-        "start",
-        "--old",
-        "python3 src/old.py",
-        "--new",
-        "python3 port/new.py",
-        "--shared",
-        "data",
-        "--again",
-    ];
+    let commands = [&START[..7], &["--again"]].concat();
     let answer = project.ata(&commands, 2);
-    assert_eq!(answer["setup_changed"], true, "{answer}");
-    assert_eq!(answer["warnings"], Value::Array(Vec::new()), "{answer}");
+    assert_eq!(answer["setup_changed"], false, "{answer}");
+    assert_eq!(answer["warnings"], json!([]), "{answer}");
     assert_eq!(answer["next"], NEXT);
-    let again = project.ata(&commands, 2);
-    assert_eq!(again["setup_changed"], false, "{again}");
+}
+
+#[test]
+fn a_lost_recording_without_a_pool_comes_back_in_the_ways_that_the_message_names() {
+    let project = Project::new();
+    project.start(&[], 0);
+    let mut events = log(&project).into_iter();
+    let recorded = events.find(|event| event["event"] == "record").unwrap();
+    let digest = recorded["baselines"][0]["baseline_digest"]
+        .as_str()
+        .unwrap();
+    let baseline = project.path(&object(digest));
+    let text = fs::read_to_string(&baseline).unwrap();
+    fs::remove_file(&baseline).unwrap();
+
+    // New inputs cannot take the place of what was lost.
+    project.ata(&["start", "--inputs", "inputs.jsonl"], 2);
+    let refused = project.ata(&["start"], 2);
+    let message = refused["message"].as_str().unwrap();
+    for part in [".ata/objects/", "pool file", "ata snapshot", "`ata start`"] {
+        assert!(message.contains(part), "{part} not in {message}");
+    }
+
+    fs::write(&baseline, &text).unwrap();
+    assert_eq!(unit_status(&project.ata(&["start"], 0)), "recorded");
+
+    // The files are gone for good. With every recorded input the original would give the same
+    // set back, so one is left out here.
+    fs::remove_file(&baseline).unwrap();
+    let scenarios = parse_strict(&text).unwrap()["scenarios"].clone();
+    let lines = scenarios.as_array().unwrap()[1..].iter();
+    let lines = lines.map(|scenario| canonical_json(scenario).unwrap() + "\n");
+    project.write("ata/inputs.jsonl", &lines.collect::<String>());
+    project.replace_snapshot();
+    let proposal = waiting(&project.ata(&["start"], 2)).to_owned();
+    project.decide(&proposal, true);
+    assert_eq!(unit_status(&project.ata(&["start"], 0)), "recorded");
 }

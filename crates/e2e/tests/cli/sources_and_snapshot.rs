@@ -420,7 +420,7 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
 
     // Explicitly replace the snapshot on the local user channel.
     let snap = replace_snapshot(project.path(), data_home.path()).unwrap();
-    assert!(snap.replaces.starts_with("sha256:"));
+    assert!(snap.replaces.unwrap().starts_with("sha256:"));
     assert!(snap.snapshot_digest.starts_with("sha256:"));
 
     // The edited manifest is now active and the verdict records the replacement.

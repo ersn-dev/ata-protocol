@@ -11,7 +11,9 @@ use ata_types::{
     state::Action,
 };
 
-use super::{DiffReport, SessionDiffRequest, Verdict, invalid, session::waits_for_decision};
+use super::{
+    DiffReport, SessionDiffRequest, Verdict, invalid, session::waits_for_decision, stderr_next,
+};
 use crate::{
     Runtime,
     final_report::{
@@ -271,14 +273,26 @@ impl RecordingDiff {
         !self.groups.is_empty() && self.groups.iter().all(waits)
     }
 
+    /// Whether every difference is in stderr of runs that both failed, or waits for a decision.
+    fn is_crash_stderr(&self) -> bool {
+        let explains = |group: &RecordingGroup| {
+            matches!(
+                group.difference.cause,
+                DifferenceCause::CrashStderr | DifferenceCause::WaitingDecision { .. }
+            )
+        };
+        self.groups.iter().all(explains)
+    }
+
     /// What to do next.
     pub(super) fn next(&self, part: &str, verdict: Verdict) -> String {
         match verdict {
             Verdict::Difference if self.waits() => format!(
                 "only differences that waiting proposals cover are left; run the final check: ata --final {part}"
             ),
+            Verdict::Difference if self.is_crash_stderr() => stderr_next(part),
             Verdict::Difference => format!(
-                "fix the new program, then run the same command again; to propose a difference that has to stay: ata propose {part} --contract FILE --reason TEXT"
+                "fix the new program, then run the same command again. If a difference has to stay, propose it yourself, without asking, and go on: ata propose {part} --contract FILE --reason TEXT; only the decision is the person's"
             ),
             Verdict::NotChecked => {
                 "change what kept these inputs from being checked, then run the same command again"

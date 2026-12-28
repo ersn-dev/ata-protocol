@@ -24,15 +24,24 @@ use ata_types::{
 use crate::{
     AUTHORITY_ENV, AgentRuntime, CheckBudget, InitOptions, InputMaker, MakeLimits, Runtime,
     RuntimeConfig, ToolSource, side_error,
-    snapshot::{MaterializedTool, materialize_active_snapshot},
+    snapshot::{MaterializedTool, Use, materialize_active_snapshot, needs_recovery},
     tool_session, workspace,
 };
 
 /// Open the project's saved session bound strictly to the agent channel.
 pub fn open_agent(project: PathBuf, config: RuntimeConfig) -> Result<AgentRuntime, ApiError> {
-    let mut runtime = open(project, config).map_err(sanitize_agent_error)?;
+    let mut runtime = open(project, config).map_err(agent_open_error)?;
     runtime.restrict_to_agent();
     Ok(AgentRuntime { runtime })
+}
+
+/// The error of opening a session as an agent may read it. That the history is not trusted is
+/// said here, in words that name what the person has to run.
+pub(crate) fn agent_open_error(err: ApiError) -> ApiError {
+    match err.code {
+        ErrorCode::UnauthenticatedHistory => err,
+        _ => sanitize_agent_error(err),
+    }
 }
 
 impl Runtime {
@@ -154,7 +163,7 @@ impl Runtime {
         let (kernel, tool, materialized) = if session.is_snapshotted() {
             drop(kernel);
             let store = store_for(root.clone(), &config);
-            let (tool, materialized) = load_snapshotted_tool(&store, &session)?;
+            let (tool, materialized) = load_snapshotted_tool(&store, &session, Use::Run)?;
             let kernel = kernel_for_tool(
                 store,
                 &root,
@@ -281,8 +290,18 @@ impl Runtime {
 }
 
 /// Open the project's saved session and bind its tool and target; `config.separate` disables
-/// the original side (`--env separate`).
+/// the original side (`--env separate`). Refuses a pinned copy of the tool that the trusted
+/// history does not name.
 pub fn open(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError> {
+    open_for(project, config, Use::Run)
+}
+
+/// [`open`] for a caller that runs nothing: it also works while the history is not trusted.
+pub(crate) fn open_at_rest(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError> {
+    open_for(project, config, Use::Read)
+}
+
+fn open_for(project: PathBuf, config: RuntimeConfig, used: Use) -> Result<Runtime, ApiError> {
     let separate = config.separate;
     let root = project_root(project)?;
     let store = store_for(root.clone(), &config);
@@ -292,7 +311,14 @@ pub fn open(project: PathBuf, config: RuntimeConfig) -> Result<Runtime, ApiError
     })?;
     let workspace = workspace::resolve(&root, &session.workspace, ErrorCode::InvalidStateFile)?;
     let (tool, materialized) = if session.is_snapshotted() {
-        let (tool, materialized) = load_snapshotted_tool(&store, &session)?;
+        let loaded = load_snapshotted_tool(&store, &session, used);
+        let (tool, materialized) = match loaded {
+            // Whatever is wrong with an untrusted copy, the recovery comes first.
+            Err(_) if store.lock()?.history()?.trusted_from.is_none() => {
+                return Err(needs_recovery());
+            }
+            loaded => loaded?,
+        };
         (tool, Some(materialized))
     } else {
         (load_live_tool(&root, &session, &config)?, None)
@@ -345,17 +371,23 @@ fn given_authority(config: &RuntimeConfig) -> Option<PathBuf> {
 fn load_snapshotted_tool(
     store: &FsStore,
     session: &Session,
+    used: Use,
 ) -> Result<(Tool, MaterializedTool), ApiError> {
-    let (materialized, manifest_path) = materialize_active_snapshot(store)?;
-    let tool = match &session.tool {
+    let (materialized, manifest_path) = materialize_active_snapshot(store, used)?;
+    Ok((load_copy(manifest_path, session)?, materialized))
+}
+
+/// Load the manifest of a materialized snapshot. Runs nothing.
+pub(crate) fn load_copy(manifest_path: PathBuf, session: &Session) -> Result<Tool, ApiError> {
+    match &session.tool {
         Some(name) => Tool::load(manifest_path, name.clone(), Some(&session.target)),
         None => Tool::load_manifest(manifest_path, Some(&session.target)),
     }
-    .map_err(|err| side_error(session.tool_reference(), Some(&session.target), err))?;
-    Ok((tool, materialized))
+    .map_err(|err| side_error(session.tool_reference(), Some(&session.target), err))
 }
 
-fn load_live_tool(
+/// Load the manifest as it is in the project, or as it is installed. Runs nothing.
+pub(crate) fn load_live_tool(
     root: &Path,
     session: &Session,
     config: &RuntimeConfig,
@@ -450,7 +482,7 @@ pub(crate) fn input_maker(
     ))
 }
 
-fn kernel_for_tool(
+pub(crate) fn kernel_for_tool(
     store: FsStore,
     root: &Path,
     workspace: &Path,

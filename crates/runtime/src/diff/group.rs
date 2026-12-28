@@ -81,6 +81,16 @@ pub struct Group {
     merged: bool,
 }
 
+impl Group {
+    /// Whether both programs failed and only what they wrote about it to stderr differs.
+    pub(super) fn is_crash_stderr(&self) -> bool {
+        self.differs == [Stream::Stderr]
+            && [&self.old, &self.new]
+                .iter()
+                .all(|output| output.end != End::Code(0))
+    }
+}
+
 /// Which of the compared streams differ between two runs.
 pub(super) fn differing(
     old: &ProgramOutput,

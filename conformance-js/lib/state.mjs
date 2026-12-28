@@ -86,7 +86,7 @@ function log(record) {
           && (!own(entry, 'source') || isName(entry.source))
           && (!own(entry, 'approval') || proposal(entry.approval))
           && (!own(entry, 'extends')
-            || (!own(entry, 'approval') && (entry.extends === null || isDigest(entry.extends))))
+            || entry.extends === null || (!own(entry, 'approval') && isDigest(entry.extends)))
           && own(entry, 'extends') === own(entry, 'added')
           && (!own(entry, 'added') || (Array.isArray(entry.added) && entry.added.length > 0
             && entry.added.every(isDigest))),

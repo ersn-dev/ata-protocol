@@ -1087,7 +1087,7 @@ fn a_lost_baseline_keeps_removals_and_needs_pool_inputs() {
     let pool = h.pool.take();
     refused(
         h.kernel().record(RecordRequest { units: None }),
-        &[UNIT, "put the inputs in the pool file"],
+        &[UNIT, "Restore the lost files"],
     );
     *h.pool.borrow_mut() = pool;
     // A lost candidate does not block the unit either.
@@ -1605,7 +1605,6 @@ fn given_inputs_after_a_recovery_have_no_effect_until_the_user_approves_them() {
     for needle in [
         "after recovery",
         "from 2 given inputs",
-        "knows them",
         "1 known input would no longer be compared",
     ] {
         assert!(pending.reason.contains(needle), "{}", pending.reason);
@@ -1642,6 +1641,132 @@ fn given_inputs_after_a_recovery_have_no_effect_until_the_user_approves_them() {
     assert_eq!(h.baseline(), [1, 2, 3].map(id));
     assert!(h.gate().passed);
     assert_eq!(give(&h, &[2]).unwrap().unchanged, [UNIT]);
+}
+
+/// No input is hidden, whatever the policy asks for.
+fn hides_nothing(h: &Calc) {
+    h.policy(1, json!({"hidden_count": 1}));
+    assert_eq!(
+        h.gate().reasons,
+        ["gate policy requires 1 hidden scenarios, but only 0 are eligible"]
+    );
+    h.policy(2, json!({"hidden_count": 0}));
+    assert!(h.gate().passed);
+    assert_eq!(h.agent_sees(), h.baseline().into_iter().collect());
+}
+
+#[test]
+fn inputs_given_after_a_recovery_are_never_hidden() {
+    use ata_types::decisions::DecisionMode;
+    // Published by the next request, by a recording, and at once under a mode.
+    for way in 0..3 {
+        let h = recovered(&[1, 2]);
+        if way == 2 {
+            let mode = DecisionMode::Skip;
+            h.kernel().set_mode(SetModeRequest { mode }).unwrap();
+        }
+        let proposal = match give(&h, &[2, 1]).unwrap().pending.pop() {
+            Some(pending) => {
+                h.decide(&pending.proposal, true).unwrap();
+                match way {
+                    0 => drop(give(&h, &[1, 2]).unwrap()),
+                    _ => drop(h.record()),
+                }
+                pending.proposal
+            }
+            None => "p-1".into(),
+        };
+        let entry = last_entry(&h);
+        assert!(entry.approval.is_some(), "{proposal}");
+        assert_eq!(entry.extends, Some(None));
+        assert_eq!(entry.added, Some([2, 1].map(id).to_vec()));
+        if way == 2 {
+            // The user would have to end the mode first to set the policies here.
+            let mode = DecisionMode::Ask;
+            h.kernel().set_mode(SetModeRequest { mode }).unwrap();
+        }
+        hides_nothing(&h);
+        // A later replacement has a new root and still knows them.
+        *h.orig_rev.borrow_mut() = "orig-2".into();
+        replace(&h);
+        h.policy(3, json!({"hidden_count": 1}));
+        assert!(!h.gate().passed);
+    }
+}
+
+#[test]
+fn a_recovered_pool_can_be_hidden_only_when_nothing_of_it_was_left_out() {
+    let recovered = |required: &[i64]| {
+        let h = Calc::new(&[1, 2]);
+        h.gate();
+        h.store.0.borrow_mut().log.pop();
+        h.kernel().recover().unwrap();
+        h.kernel().discover().unwrap();
+        if let [n] = required {
+            let rules = json!({"required": {
+                "category": "new-requirement",
+                "selector": {"scenario": id(*n), "path": "after-call:$"},
+                "expected": {"result": {"ok": n * 10}}
+            }});
+            h.propose_contract(rules, required).unwrap();
+        }
+        replace(&h);
+        h
+    };
+    let h = recovered(&[]);
+    assert_eq!(last_entry(&h).extends, None);
+    h.policy(1, json!({"hidden_count": 1}));
+    assert!(h.gate().passed);
+
+    // Whoever proposed the contract chose which inputs are left.
+    let h = recovered(&[2]);
+    let entry = last_entry(&h);
+    assert_eq!(entry.extends, Some(None));
+    assert_eq!(entry.added, Some(vec![id(1)]));
+}
+
+#[test]
+fn a_log_from_before_given_inputs_were_named_stays_readable() {
+    let h = recovered(&[1, 2]);
+    let pending = give(&h, &[1, 2]).unwrap().pending.remove(0);
+    h.decide(&pending.proposal, true).unwrap();
+    let mut entry = RecordEntry {
+        unit: UNIT.into(),
+        source: Some("py".into()),
+        baseline_digest: pending.candidate_digest,
+        approval: Some(pending.proposal),
+        extends: None,
+        added: None,
+    };
+    let record = |h: &Calc, entry: &RecordEntry| {
+        let event = RecordEvent {
+            at: AT.into(),
+            baselines: vec![entry.clone()],
+        };
+        h.forge(Event::Record(event), Vec::new());
+    };
+    record(&h, &entry);
+    assert_eq!(h.baseline(), [1, 2].map(id));
+    assert_eq!(h.status().status, UnitStatus::Recorded);
+    assert!(h.gate().passed);
+    assert_eq!(h.add(&[3]).unwrap().added, 1);
+    // The log does not say that they were given.
+    h.policy(1, json!({"hidden_count": 2}));
+    assert!(h.gate().passed);
+
+    // The new form is only for the first baseline.
+    let changed = {
+        *h.orig_rev.borrow_mut() = "orig-2".into();
+        h.record().pending.remove(0)
+    };
+    h.decide(&changed.proposal, true).unwrap();
+    entry.baseline_digest = changed.candidate_digest;
+    entry.approval = Some(changed.proposal);
+    entry.extends = Some(None);
+    entry.added = Some([1, 2, 3].map(id).to_vec());
+    record(&h, &entry);
+    let error = h.kernel().baseline(unit()).unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidStateFile);
 }
 
 #[test]

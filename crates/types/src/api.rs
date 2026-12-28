@@ -134,8 +134,8 @@ pub struct SnapshotRequest {
 pub struct SnapshotResponse {
     /// Digest of the newly pinned snapshot descriptor.
     pub snapshot_digest: String,
-    /// Digest of the prior snapshot descriptor that was replaced.
-    pub replaces: String,
+    /// Digest of the prior snapshot descriptor, if the history still names one.
+    pub replaces: Option<String>,
     /// Total number of snapshot replacements performed in this session.
     pub replacement_count: u64,
 }

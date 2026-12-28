@@ -10,14 +10,14 @@ use ata_types::{
     decisions::{DecisionMode, Decisions},
     json::serde_json::{Value as Json, json},
     sides::ComponentIdentity,
-    state::{Action, Event, Store},
+    state::{Action, Store},
 };
 
 use crate::{
     Runtime, RuntimeConfig,
     final_report::{EndState, RECOVER, aggregate_end_state},
     independence::one_line,
-    open::{open, project_root, store_for},
+    open::{agent_open_error, open_at_rest, project_root, store_for},
     response,
     work::{LastDiff, SavedDiff},
 };
@@ -133,7 +133,7 @@ pub fn status(project: PathBuf, config: RuntimeConfig) -> Result<ProjectStatus, 
     if store.peek_session()?.is_none() {
         return Ok(ProjectStatus::NothingSetUp);
     }
-    let mut runtime = open(project, config).map_err(sanitize_agent_error)?;
+    let mut runtime = open_at_rest(project, config).map_err(agent_open_error)?;
     runtime.restrict_to_agent();
     let migration = runtime.overview(&store).map_err(sanitize_agent_error)?;
     Ok(ProjectStatus::Migration(Box::new(migration)))
@@ -155,11 +155,7 @@ struct Project {
 impl Runtime {
     fn overview(&mut self, store: &FsStore) -> Result<MigrationStatus, ApiError> {
         let history = store.lock()?.history()?;
-        let setup_changes = history
-            .events
-            .iter()
-            .filter(|line| matches!(&line.event, Event::Snapshot(to) if to.replaces.is_some()))
-            .count() as u64;
+        let setup_changes = self.kernel.snapshot_replacements()?;
         let (saved, saved_problem) = match SavedDiff::read(store) {
             Ok(saved) => (saved, None),
             Err(err) => (None, Some(err.message)),
