@@ -280,6 +280,11 @@ pub trait SealedInputs {
 
 /// The target side bound to a project and a target workspace.
 pub trait TargetSide {
+    /// Refuse when what was loaded to run has changed since.
+    fn require_current(&self) -> Result<(), SideError> {
+        Ok(())
+    }
+
     /// The selected target's identity and required capabilities.
     fn identity(&self) -> SideIdentity;
 

@@ -233,12 +233,18 @@ pub(crate) struct UntrustedCopy {
     pub(crate) files: MaterializedTool,
 }
 
-/// Read the copy that the untrusted history names last, to show it. Runs nothing.
-pub(crate) fn untrusted_copy(store: &FsStore) -> Result<UntrustedCopy, ApiError> {
-    let mut tx = store.lock()?;
-    let history = tx.history()?;
-    let digest = latest_snapshot(&history, false)
-        .ok_or_else(|| invalid_state("the history names no pinned copy"))?;
+/// The copy that the untrusted history names last, if any.
+pub(crate) fn untrusted_digest(history: &History) -> Option<String> {
+    latest_snapshot(history, false).map(str::to_owned)
+}
+
+/// Read the copy named `digest`, which nobody has to trust, to show it. Runs nothing.
+pub(crate) fn untrusted_copy(
+    store: &FsStore,
+    digest: Option<&str>,
+) -> Result<UntrustedCopy, ApiError> {
+    let tx = store.lock()?;
+    let digest = digest.ok_or_else(|| invalid_state("the history names no pinned copy"))?;
     let descriptor = read_descriptor(tx.as_ref(), digest)?;
     Ok(UntrustedCopy {
         digest: digest.to_owned(),

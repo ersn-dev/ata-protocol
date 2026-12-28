@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
 use ata_types::contract::Contract;
+use ata_types::json::digest;
 use ata_types::policy::GatePolicy;
 use ata_types::scenario::is_name;
 use ata_types::state::{
@@ -419,7 +420,7 @@ impl UserDecisionApi for Kernel {
         Ok(SetModeResponse { mode, accepted })
     }
 
-    fn recover(&mut self) -> Result<RecoverResponse, ApiError> {
+    fn recover(&mut self, reviewed: RecoverRequest) -> Result<RecoverResponse, ApiError> {
         self.require_user()?;
         let mut ctx = self.open()?;
         let Some(reason) = ctx
@@ -432,6 +433,21 @@ impl UserDecisionApi for Kernel {
                 "local history is trusted; recovery is not needed",
             ));
         };
+        // Compared under the lock that the recovery is written under.
+        let mut events = ctx.history.events.iter().rev();
+        let snapshot = events.find_map(|line| match &line.event {
+            Event::Snapshot(event) => Some(&event.snapshot_digest),
+            _ => None,
+        });
+        if digest(ctx.session.to_canonical()) != reviewed.session
+            || snapshot != reviewed.snapshot.as_ref()
+            || !ctx.session.is_snapshotted() && self.target.require_current().is_err()
+        {
+            return Err(error(
+                ErrorCode::InvalidRequest,
+                "the session, the log or the manifest changed after it was shown, so nothing was recorded. Run ata recover again",
+            ));
+        }
         ctx.tx.recover(self.clock.now())?;
         Ok(RecoverResponse { recovered: reason })
     }

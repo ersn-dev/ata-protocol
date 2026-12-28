@@ -803,7 +803,7 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
 
     // 5. After history recovery, baseline-free verification is refused (missing baseline is not absent).
     h.store.0.borrow_mut().log.pop();
-    h.kernel.recover().unwrap();
+    h.kernel.recover(reviewed(&h.store)).unwrap();
     h.kernel.discover().unwrap();
     let id2 = h.propose_contract(&doc.to_string()).unwrap();
     h.approve(&id2);

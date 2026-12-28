@@ -9,8 +9,14 @@ use std::{
 use ata_host::{MANIFEST_FILE, Tool};
 use ata_kernel::Kernel;
 use ata_types::{
-    api::{ApiError, ErrorCode, RecoverResponse, SnapshotCommit, SnapshotRequest, UserDecisionApi},
-    json::serde_json::{Map, Value as Json},
+    api::{
+        ApiError, ErrorCode, RecoverRequest, RecoverResponse, SnapshotCommit, SnapshotRequest,
+        UserDecisionApi,
+    },
+    json::{
+        digest,
+        serde_json::{Map, Value as Json},
+    },
     state::{Session, SnapshotFileEntry, Store as _, ToolSnapshot},
 };
 
@@ -20,7 +26,7 @@ use crate::{
     open::{
         kernel_for_tool, load_copy, load_live_tool, open, project_root, read_session, store_for,
     },
-    snapshot::{MaterializedTool, UntrustedCopy, untrusted_copy},
+    snapshot::{MaterializedTool, UntrustedCopy, untrusted_copy, untrusted_digest},
     start::{after_recover, is_generated_manifest},
     work::SavedDiff,
     workspace::resolve,
@@ -31,8 +37,16 @@ pub struct Recovery {
     project: PathBuf,
     config: RuntimeConfig,
     kernel: Kernel,
+    /// What was read to be shown, and has to be there still when it is confirmed.
+    reviewed: RecoverRequest,
     /// The manifest or the installed tool that the migration was set up from.
     pub tool: String,
+    /// The folder of the new program, from the project folder.
+    pub workspace: String,
+    /// The target that the session runs.
+    pub target: String,
+    /// The source that the session is fixed to, if it is.
+    pub source: Option<String>,
     /// The pinned copy that the untrusted history names.
     pub pinned: Pinned,
     /// Holds the files of a readable copy.
@@ -83,13 +97,18 @@ pub fn review(project: PathBuf, config: RuntimeConfig) -> Result<Recovery, ApiEr
         code: ErrorCode::NoSession,
         message: "nothing is set up here yet; run `ata start` first".into(),
     })?;
-    if store.lock()?.history()?.trusted_from.is_some() {
+    let history = store.lock()?.history()?;
+    if history.trusted_from.is_some() {
         return Err(invalid("local history is trusted; recovery is not needed"));
     }
+    let reviewed = RecoverRequest {
+        session: digest(session.to_canonical()),
+        snapshot: untrusted_digest(&history),
+    };
     let workspace = resolve(&root, &session.workspace, ErrorCode::InvalidStateFile)?;
     let live = load_live_tool(&root, &session, &config);
     let (tool, pinned, files) = if session.is_snapshotted() {
-        let copy = untrusted_copy(&store).and_then(|copy| {
+        let copy = untrusted_copy(&store, reviewed.snapshot.as_deref()).and_then(|copy| {
             let tool = load_copy(copy.files.manifest_path(), &session)?;
             Ok((copy, tool))
         });
@@ -129,17 +148,22 @@ pub fn review(project: PathBuf, config: RuntimeConfig) -> Result<Recovery, ApiEr
         project: root,
         config,
         kernel,
+        reviewed,
         tool: session.tool_reference().to_owned(),
+        workspace: session.workspace,
+        target: session.target,
+        source: session.source,
         pinned,
         _files: files,
     })
 }
 
 impl Recovery {
-    /// Start the new trusted history. With `pin` the trusted history names the shown copy, whatever
-    /// the log says by now; otherwise nothing of it runs. The caller has asked the person.
+    /// Start the new trusted history, unless the session, the copy that the log names or the live
+    /// manifest changed since [`review`]. With `pin` the trusted history names the shown copy;
+    /// otherwise nothing of it runs. The caller has asked the person.
     pub fn confirm(mut self, pin: bool) -> Result<Recovered, ApiError> {
-        let response = self.kernel.recover()?;
+        let response = self.kernel.recover(self.reviewed)?;
         let copy = match self.pinned {
             Pinned::Readable(copy) if pin => Some(copy),
             Pinned::Live(_) => None,
@@ -201,61 +225,116 @@ fn object_path(digest: &str) -> String {
     format!(".ata/objects/{}", digest.trim_start_matches("sha256:"))
 }
 
-/// What the manifest runs for `target`, and the project files it gives to the programs.
+/// What the manifest runs for `target` and the project files it gives to the programs, and then
+/// every other member that has a value, so that nothing in it takes effect unseen.
 fn runs(manifest: &Json, target: &str) -> Vec<(String, String)> {
     let mut runs = Vec::new();
+    // The members that the lines before the rest show.
+    let mut shown = BTreeSet::new();
+    let member = |path: &str| path.split('/').map(str::to_owned).collect::<Vec<_>>();
     let generated = is_generated_manifest(manifest)
         .then(|| SavedDiff::from_manifest(manifest))
         .flatten();
     if let Some(saved) = generated {
         runs.push(("old program".to_owned(), saved.old));
         runs.push(("new program".to_owned(), saved.new));
+        shown.insert(member("sources/old/driver/slots/program"));
+        shown.insert(member("targets/new/driver/slots/program"));
         let build = manifest.pointer("/targets/new/prepare/slots/build");
         if let Some(words) = build.and_then(Json::as_array) {
             runs.push(("build".to_owned(), command_line(words, manifest, target)));
+            shown.insert(member("targets/new/prepare/slots/build"));
         }
         let variables = manifest.pointer("/sources/old/driver/slots/pass_env");
-        if let Some(names) = variables.and_then(Json::as_array) {
-            let names: Vec<_> = names.iter().filter_map(Json::as_str).collect();
+        let names = variables.and_then(Json::as_array);
+        let names =
+            names.and_then(|names| names.iter().map(Json::as_str).collect::<Option<Vec<_>>>());
+        if let Some(names) = names {
             runs.push(("variables".to_owned(), names.join(", ")));
+            shown.insert(member("sources/old/driver/slots/pass_env"));
         }
     } else {
         for section in ["operations", "sources", "targets"] {
-            for (name, member) in manifest[section].as_object().into_iter().flatten() {
+            for (name, entry) in manifest[section].as_object().into_iter().flatten() {
                 // The session runs only its own target.
                 if section != "targets" || name == target {
-                    let path = format!("{section}.{name}");
-                    find_commands(member, &path, &mut |path, words| {
-                        runs.push((path, command_line(words, manifest, target)));
+                    let mut path = vec![section.to_owned(), name.clone()];
+                    find_commands(entry, &mut path, &mut |path, words| {
+                        runs.push((path.join("."), command_line(words, manifest, target)));
+                        shown.insert(path.to_vec());
                     });
                 }
             }
         }
     }
-    for (member, label) in [
+    for (name, label) in [
         ("original_files", "files of the old program"),
         ("shared_files", "files that both programs get"),
     ] {
-        let paths = manifest[member].as_object().into_iter().flatten();
+        let paths = manifest[name].as_object().into_iter().flatten();
         let paths: Vec<_> = paths.filter_map(|(_, path)| path.as_str()).collect();
         if !paths.is_empty() {
             runs.push((label.to_owned(), paths.join(", ")));
+            shown.insert(member(name));
         }
     }
+    if let Some(members) = manifest.as_object() {
+        other_members(members, &mut Vec::new(), &shown, target, &mut runs);
+    }
     runs
+}
+
+/// Each member below `path` that has a value and is not `shown`, as its JSON.
+fn other_members(
+    members: &Map<String, Json>,
+    path: &mut Vec<String>,
+    shown: &BTreeSet<Vec<String>>,
+    target: &str,
+    found: &mut Vec<(String, String)>,
+) {
+    for (name, value) in members {
+        if path[..] == ["targets"] && name != target {
+            continue;
+        }
+        path.push(name.clone());
+        if !shown.contains(path) {
+            let holds_shown = shown.iter().any(|shown| shown.starts_with(path));
+            let is_empty = match value {
+                Json::Null => true,
+                Json::String(text) => text.is_empty(),
+                Json::Array(items) => items.is_empty(),
+                Json::Object(members) => members.is_empty(),
+                Json::Bool(_) | Json::Number(_) => false,
+            };
+            match value.as_object() {
+                // Every slot is a member of its own, also beside none that is shown.
+                Some(members) if holds_shown || name == "slots" => {
+                    other_members(members, path, shown, target, found);
+                }
+                _ if !is_empty => found.push((path.join("."), value.to_string())),
+                _ => {}
+            }
+        }
+        path.pop();
+    }
 }
 
 /// The members that hold a command: of operations, drivers and checkers, of `required_commands`,
 /// and of the shipped command driver and `prepare`.
 const COMMANDS: [&str; 4] = ["command", "check", "program", "build"];
 
-fn find_commands(section: &Json, path: &str, found: &mut impl FnMut(String, &[Json])) {
+fn find_commands(
+    section: &Json,
+    path: &mut Vec<String>,
+    found: &mut impl FnMut(&[String], &[Json]),
+) {
     for (name, member) in section.as_object().into_iter().flatten() {
-        let path = format!("{path}.{name}");
+        path.push(name.clone());
         match member.as_array() {
             Some(words) if COMMANDS.contains(&name.as_str()) => found(path, words),
-            _ => find_commands(member, &path, found),
+            _ => find_commands(member, path, found),
         }
+        path.pop();
     }
 }
 
@@ -405,6 +484,9 @@ mod tests {
                 ("targets.rs.prepare.command", "p"),
                 ("targets.rs.prepare.slots.build", "cargo build"),
                 ("files of the old program", "src"),
+                ("files", r#"{"op":"op.py"}"#),
+                ("operations.discover.mode", r#""own""#),
+                ("targets.rs.files", r#"{"own":"lint.sh"}"#),
             ]
         );
     }

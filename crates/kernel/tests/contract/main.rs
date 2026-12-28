@@ -58,6 +58,19 @@ struct Data {
 #[derive(Clone, Default)]
 struct MemoryStore(Rc<RefCell<Data>>);
 
+/// What a person confirms who reviews the store as it is.
+fn reviewed(store: &MemoryStore) -> RecoverRequest {
+    let data = store.0.borrow();
+    let mut events = data.log.iter().rev();
+    RecoverRequest {
+        session: digest(data.session.as_ref().unwrap().to_canonical()),
+        snapshot: events.find_map(|line| match &line.event {
+            Event::Snapshot(event) => Some(event.snapshot_digest.clone()),
+            _ => None,
+        }),
+    }
+}
+
 struct Transaction(MemoryStore);
 
 impl Store for MemoryStore {

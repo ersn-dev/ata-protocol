@@ -35,6 +35,14 @@ fn ask(out: &mut impl Write, recovery: &Recovery) -> io::Result<()> {
         "Recovery starts a new trusted history. Earlier proposals, decisions, baselines and gates lose authority; the first baseline of each unit will need approval."
     )?;
     let tool = printable(&recovery.tool);
+    let source = recovery.source.as_deref().unwrap_or("none fixed");
+    writeln!(
+        out,
+        "\nThe session in .ata/session.json:\n  folder of the new program: {}\n  target: {}\n  source: {}",
+        printable(&recovery.workspace),
+        printable(&recovery.target),
+        printable(source)
+    )?;
     match &recovery.pinned {
         Pinned::Live(runs) => {
             writeln!(
@@ -76,7 +84,7 @@ fn show_copy(out: &mut impl Write, copy: &PinnedCopy) -> io::Result<()> {
         Ok(none) if none.is_empty() => {
             writeln!(
                 out,
-                "  The copy is the same as the files that are there now."
+                "  The copy is the same as the files that are there now. Both may have been changed, so this does not show that they are yours: go on only if you know these commands."
             )
         }
         Ok(differences) => {

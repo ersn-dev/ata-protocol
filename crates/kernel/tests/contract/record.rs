@@ -14,10 +14,10 @@ use ata_types::sealed::BaselineKind;
 use ata_types::sides::MadeBatch;
 use ata_types::state::*;
 
-use crate::AT;
 use crate::support::{
     Calc, RAW_DIAGNOSTIC, UNIT, id, printing_scenario, scenario, sealed_entry, unit,
 };
+use crate::{AT, reviewed};
 
 fn sealed(n: i64) -> ata_types::sealed::SealedEntry {
     sealed_entry(n, n * 10, BaselineKind::Reproduced)
@@ -1520,7 +1520,7 @@ fn recovery_needs_an_approved_first_baseline_before_inputs_can_be_added() {
     h.add(&[2]).unwrap();
     h.gate();
     h.store.0.borrow_mut().log.pop();
-    h.kernel().recover().unwrap();
+    h.kernel().recover(reviewed(&h.store)).unwrap();
     h.kernel().discover().unwrap();
     refused(h.add(&[3]), &["recovery", "run `ata start` first"]);
 
@@ -1549,7 +1549,7 @@ fn a_recovered_unit_with_an_empty_pool_is_told_to_give_inputs() {
     h.add(&[1]).unwrap();
     h.gate();
     h.store.0.borrow_mut().log.pop();
-    h.kernel().recover().unwrap();
+    h.kernel().recover(reviewed(&h.store)).unwrap();
     h.kernel().discover().unwrap();
     assert_eq!(h.record().without_inputs, [UNIT]);
     let error = h.add(&[1]).unwrap_err();
@@ -1579,7 +1579,7 @@ fn untrusted(inputs: &[i64]) -> Calc {
 /// The same after the user recovered it.
 fn recovered(inputs: &[i64]) -> Calc {
     let h = untrusted(inputs);
-    h.kernel().recover().unwrap();
+    h.kernel().recover(reviewed(&h.store)).unwrap();
     h.kernel().discover().unwrap();
     h
 }
@@ -1700,7 +1700,7 @@ fn a_recovered_pool_can_be_hidden_only_when_nothing_of_it_was_left_out() {
         let h = Calc::new(&[1, 2]);
         h.gate();
         h.store.0.borrow_mut().log.pop();
-        h.kernel().recover().unwrap();
+        h.kernel().recover(reviewed(&h.store)).unwrap();
         h.kernel().discover().unwrap();
         if let [n] = required {
             let rules = json!({"required": {
@@ -1794,7 +1794,7 @@ fn only_a_mode_set_after_the_recovery_takes_the_first_recording_at_once() {
     h.add(&[1]).unwrap();
     h.gate();
     h.store.0.borrow_mut().log.pop();
-    h.kernel().recover().unwrap();
+    h.kernel().recover(reviewed(&h.store)).unwrap();
     h.kernel().discover().unwrap();
     assert_eq!(give(&h, &[1]).unwrap().pending.len(), 1);
     // `auto` does not cover a recording.
@@ -1836,7 +1836,7 @@ fn a_unit_asks_for_a_recovery_only_until_there_was_one() {
     let inputs = h.agent_kernel().agent_inputs(unit()).unwrap_err();
     assert_eq!(inputs.code, ErrorCode::UnauthenticatedHistory);
 
-    h.kernel().recover().unwrap();
+    h.kernel().recover(reviewed(&h.store)).unwrap();
     h.kernel().discover().unwrap();
     assert_eq!(h.status().reasons, ["no trusted baseline"]);
     assert_eq!(agent(&h).reasons, ["no trusted baseline"]);

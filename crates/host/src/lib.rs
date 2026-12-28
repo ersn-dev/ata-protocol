@@ -467,6 +467,10 @@ impl TargetSide for ToolTarget {
             .map_err(failure)
     }
 
+    fn require_current(&self) -> Result<(), SideError> {
+        self.manifest.ensure_current().map_err(failure)
+    }
+
     fn revision_at_rest(&mut self, _unit: String) -> Result<Option<String>, SideError> {
         self.manifest.ensure_current().map_err(failure)?;
         self.session.check(&self.manifest).map_err(failure)?;
