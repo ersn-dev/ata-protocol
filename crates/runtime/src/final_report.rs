@@ -68,6 +68,8 @@ pub struct FinalReport {
     pub end_state: EndState,
     /// Which tools were used, from the unprotected log; `None` when nothing is known.
     pub tool_use: Option<ToolUse>,
+    /// One line on files that the old program names and that no program gets.
+    pub not_shared: Option<String>,
 }
 
 /// Final check report for one unit.
@@ -889,6 +891,7 @@ impl Runtime {
             end_state: aggregate_end_state(reports.iter().map(|unit| unit.end_state)),
             units: reports,
             tool_use: self.tool_use(&units),
+            not_shared: self.unshared_line(),
         })
     }
 

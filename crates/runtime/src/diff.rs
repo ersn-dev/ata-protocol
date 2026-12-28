@@ -72,7 +72,7 @@ const PART: usize = 4;
 /// a generator is asked for then.
 const EXTRA: usize = 100;
 /// Folders in which changes do not count: Git's, ATA's, installed packages and caches.
-const IGNORED: [&str; 9] = [
+pub(crate) const IGNORED: [&str; 9] = [
     ".git",
     ".ata",
     ".venv",

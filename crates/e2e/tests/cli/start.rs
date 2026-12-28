@@ -1789,3 +1789,102 @@ fn workspace_without_tool_or_manifest_is_refused() {
         "{message}"
     );
 }
+
+/// Reads `stock.json` of the project folder when it gets it, and writes a report.
+const STOCK: &str = r#"import json, os, sys
+# Settings are never read from .env.local.
+stock = json.load(open("stock.json")) if os.path.exists("stock.json") else {}
+print(stock.get(sys.argv[1], 0))
+open("report.txt", "w").write("done\n")
+"#;
+
+const STOCK_PORT: &str = r#"from json import loads
+from pathlib import Path
+from sys import argv
+
+data = Path("stock.json")
+items = loads(data.read_text()) if data.is_file() else {}
+print(items.get(argv[1], 0))
+Path("report.txt").write_text("done\n")
+"#;
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_the_old_program_names_and_does_not_get_is_said_until_it_is_shared() {
+    let project = Project::new();
+    fs::remove_dir_all(project.path("src")).unwrap();
+    project.write("src/stock.py", STOCK);
+    // Not a copy of the old program, which the final check refuses.
+    project.write("port/stock.py", STOCK_PORT);
+    project.write("stock.json", "{\"apple\": 7}");
+    project.write("notes.txt", "nothing names this");
+    // Only written by the program; this one is left from running it by hand.
+    project.write("report.txt", "old");
+    project.write(".env.local", "KEY=1");
+    project.write("inputs.jsonl", "{\"args\":[\"apple\"]}\n");
+
+    let answer = project.ata(
+        &[
+            "start",
+            "--old",
+            "python3 src/stock.py",
+            "--new",
+            "python3 port/stock.py",
+            "--inputs",
+            "inputs.jsonl",
+        ],
+        0,
+    );
+    let warnings = answer["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{answer}");
+    let warning = warnings[0].as_str().unwrap();
+    assert!(warning.contains("do not get stock.json,"), "{warning}");
+    for other in ["notes.txt", "report.txt", ".env", "inputs.jsonl"] {
+        assert!(!warning.contains(other), "{warning}");
+    }
+
+    // The line stays, also when the check is done and the answer is kept.
+    for _ in 0..2 {
+        let gate = project.ata(&["--final"], 0);
+        assert_eq!(gate["end_state"], "done", "{gate}");
+        assert!(gate["not_shared"].as_str().unwrap().contains("stock.json"));
+    }
+    let status = project.ata(&[], 0);
+    assert_eq!(status["state"], "done", "{status}");
+    assert_eq!(status.get("next"), None, "{status}");
+    let line = status["not_shared"].as_str().unwrap();
+    assert!(line.contains("stock.json"), "{line}");
+    for args in [&[][..], &["--final"]] {
+        let output = project.command(args).output().unwrap();
+        let shown = String::from_utf8(output.stdout).unwrap();
+        assert!(shown.contains(line), "{shown}");
+    }
+
+    // The printed command, as a shell reads it.
+    let (_, printed) = warning.split_once("run: ").unwrap();
+    project.set_mode(DecisionMode::Skip);
+    let ata = ata_testkit::ata_bin();
+    let path = std::env::join_paths(
+        std::iter::once(ata.parent().unwrap().to_owned())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let mut shell = Command::new("sh");
+    shell
+        .args(["-c", &format!("{printed} --json")])
+        .current_dir(project.folder.path())
+        .env("PATH", path)
+        .env("ATA_AUTHORITY_DIR", project.config.path().join("authority"));
+    let answer = json_of(&mut shell, 0);
+    assert_eq!(answer["warnings"], json!([]), "{answer}");
+    assert_eq!(answer["folders"]["shared"], json!(["stock.json"]));
+
+    assert_eq!(project.ata(&["--final"], 0).get("not_shared"), None);
+    assert_eq!(project.ata(&[], 0).get("not_shared"), None);
+    // The data is used: a program that does not read it differs.
+    project.write(
+        "port/stock.py",
+        "print(0)\nopen(\"report.txt\", \"w\").write(\"done\\n\")\n",
+    );
+    project.ata(&["--final"], 1);
+}

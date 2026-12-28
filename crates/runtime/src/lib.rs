@@ -13,6 +13,7 @@
 //! - `start`: `ata start`, which connects two programs or a manifest and records the original.
 //! - `work`: working files in `.ata/work`, which are notes and no evidence.
 //! - `final_report`: grouped final-check report, coverage summary, and end-state classification.
+//! - `unshared`: files that the old program names and that neither program gets.
 //! - `status`: `ata` alone, how the migration stands and what to do next.
 //! - `inputs`: `ata inputs`, the recorded inputs that an agent may see.
 //! - `hidden`: `ata --show-hidden`, the hidden results of the last final check for a person.
@@ -87,6 +88,7 @@ mod snapshot;
 pub mod start;
 pub mod status;
 pub mod tool_log;
+mod unshared;
 pub mod work;
 mod workspace;
 

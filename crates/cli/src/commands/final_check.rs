@@ -46,6 +46,9 @@ pub(crate) fn write_final_report(
             Audience::Person => write_person_unit(out, unit, verbose)?,
         }
     }
+    if let Some(line) = &report.not_shared {
+        writeln!(out, "{}", printable(line))?;
+    }
     match &report.tool_use {
         Some(tool_use) => super::tool_use::show(out, tool_use, audience),
         None => Ok(()),
@@ -947,6 +950,7 @@ mod tests {
             units: vec![sample_unit(EndState::Done)],
             end_state: EndState::Done,
             tool_use: None,
+            not_shared: None,
         };
 
         let agent = render(&report, Audience::Agent, false);
@@ -1012,6 +1016,7 @@ mod tests {
             units: vec![unit],
             end_state: EndState::WaitingForDecision,
             tool_use: None,
+            not_shared: None,
         };
 
         for audience in [Audience::Person, Audience::Agent] {
@@ -1056,6 +1061,7 @@ mod tests {
             units: vec![unit],
             end_state: EndState::Done,
             tool_use: None,
+            not_shared: None,
         };
         let text = render(&report, Audience::Person, false);
         let at = |needle: &str| {
@@ -1109,6 +1115,7 @@ mod tests {
             units: vec![unit],
             end_state: EndState::Fix,
             tool_use: None,
+            not_shared: None,
         };
 
         for audience in [Audience::Person, Audience::Agent] {
@@ -1129,6 +1136,7 @@ mod tests {
             units: vec![sample_unit(EndState::Done)],
             end_state: EndState::Done,
             tool_use: None,
+            not_shared: None,
         };
         let text = render(&report, Audience::Person, true);
         assert!(text.contains("Technical details:"), "{text}");
@@ -1151,6 +1159,7 @@ mod tests {
             units: vec![unit],
             end_state: EndState::Done,
             tool_use: None,
+            not_shared: None,
         };
         let agent = render(&report, Audience::Agent, false);
         assert!(

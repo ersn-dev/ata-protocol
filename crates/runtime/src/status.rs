@@ -54,6 +54,8 @@ pub struct MigrationStatus {
     pub state: CheckState,
     /// The one next step, if there is one.
     pub next: Option<String>,
+    /// One line on files that the old program names and that no program gets.
+    pub not_shared: Option<String>,
 }
 
 /// Where a unit is on the way to a finished check.
@@ -217,6 +219,7 @@ impl Runtime {
             units,
             state,
             next,
+            not_shared: self.unshared_line(),
         })
     }
 
@@ -388,6 +391,9 @@ pub fn to_json(status: &ProjectStatus) -> Json {
     }
     if let Some(next) = &migration.next {
         value["next"] = json!(next);
+    }
+    if let Some(line) = &migration.not_shared {
+        value["not_shared"] = json!(line);
     }
     value
 }

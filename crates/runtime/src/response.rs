@@ -485,6 +485,9 @@ pub fn final_report(report: &FinalReport) -> Value {
     if let Some(tool_use) = &report.tool_use {
         value["tool_use"] = tool_log::to_json(tool_use);
     }
+    if let Some(line) = &report.not_shared {
+        value["not_shared"] = json!(line);
+    }
     value
 }
 
