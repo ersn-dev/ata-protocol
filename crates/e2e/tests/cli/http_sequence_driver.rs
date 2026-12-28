@@ -271,6 +271,7 @@ fn ata_diff_compares_an_http_service_with_the_recording() {
     assert_eq!(status["units"][0]["last_check"], Value::Null, "{status}");
 }
 
+#[cfg(unix)]
 #[test]
 fn http_service_example_runs_with_ata_cli() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
