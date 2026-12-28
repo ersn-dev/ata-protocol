@@ -132,8 +132,8 @@ fn given_inputs_wait_for_the_user_and_then_the_migration_goes_on() {
     for line in [
         "old program: python3 src/old.py\n",
         "new program: python3 port/new.py\n",
-        "files of the old program: src\n",
-        "files that both programs get: data\n",
+        "files of the old program: old = src\n",
+        "files that both programs get: s1 = data\n",
         "is the same as the files that are there now",
     ] {
         assert!(shown.contains(line), "{line} not in {shown}");
@@ -423,10 +423,15 @@ fn shown_for(edit: impl Fn(&mut Value)) -> String {
 fn files_that_stand_in_for_others_are_shown() {
     let shown = shown_for(|manifest| {
         manifest["sources"]["old"]["driver"]["slots"]["run_files"] =
-            json!({"src/old.py": "lib/x.py"});
+            json!({"src/old.py": {"shared_file": "x"}});
+        manifest["shared_files"]["x"] = json!("lib/x.py");
     });
-    let part = r#"sources.old.driver.slots.run_files: {"src/old.py":"lib/x.py"}"#;
-    assert!(shown.contains(part), "{shown}");
+    for part in [
+        r#"sources.old.driver.slots.run_files: {"src/old.py":{"shared_file":"x"}}"#,
+        "x = lib/x.py",
+    ] {
+        assert!(shown.contains(part), "{part} not in {shown}");
+    }
 }
 
 #[test]
