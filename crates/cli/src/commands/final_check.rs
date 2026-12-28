@@ -4,7 +4,7 @@ use std::io::{self, Write};
 
 use ata_runtime::final_report::{
     AcceptedGroup, DiffExample, DifferenceCause, DifferenceGroup, EndState, FinalReport,
-    FinalUnitReport,
+    FinalUnitReport, TypeOnlyField,
 };
 use ata_types::{
     api::{IsolationMethod, ToolOrigin},
@@ -19,6 +19,8 @@ use crate::output::{format_comparison_in_force, mode_name, printable, write_chec
 const DONE_LINE: &str = "Behavior check done. Do not run it again. Finish anything else the person asked for, then report.";
 const WAITING_LINE: &str =
     "Nothing left for the agent to fix; the person needs to decide waiting proposals.";
+/// How many fields checked by type only are named without `--verbose`.
+const MAX_TYPE_ONLY_PATHS: usize = 5;
 
 /// Who reads the rendered `ata --final` report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,6 +283,44 @@ fn count_label(total: u64, visible: u64, sealed: u64) -> String {
     }
 }
 
+/// A location in plain words, or a selector path, which must stay as it is.
+fn plain_place(location: &str, verbose: bool) -> String {
+    if location.contains(":$") {
+        printable(location).into_owned()
+    } else {
+        plain_text(location, verbose)
+    }
+}
+
+fn write_checked_by_type(
+    out: &mut impl Write,
+    fields: &[TypeOnlyField],
+    verbose: bool,
+) -> io::Result<()> {
+    // Rules of single scenarios can share a path.
+    let mut paths: Vec<&str> = fields.iter().map(|field| field.path.as_str()).collect();
+    paths.dedup();
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let shown = if verbose {
+        paths.len()
+    } else {
+        paths.len().min(MAX_TYPE_ONLY_PATHS)
+    };
+    write!(out, "Checked by type only, not by value: ")?;
+    for (index, path) in paths[..shown].iter().enumerate() {
+        if index > 0 {
+            write!(out, ", ")?;
+        }
+        write!(out, "{}", printable(path))?;
+    }
+    if shown < paths.len() {
+        write!(out, " and {} more", paths.len() - shown)?;
+    }
+    writeln!(out)
+}
+
 fn write_example(out: &mut impl Write, example: &DiffExample, verbose: bool) -> io::Result<()> {
     if verbose {
         writeln!(out, "      path: {}", printable(&example.path))?;
@@ -324,14 +364,14 @@ fn write_differences(
                 writeln!(
                     out,
                     "  {}: waiting for decision on {proposal} ({counts})",
-                    plain_text(location, verbose)
+                    plain_place(location, verbose)
                 )?;
             }
             DifferenceCause::Mismatch { location, kind } => {
                 writeln!(
                     out,
                     "  {}: {} ({counts})",
-                    plain_text(location, verbose),
+                    plain_place(location, verbose),
                     plain_text(kind, verbose)
                 )?;
             }
@@ -362,7 +402,7 @@ fn write_accepted_differences(
         write!(
             out,
             "  {}: {}, accepted by {who} ({counts})",
-            plain_text(&group.location, verbose),
+            plain_place(&group.location, verbose),
             plain_text(&group.category, verbose),
         )?;
         if verbose && let Some(rule_id) = &group.rule_id {
@@ -676,13 +716,16 @@ fn write_agent_unit(out: &mut impl Write, unit: &FinalUnitReport, verbose: bool)
         EndState::Done => {
             writeln!(out, "{DONE_LINE}")?;
             writeln!(out, "{}", unit.coverage.short_line)?;
+            write_checked_by_type(out, &unit.checked_by_type, verbose)?;
         }
         EndState::WaitingForDecision => {
             writeln!(out, "{WAITING_LINE}")?;
+            write_checked_by_type(out, &unit.checked_by_type, verbose)?;
             write_waiting_proposals(out, &gate.decisions, verbose)?;
         }
         EndState::Fix => {
             write_match_count(out, unit)?;
+            write_checked_by_type(out, &unit.checked_by_type, verbose)?;
             write_differences(out, &gate.event.unit, &unit.differences, verbose)?;
             write_failure_reasons(out, unit, verbose)?;
             write_waiting_proposals(out, &gate.decisions, verbose)?;
@@ -717,6 +760,7 @@ fn write_person_unit(
     }
 
     write_match_count(out, unit)?;
+    write_checked_by_type(out, &unit.checked_by_type, verbose)?;
     write_input_origins(out, unit)?;
     write_run_counts(out, unit)?;
     if !unit.pass_env.is_empty() {
@@ -912,6 +956,7 @@ mod tests {
                     }),
                 }),
             }],
+            checked_by_type: Vec::new(),
             suggest_ignore_stderr: false,
             coverage: CoverageSummary {
                 checked_inputs: 21,
@@ -941,6 +986,39 @@ mod tests {
                 !text.contains(banned),
                 "found banned {banned:?} in:\n{text}"
             );
+        }
+    }
+
+    #[test]
+    fn fields_checked_by_type_are_named_for_passing_and_failing_units() {
+        for end_state in [EndState::Done, EndState::Fix] {
+            let mut unit = sample_unit(end_state);
+            unit.checked_by_type = (0..7)
+                .map(|n| TypeOnlyField {
+                    path: format!("end:$.files{{\"db.json\"}}{{\"points{n}\"}}"),
+                    rule_id: format!("r{n}"),
+                    count: 1,
+                    visible_count: 1,
+                    sealed_count: 0,
+                })
+                .collect();
+            let report = FinalReport {
+                units: vec![unit],
+                end_state,
+                tool_use: None,
+                not_shared: None,
+            };
+            for audience in [Audience::Person, Audience::Agent] {
+                let short = render(&report, audience, false);
+                let line = short
+                    .lines()
+                    .find(|line| line.starts_with("Checked by type only, not by value: "))
+                    .unwrap_or_else(|| panic!("{short}"));
+                assert!(line.contains(r#"{"points4"} and 2 more"#), "{line}");
+                assert!(!line.contains("points5"), "{line}");
+                let long = render(&report, audience, true);
+                assert!(long.contains(r#"{"points6"}"#), "{long}");
+            }
         }
     }
 
