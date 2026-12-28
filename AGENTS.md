@@ -85,12 +85,10 @@ Refer to code by symbol (`Tool::original`, `wire::terminate`), not by line numbe
 `.reference/rust-anything`.
 
 Built-in, language-neutral drivers live in the `ata-drivers` crate (`crates/drivers/`) and run as
-host subcommands (`ata driver command`, `ata driver http-sequence`). The top-level `drivers/`
-directory holds bidirectional language drivers outside the workspace, not compiled into `ata` and
-vendored next to a manifest, such as the Python function driver and its reference codecs.
-`tools/` holds example and fixture manifests (`ata-tool.json`) and operation commands used by
-tests. The runtime accesses them through configuration and protocols, not as Cargo crates. These
-directories are not architectural layers.
+host subcommands (`ata driver command`, `ata driver http-sequence`). `examples/` holds working
+examples (`cli-quickstart`, `manifest-checker`, `http-service`). The runtime accesses manifests
+through configuration and protocols, not as Cargo crates. This directory is not an architectural
+layer.
 
 ## Checks (all green before any commit)
 

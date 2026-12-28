@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run the repository checks on any platform: `python scripts/check.py [full|core|cross]`.
 
-full   formatting, lint, the workspace tests, the Python suites, the Go modules, the JavaScript
-       conformance check and the spec and conformance indexes (default; what every commit must pass)
+full   formatting, lint, the workspace tests, the JavaScript conformance check and the spec
+       and conformance indexes (default; what every commit must pass)
 core   tests of the platform-independent crates and the JavaScript conformance check
 cross  lint for the other operating systems and architectures (`rustup target add` them first)
 """
@@ -14,7 +14,6 @@ import posixpath
 import re
 import subprocess
 import sys
-import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CORE_CRATES = ["ata-types", "ata-kernel"]
@@ -33,8 +32,6 @@ CROSS_TARGETS = [
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
 ]
-PYTHON_SUITES = ["drivers/python-function/tests", "tools/codec-isolation-tests"]
-GO_MODULES = ["tools/textkit-go/driver", "crates/testkit/fixtures/textkit-go-target"]
 
 
 def run(*argv):
@@ -56,34 +53,6 @@ def javascript_conformance():
     if not tests:
         sys.exit("conformance-js: no tests found")
     run("node", "--test", *(str(path.relative_to(ROOT)) for path in tests))
-
-
-def go_modules():
-    for module in GO_MODULES:
-        print(f"+ gofmt -l {module}", flush=True)
-        unformatted = subprocess.check_output(["gofmt", "-l", "."], cwd=ROOT / module, text=True)
-        if unformatted.strip():
-            sys.exit(f"check failed: gofmt {module}: {unformatted.split()}")
-        run("go", "-C", module, "vet", "./...")
-        run("go", "-C", module, "test", "./...")
-
-    build_module = "tools/textkit-go/build"
-    print(f"+ gofmt -l {build_module}", flush=True)
-    unformatted = subprocess.check_output(["gofmt", "-l", "."], cwd=ROOT / build_module, text=True)
-    if unformatted.strip():
-        sys.exit(f"check failed: gofmt {build_module}: {unformatted.split()}")
-    with tempfile.TemporaryDirectory() as tmp:
-        work = pathlib.Path(tmp) / "go.work"
-        uses = "".join(
-            f"\t{json.dumps((ROOT / module).as_posix())}\n"
-            for module in [build_module, *GO_MODULES]
-        )
-        work.write_text(f"go 1.22\n\nuse (\n{uses})\n", encoding="utf-8")
-        argv = ("go", "-C", build_module, "vet", "./...")
-        print("+", " ".join(argv), flush=True)
-        env = {**os.environ, "GOWORK": str(work), "GOTOOLCHAIN": "local", "GOFLAGS": ""}
-        if subprocess.run(argv, cwd=ROOT, env=env).returncode != 0:
-            sys.exit(f"check failed: {' '.join(argv)}")
 
 
 def spec_index():
@@ -166,9 +135,6 @@ def full():
     run("cargo", "fmt", "--all", "--check")
     run("cargo", "lint")
     run("cargo", "test", "--workspace", "--locked")
-    for suite in PYTHON_SUITES:
-        run(sys.executable, "-m", "unittest", "discover", "-s", suite, "-p", "test_*.py")
-    go_modules()
     javascript_conformance()
     spec_index()
     conformance_index()

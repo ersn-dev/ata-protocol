@@ -152,9 +152,7 @@ jobs:
             else
               # Earlier commits keep the checks of their time; some predate a consistent
               # Cargo.lock, so they build without `--locked`.
-              cargo fmt --all --check && cargo lint && cargo test --workspace \
-                && { [ ! -d drivers/python-function/tests ] \
-                  || python3 -m unittest discover -s drivers/python-function/tests -p 'test_*.py'; }
+              cargo fmt --all --check && cargo lint && cargo test --workspace
             fi || { echo "::error::$(git log -1 --format='%h %s')"; exit 1; }
             echo "$tree" >> "$passed"
           done
