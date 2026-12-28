@@ -280,10 +280,6 @@ impl TargetSide for FakeTarget {
         }
     }
 
-    fn files(&mut self, _unit: String) -> Result<Vec<String>, SideError> {
-        Ok(vec!["src/lib.rs".into()])
-    }
-
     fn revision(&mut self, _unit: String) -> Result<String, SideError> {
         Ok(self.revision.clone())
     }

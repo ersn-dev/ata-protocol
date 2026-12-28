@@ -79,78 +79,21 @@ fn agent_projection_reports_only_the_latest_authenticated_gate_outcome() {
 }
 
 #[test]
-fn agent_projection_keeps_visible_differences_without_raw_comparison_diagnostics() {
-    let mut h = Harness::new();
-    h.record();
-    let approved = h.propose_contract(&contract(1, status_rules(500))).unwrap();
-    h.approve(&approved);
-    h.set_target("rejected", 422, "target-2");
-    let user = h.kernel.compare(request()).unwrap();
-    assert!(!user.comparison.warnings.is_empty());
-    let agent = h.kernel.agent_compare(request()).unwrap();
-    assert!(agent.warnings.is_empty());
-    let point = agent.points.iter().find(|p| p.point == "rejected").unwrap();
-    assert_eq!(point.scenario_id, multi_id());
-    let diff = &point
-        .outcomes
-        .iter()
-        .find(|outcome| outcome.category == ata_types::contract::Category::MustChange)
-        .unwrap()
-        .differences[0];
-    assert_eq!(diff.path, "rejected:$.result.ok{\"status\"}");
-    assert_eq!(diff.expected.as_deref(), Some("500"));
-    assert_eq!(diff.actual.as_deref(), Some("422"));
-    let text = agent.to_json().to_string();
-    assert!(!text.contains(user.baseline_digest.as_deref().unwrap()));
-    assert!(!text.contains(user.contract_digest.as_deref().unwrap()));
-
-    *h.target_reply.borrow_mut() = TargetReply::Fail;
-    assert_eq!(
-        h.kernel.compare(request()).unwrap().comparison.failures[0].1,
-        "connection dropped"
-    );
-    let agent = h.kernel.agent_compare(request()).unwrap();
-    assert_eq!(
-        statuses(&agent, "rejected"),
-        ["missing", "missing", "missing"]
-    );
-    assert!(agent.failures.is_empty());
-
-    let unknown_scenario = digest("not a planned scenario");
-    *h.target_reply.borrow_mut() = TargetReply::WireRecord(PointObservation::new(
-        unknown_scenario.clone(),
-        "rejected".into(),
-        observation(422, "target-2"),
-    ));
-    let agent = h.kernel.agent_compare(request()).unwrap();
-    assert_eq!(
-        agent.unexpected[0].kind,
-        ata_types::compare::UnexpectedKind::Extra
-    );
-    assert!(!agent.complete());
-    assert!(!agent.to_json().to_string().contains(&unknown_scenario));
-}
-
-#[test]
 fn agent_projection_preserves_error_codes_without_disclosing_side_or_object_details() {
     let mut h = Harness::new();
     let baseline = h.record().recorded.remove(0).baseline_digest;
     for (prepare_fails, diagnostic) in [(true, "build failed"), (false, "driver crashed")] {
         h.prepare_fails.set(prepare_fails);
         *h.target_reply.borrow_mut() = TargetReply::Crash;
-        assert!(
-            h.kernel
-                .compare(request())
-                .unwrap_err()
-                .message
-                .contains(diagnostic)
-        );
-        let err = h.kernel.agent_compare(request()).unwrap_err();
+        let raw = h.kernel.compare(request()).unwrap_err();
+        assert!(raw.message.contains(diagnostic));
+        let err = ata_kernel::sanitize_agent_error(raw);
         assert_eq!(err.code, ErrorCode::SideFailure);
         assert!(!err.message.contains(diagnostic));
     }
     h.store.0.borrow_mut().objects.remove(&baseline);
-    let err = h.kernel.agent_compare(request()).unwrap_err();
+    let raw = h.kernel.compare(request()).unwrap_err();
+    let err = ata_kernel::sanitize_agent_error(raw);
     assert_eq!(err.code, ErrorCode::InvalidStateFile);
     assert!(!err.message.contains(&baseline));
 }
@@ -161,8 +104,8 @@ fn agent_kernel_api_works_with_waiting_proposals_sanitizes_errors_and_refuses_de
     let baseline = h.record().recorded.remove(0).baseline_digest;
     let id = h.propose_contract(&contract(1, json!({}))).unwrap();
 
-    // Even a Kernel constructed directly for the agent channel refuses user-only decide/recover.
-    let mut agent = Kernel::new_agent(
+    // Even a Kernel restricted to the agent channel refuses user-only decide/recover/set_mode.
+    let mut agent = Kernel::new(
         Box::new(FakeOriginal {
             revision: h.original_revision.clone(),
             values: h.original.clone(),
@@ -191,6 +134,7 @@ fn agent_kernel_api_works_with_waiting_proposals_sanitizes_errors_and_refuses_de
         Box::new(h.store.clone()),
         Box::new(|| AT.to_owned()),
     );
+    agent.restrict_to_agent();
 
     let reviewed = agent
         .proposal(ProposalRequest {
@@ -224,36 +168,42 @@ fn agent_kernel_api_works_with_waiting_proposals_sanitizes_errors_and_refuses_de
     );
 
     // A waiting proposal stops no work.
-    agent.agent_discover().unwrap();
-    agent.agent_record(RecordRequest { units: None }).unwrap();
-    assert!(agent.agent_gate(request()).unwrap().passed);
-    let summary = agent
-        .agent_propose_contract(ProposeContractRequest {
+    agent.discover().unwrap();
+    agent.record(RecordRequest { units: None }).unwrap();
+    assert!(ata_kernel::agent_gate_response(&agent.gate(request()).unwrap()).passed);
+    let proposed = agent
+        .propose_contract(ProposeContractRequest {
             unit: UNIT.into(),
             contract: contract(1, json!({})),
             reason: "a second proposal".into(),
         })
         .unwrap();
-    assert_eq!((summary.action, summary.mode), (Action::SetContract, None));
+    assert_eq!(
+        (
+            proposed.proposal.action,
+            proposed.decision.and_then(|d| d.mode)
+        ),
+        (Action::SetContract, None)
+    );
     let statuses = agent.agent_status(StatusRequest { unit: None }).unwrap();
     assert_eq!(statuses[0].decisions.undecided.len(), 2);
 
     // Approve via the user channel, then verify sanitized errors and redacted gate responses.
     h.approve(&id);
     h.prepare_fails.set(true);
-    let err = agent.agent_compare(request()).unwrap_err();
+    let err = ata_kernel::sanitize_agent_error(agent.compare(request()).unwrap_err());
     assert_eq!(err.code, ErrorCode::SideFailure);
     assert!(!err.message.contains("build failed"));
-    assert!(!agent.agent_gate(request()).unwrap().passed);
+    assert!(!ata_kernel::agent_gate_response(&agent.gate(request()).unwrap()).passed);
 
     h.prepare_fails.set(false);
     h.store.0.borrow_mut().objects.remove(&baseline);
-    let err = agent.agent_compare(request()).unwrap_err();
+    let err = ata_kernel::sanitize_agent_error(agent.compare(request()).unwrap_err());
     assert_eq!(err.code, ErrorCode::InvalidStateFile);
     assert!(!err.message.contains(&baseline));
 
     h.store.0.borrow_mut().locked = true;
-    let err = agent.agent_gate(request()).unwrap_err();
+    let err = ata_kernel::sanitize_agent_error(agent.gate(request()).unwrap_err());
     assert_eq!(err.code, ErrorCode::Locked);
     assert!(!err.message.contains("held"));
     h.store.0.borrow_mut().locked = false;

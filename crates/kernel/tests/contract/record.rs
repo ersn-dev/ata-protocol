@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
-use ata_types::independence::GateSummaryRequest;
 use ata_types::json::{
     canonical_json, digest, parse_strict,
     serde_json::{Value as Json, json},
@@ -308,7 +307,11 @@ fn an_unstable_input_is_refused_by_name_and_nothing_is_published() {
     // A first recording, a pool addition and a requested addition refuse it alike.
     let h = Calc::discovered(&[1, 2]);
     h.unstable.borrow_mut().insert(id(2));
-    let agent_record = |h: &Calc| h.agent_kernel().agent_record(RecordRequest { units: None });
+    let agent_record = |h: &Calc| {
+        h.agent_kernel()
+            .record(RecordRequest { units: None })
+            .map_err(ata_kernel::sanitize_recording_error)
+    };
     refused(agent_record(&h), &[UNIT, &id(2)]);
     assert_eq!(h.status().status, UnitStatus::Discovered);
 
@@ -534,7 +537,7 @@ fn a_changed_original_waits_for_the_user_without_stopping_the_work() {
     h.orig_out.borrow_mut().insert(id(2), 21);
 
     let mut agent = h.agent_kernel();
-    let mut response = agent.agent_record(RecordRequest { units: None }).unwrap();
+    let mut response = agent.record(RecordRequest { units: None }).unwrap();
     let pending = response.pending.remove(0);
     for needle in [
         "the original changed",
@@ -555,10 +558,10 @@ fn a_changed_original_waits_for_the_user_without_stopping_the_work() {
 
     // The recorded baseline stays in force and every command but the gate goes on.
     assert_eq!(last_entry(&h).baseline_digest, recorded);
-    assert!(agent.agent_compare(unit()).unwrap().no_mismatch());
-    agent.agent_discover().unwrap();
+    assert!(agent.compare(unit()).unwrap().comparison.no_mismatch());
+    agent.discover().unwrap();
     agent.agent_status(StatusRequest { unit: None }).unwrap();
-    assert!(!agent.agent_gate(unit()).unwrap().passed);
+    assert!(!ata_kernel::agent_gate_response(&agent.gate(unit()).unwrap()).passed);
     // New inputs must not take their results from the changed original.
     h.original_runs.borrow_mut().clear();
     refused(h.add(&[3]), &[UNIT, "restore it"]);
@@ -646,7 +649,7 @@ fn an_unrecorded_pool_input_makes_the_baseline_stale_until_it_is_added() {
     assert_eq!(status.reasons, [stale]);
     assert_eq!(h.gate().reasons, [stale]);
     refused(h.kernel().reproduce(UNIT.into(), None, None), &[stale]);
-    let agent = h.agent_kernel().agent_gate(unit()).unwrap();
+    let agent = ata_kernel::agent_gate_response(&h.agent_kernel().gate(unit()).unwrap());
     assert_eq!(agent.reasons, [stale]);
 
     let recorded = h.record().recorded.remove(0);
@@ -1280,7 +1283,8 @@ fn nothing_is_sealed_while_an_input_that_a_gate_showed_cannot_be_read() {
 fn an_agent_reads_only_the_number_of_recorded_inputs_in_a_refusal() {
     let agent_record = |h: &Calc| {
         h.agent_kernel()
-            .agent_record(RecordRequest { units: None })
+            .record(RecordRequest { units: None })
+            .map_err(ata_kernel::sanitize_recording_error)
             .unwrap_err()
     };
     let recorded = |h: &Calc, message: &str| {
@@ -1400,13 +1404,8 @@ fn identical_bytes_published_again_get_a_new_root() {
     // The bytes the gate bound are active again, but the publication is another one.
     let changed = "baseline changed since gate".to_owned();
     assert!(h.status().reasons.contains(&changed));
-    let summary = h
-        .kernel()
-        .gate_summary(GateSummaryRequest { unit: None })
-        .unwrap()
-        .units
-        .remove(0);
-    assert!(summary.components.unwrap().stale_reasons.contains(&changed));
+    let latest = h.kernel().latest_gate(unit()).unwrap().unwrap();
+    assert!(latest.stale_reasons.contains(&changed));
 
     // Neither revealed nor sealed scenarios nor the partition of the first root apply.
     assert!(
@@ -1450,7 +1449,7 @@ fn an_input_with_an_undecided_new_requirement_is_not_recorded_and_stops_only_its
     let contract = h.propose_contract(rules, &[5]).unwrap();
     // The undecided contract stops no other work.
     let mut agent = h.agent_kernel();
-    agent.agent_compare(unit()).unwrap();
+    agent.compare(unit()).unwrap();
     assert_eq!(h.add(&[2]).unwrap().added, 1);
     h.propose_removal(&[2]).unwrap();
     refused(h.add(&[3, 5]), &[&id(5), &contract]);

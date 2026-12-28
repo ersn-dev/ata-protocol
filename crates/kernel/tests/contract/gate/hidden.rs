@@ -292,8 +292,9 @@ fn hidden_secrecy_negative_controls_on_mismatch_missing_failure_and_unapplied() 
         let bundle = h.private_bundle(&gate.event);
         assert!(bundle.to_string().contains(secret_val));
         assert_zero_hidden_leak(&mut h, &baseline_digest, None, &gate, &[secret_val]);
-        // agent_gate returns safe generic hidden failure reason with zero hidden details.
-        let agent_gate_resp = h.kernel.agent_gate(request()).unwrap();
+        // agent_gate_response returns safe generic hidden failure reason with zero hidden details.
+        let agent_gate_resp =
+            ata_kernel::agent_gate_response(&h.agent_kernel().gate(request()).unwrap());
         assert!(!agent_gate_resp.passed);
         assert_eq!(agent_gate_resp.reasons, ["hidden verification failed"]);
         assert!(!format!("{agent_gate_resp:?}").contains(secret_val));
@@ -461,10 +462,9 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
                 .iter()
                 .any(|w| w.as_str().unwrap().contains("pong-wild"))
         );
-        // agent_compare also reports pong-wild in unapplied (matching visible arm only) and no warnings.
-        let agent_ver = h.kernel.agent_compare(request()).unwrap();
+        // Agent-restricted compare also reports pong-wild in unapplied (matching visible arm only).
+        let agent_ver = h.agent_kernel().compare(request()).unwrap().comparison;
         assert_eq!(agent_ver.unapplied, vec!["pong-wild"]);
-        assert!(agent_ver.warnings.is_empty());
         break;
     }
     assert!(saw_single_hidden);
@@ -499,6 +499,7 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
         rebound["binding"]["unit"] = json!("other-unit");
         variants.push(rebound);
 
+        let mut agent = h.agent_kernel();
         for record in variants {
             let text = canonical_json(&record).unwrap();
             h.store
@@ -507,7 +508,7 @@ fn hidden_redacts_non_id_run_errors_and_isolates_wildcard_rule_warnings_and_unap
                 .private
                 .insert(key.clone(), text.clone());
             assert_eq!(
-                h.kernel.agent_compare(request()).unwrap_err().code,
+                agent.compare(request()).unwrap_err().code,
                 ErrorCode::InvalidStateFile
             );
             let gate = h.gate_again();
@@ -528,7 +529,15 @@ fn hidden_partition_persists_across_gates_until_bound_inputs_change() {
     h.record();
     approve_policy(&mut h, 1, 1);
     // Before the first gate draws the partition, the agent sees no point at all.
-    assert!(h.kernel.agent_compare(request()).unwrap().points.is_empty());
+    let mut agent = h.agent_kernel();
+    assert!(
+        agent
+            .compare(request())
+            .unwrap()
+            .comparison
+            .points
+            .is_empty()
+    );
 
     let first = h.gate();
     assert!(first.event.passed, "{:?}", first.event.reasons);
@@ -560,7 +569,7 @@ fn hidden_partition_persists_across_gates_until_bound_inputs_change() {
             commitment
         );
         h.run_calls.borrow_mut().clear();
-        let report = h.kernel.agent_compare(request()).unwrap();
+        let report = agent.compare(request()).unwrap().comparison;
         // The target can print what it is given, so it never gets the hidden one here.
         let ran = h.run_calls.borrow().concat();
         assert!(!ran.is_empty() && !ran.contains(&held), "{ran:?}");
@@ -595,7 +604,14 @@ fn a_new_default_hidden_count_of_the_tool_moves_the_partition() {
 
     *h.default_policy.borrow_mut() = Some(tool_default(2));
     // No agent view until a gate has drawn for the new count.
-    assert!(h.kernel.agent_compare(request()).unwrap().points.is_empty());
+    assert!(
+        h.agent_kernel()
+            .compare(request())
+            .unwrap()
+            .comparison
+            .points
+            .is_empty()
+    );
     let second = h.gate_again();
     assert!(second.event.passed, "{:?}", second.event.reasons);
     let both = hidden_ids(&h.private_bundle(&second.event));

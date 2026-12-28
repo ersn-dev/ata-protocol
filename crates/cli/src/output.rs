@@ -131,7 +131,7 @@ pub(crate) fn write_review(out: &mut impl Write, reviewed: &ProposalResponse) ->
     Ok(())
 }
 
-pub(crate) fn describe_settings(settings: CompareSettings) -> String {
+fn describe_settings(settings: CompareSettings) -> String {
     if settings.is_exact() {
         "exact (key_order=true, messages=true, error_native=true)".into()
     } else {
@@ -182,7 +182,7 @@ pub(crate) fn format_comparison_in_force(
     }
 }
 
-pub(crate) fn write_policy_defaults(
+fn write_policy_defaults(
     out: &mut impl Write,
     prefix: &str,
     policy: &ToolPolicyDefaults,
@@ -342,7 +342,7 @@ pub(crate) fn canonical(value: Value) -> String {
     canonical_json(&value).expect("kernel responses contain valid JSON numbers")
 }
 
-pub(crate) fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Result<()> {
+fn show_proposal(out: &mut impl Write, proposal: &Proposal) -> io::Result<()> {
     writeln!(
         out,
         "Proposal {}: {} for {:?}",

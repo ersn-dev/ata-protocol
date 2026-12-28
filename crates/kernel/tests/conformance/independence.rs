@@ -7,12 +7,12 @@ use std::rc::Rc;
 
 use ata_kernel::Kernel;
 use ata_kernel::compare::BuiltinComparator;
-use ata_kernel::independence::{independence_facts, outputs_agreement};
+use ata_kernel::independence::independence_facts;
 use ata_types::api::*;
 use ata_types::compare::ComparisonSource;
 use ata_types::independence::{
-    GateSummaryRequest, IndependenceCheck, IndependenceCheckName, IndependenceFacts,
-    IndependenceStatus, is_no_original_invocation_kind,
+    IndependenceCheck, IndependenceCheckName, IndependenceFacts, IndependenceStatus,
+    is_no_original_invocation_kind,
 };
 use ata_types::json::serde_json::json;
 use ata_types::policy::POLICY_SCHEMA;
@@ -131,21 +131,7 @@ fn evidence_names(facts: &IndependenceFacts, name: IndependenceCheckName, parts:
 }
 
 #[test]
-fn outputs_agreement_and_kind_helper() {
-    let mut counts = BTreeMap::new();
-    counts.insert("match".into(), 3);
-    counts.insert("differs-as-allowed".into(), 1);
-    counts.insert("meets-new-expectation".into(), 2);
-    counts.insert("meets-requirement".into(), 1);
-    counts.insert("excluded".into(), 5);
-    counts.insert("mismatch".into(), 1);
-    counts.insert("missing".into(), 1);
-    counts.insert("not-run".into(), 2);
-    assert_eq!(outputs_agreement(&counts), (7, 9, 2));
-
-    let all_not_run = BTreeMap::from([("not-run".to_owned(), 1053)]);
-    assert_eq!(outputs_agreement(&all_not_run), (0, 0, 1053));
-
+fn no_original_invocation_kind_helper() {
     assert!(is_no_original_invocation_kind("no-original-invocation"));
     assert!(is_no_original_invocation_kind("x-no-original-invocation"));
     assert!(!is_no_original_invocation_kind("differential"));
@@ -470,10 +456,6 @@ impl TargetSide for FakeTarget {
         Ok(self.revision.borrow().clone())
     }
 
-    fn files(&mut self, _unit: String) -> Result<Vec<String>, SideError> {
-        Ok(vec!["src/lib.rs".into()])
-    }
-
     fn prepare(&mut self, _unit: String) -> Result<String, SideError> {
         Ok(self.revision.borrow().clone())
     }
@@ -630,7 +612,7 @@ fn queue_batch(maker: &Maker, inputs: &[(&str, i64)]) -> Vec<Scenario> {
 }
 
 #[test]
-fn gate_summary_no_gate_and_unknown_unit() {
+fn latest_gate_no_gate_and_unknown_unit() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
@@ -642,30 +624,22 @@ fn gate_summary_no_gate_and_unknown_unit() {
     );
 
     let err = kernel
-        .gate_summary(GateSummaryRequest {
-            unit: Some("missing".into()),
+        .latest_gate(UnitRequest {
+            unit: "missing".into(),
         })
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::UnknownUnit);
 
-    let resp = kernel
-        .gate_summary(GateSummaryRequest { unit: None })
-        .unwrap();
-    assert_eq!(resp.units.len(), 1);
-    let summary = &resp.units[0];
-    assert_eq!(summary.unit, UNIT);
-    assert_eq!(summary.gate_passed, None);
-    assert_eq!(summary.runs, 0);
-    assert_eq!(summary.forced_runs, 0);
-    assert!(summary.rerun_refused_at.is_empty());
-    assert_eq!(summary.outputs_matched, 0);
-    assert_eq!(summary.outputs_total, 0);
-    assert!(summary.independence.is_none());
-    assert!(summary.components.is_none());
+    assert!(
+        kernel
+            .latest_gate(UnitRequest { unit: UNIT.into() })
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
-fn gate_summary_temp_dir_and_staleness() {
+fn latest_gate_temp_dir_and_staleness() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
@@ -708,47 +682,42 @@ fn gate_summary_temp_dir_and_staleness() {
     assert_eq!(gate.copy_scan.status, "pass");
     assert!(gate.sealed_comparison.is_some());
 
-    let summary = kernel
-        .gate_summary(GateSummaryRequest {
-            unit: Some(UNIT.into()),
-        })
+    let latest = kernel
+        .latest_gate(UnitRequest { unit: UNIT.into() })
+        .unwrap()
         .unwrap();
-    let s = &summary.units[0];
-    assert_eq!(s.gate_passed, Some(true));
-    assert_eq!(s.runs, 1);
-    assert_eq!(s.forced_runs, 0);
-    assert_eq!(s.outputs_matched, 4);
-    assert_eq!(s.outputs_total, 4);
-    assert_all_held(s.independence.as_ref().unwrap());
-    let comp = s.components.as_ref().unwrap();
-    assert!(!comp.stale);
-    assert!(comp.stale_reasons.is_empty());
-    assert_eq!(comp.sealed.status, "pass");
-    assert_eq!(comp.sealed.batch_size, 1);
-    assert_eq!(comp.copy_scan.status, "pass");
-    assert_eq!(comp.comparison.source, ComparisonSource::Default);
-    assert!(!comp.comparison.has_contract_relaxations);
+    assert!(latest.response.event.passed);
+    assert_eq!(latest.response.runs, 1);
+    assert_eq!(latest.response.forced_runs, 0);
+    assert_eq!(latest.response.outputs_matched, 4);
+    assert_eq!(latest.response.outputs_total, 4);
+    assert_all_held(&latest.response.independence);
+    assert!(latest.stale_reasons.is_empty());
+    assert_eq!(latest.response.sealed.status, "pass");
+    assert_eq!(latest.response.sealed.batch_size, 1);
+    assert_eq!(latest.response.copy_scan.status, "pass");
+    assert_eq!(
+        latest.response.comparison_in_force.source,
+        ComparisonSource::Default
+    );
 
     // Mutate target revision -> stale
     *target_rev.borrow_mut() = "tgt-2".into();
-    let stale_summary = kernel
-        .gate_summary(GateSummaryRequest {
+    let stale_status = kernel
+        .status(StatusRequest {
             unit: Some(UNIT.into()),
         })
         .unwrap();
-    let st = &stale_summary.units[0];
-    let st_comp = st.components.as_ref().unwrap();
-    assert!(st_comp.stale);
     assert!(
-        st_comp
-            .stale_reasons
+        stale_status.units[0]
+            .reasons
             .iter()
             .any(|r| r.contains("target revision changed"))
     );
 }
 
 #[test]
-fn gate_summary_in_separate_env_without_original() {
+fn latest_gate_in_separate_env_without_original() {
     let store = MemoryStore::default();
     let orig_rev = Rc::new(RefCell::new("orig-1".into()));
     let target_rev = Rc::new(RefCell::new("tgt-1".into()));
@@ -795,14 +764,12 @@ fn gate_summary_in_separate_env_without_original() {
     assert_all_held(&gate.independence);
     assert_eq!(gate.execution_isolation.method, IsolationMethod::Separate);
 
-    let summary = sep_kernel
-        .gate_summary(GateSummaryRequest {
-            unit: Some(UNIT.into()),
-        })
+    let latest = sep_kernel
+        .latest_gate(UnitRequest { unit: UNIT.into() })
+        .unwrap()
         .unwrap();
-    let s = &summary.units[0];
-    assert_all_held(s.independence.as_ref().unwrap());
-    assert!(!s.components.as_ref().unwrap().stale);
+    assert_all_held(&latest.response.independence);
+    assert!(latest.stale_reasons.is_empty());
 }
 
 #[test]
@@ -1078,20 +1045,24 @@ fn confidence_obeys_hidden_publication_rules() {
     assert_eq!(gate.outputs_total, 3);
 
     kernel.restrict_to_agent();
-    let agent_summary = kernel
-        .gate_summary(GateSummaryRequest {
-            unit: Some(UNIT.into()),
-        })
+    let latest = kernel
+        .latest_gate(UnitRequest { unit: UNIT.into() })
+        .unwrap()
         .unwrap();
-    let serialized = ata_types::json::serde_json::to_string(&agent_summary).unwrap();
+    let agent_resp = ata_kernel::agent_gate_response(&latest.response);
+    let serialized = format!("{agent_resp:?}");
     for s in &scenarios {
         assert!(
             !serialized.contains(&s.scenario_id),
-            "gate summary must never expose scenario ids: {serialized}"
+            "agent gate response must never expose scenario ids: {serialized}"
         );
     }
-    let comp = agent_summary.units[0].components.as_ref().unwrap();
-    let hidden_arm = comp.arms.iter().find(|a| a.kind == "hidden").unwrap();
+    let hidden_arm = latest
+        .response
+        .arms
+        .iter()
+        .find(|a| a.kind == "hidden")
+        .unwrap();
     assert_eq!(hidden_arm.matched, 1);
     assert_eq!(hidden_arm.total, 1);
     assert_eq!(hidden_arm.status, "pass");
@@ -1159,16 +1130,13 @@ fn unpinned_tool_changes_no_check() {
         IndependenceStatus::Pass
     );
 
-    let summary = kernel
-        .gate_summary(GateSummaryRequest {
-            unit: Some(UNIT.into()),
-        })
+    let latest = kernel
+        .latest_gate(UnitRequest { unit: UNIT.into() })
+        .unwrap()
         .unwrap();
-    let s = &summary.units[0];
-    assert_eq!(s.independence.as_ref(), Some(&gate.independence));
-    let comp = s.components.as_ref().unwrap();
-    assert_eq!(comp.mode, Some(VerificationMode::Default));
-    assert_eq!(comp.tool.as_ref().map(|t| t.snapshotted), Some(false));
+    assert_eq!(latest.response.independence, gate.independence);
+    assert_eq!(latest.response.mode, VerificationMode::Default);
+    assert!(!latest.response.tool.snapshotted);
 }
 
 #[test]
@@ -1187,9 +1155,6 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
         }
         fn accepts_source(&self, source: &str) -> bool {
             self.inner.accepts_source(source)
-        }
-        fn files(&mut self, unit: String) -> Result<Vec<String>, SideError> {
-            self.inner.files(unit)
         }
         fn revision(&mut self, unit: String) -> Result<String, SideError> {
             self.inner.revision(unit)
@@ -1344,20 +1309,11 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
         ata_types::policy::CheckersSource::Tool
     );
     assert_eq!(*ran_checks.borrow(), vec!["fast".to_owned()]);
-    let def_summary = kernel
-        .gate_summary(GateSummaryRequest {
-            unit: Some(UNIT.into()),
-        })
+    let def_latest = kernel
+        .latest_gate(UnitRequest { unit: UNIT.into() })
+        .unwrap()
         .unwrap();
-    assert_eq!(
-        def_summary.units[0]
-            .components
-            .as_ref()
-            .unwrap()
-            .sealed
-            .batch_size,
-        2
-    );
+    assert_eq!(def_latest.response.sealed.batch_size, 2);
 
     // Strict mode: both checkers run, the minimum is strict_batch_size = 100.
     queue_batch(
@@ -1380,13 +1336,11 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
         *ran_checks.borrow(),
         vec!["fast".to_owned(), "slow".to_owned()]
     );
-    let strict_summary = kernel
-        .gate_summary(GateSummaryRequest {
-            unit: Some(UNIT.into()),
-        })
+    let strict_latest = kernel
+        .latest_gate(UnitRequest { unit: UNIT.into() })
+        .unwrap()
         .unwrap();
-    let sc = strict_summary.units[0].components.as_ref().unwrap();
-    assert_eq!(sc.mode, Some(VerificationMode::Strict));
-    assert_eq!(sc.sealed.batch_size, 3);
+    assert_eq!(strict_latest.response.mode, VerificationMode::Strict);
+    assert_eq!(strict_latest.response.sealed.batch_size, 3);
     assert_eq!(*maker.minimums.borrow(), [40, 100]);
 }

@@ -290,18 +290,15 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
         "{:?}",
         status_stale.units[0].reasons
     );
-    let summary_stale = kernel
-        .gate_summary(ata_types::independence::GateSummaryRequest { unit: None })
-        .unwrap();
-    let stale_components = summary_stale.units[0].components.as_ref().unwrap();
-    assert!(stale_components.stale);
+    let latest_stale = kernel.latest_gate(request()).unwrap().unwrap();
+    assert!(!latest_stale.stale_reasons.is_empty());
     assert!(
-        stale_components
+        latest_stale
             .stale_reasons
             .iter()
             .any(|r| r.contains("tool snapshot changed since gate")),
         "{:?}",
-        stale_components.stale_reasons
+        latest_stale.stale_reasons
     );
 
     let gate2 = kernel.gate(request()).unwrap();

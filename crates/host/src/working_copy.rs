@@ -287,7 +287,7 @@ fn join(path: &Path, inner: &Path) -> PathBuf {
 
 /// Where the link at `path` leads in the copy in `folder`: into the copy when the link of the
 /// source leads into a source, and to the same place as that link otherwise.
-pub fn link_target(folder: &Path, sources: &[Source], path: &Path) -> io::Result<PathBuf> {
+fn link_target(folder: &Path, sources: &[Source], path: &Path) -> io::Result<PathBuf> {
     let (own, inner) = source_of(sources, path).ok_or(io::ErrorKind::NotFound)?;
     let link = join(&own.from, inner);
     let target = match link.canonicalize() {

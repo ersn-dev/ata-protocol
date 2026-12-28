@@ -13,7 +13,6 @@ use ata_testkit::{INC_PROGRAM, install_test_tool};
 use ata_types::{
     api::{ApiError, DecideRequest, ErrorCode, ProposalRequest, ProposalResponse, SetModeRequest},
     decisions::DecisionMode,
-    independence::GateSummaryRequest,
     json::{
         canonical_json, parse_strict,
         serde_json::{Value, json},
@@ -174,18 +173,6 @@ impl Project {
         };
         let mut runtime = ata_runtime::open(self.folder.path().into(), config).unwrap();
         runtime.api().set_mode(SetModeRequest { mode }).unwrap();
-    }
-
-    pub(super) fn gate_summary(&self) -> Value {
-        let config = RuntimeConfig {
-            authority_dir: Some(self.config.path().join("authority")),
-            ..RuntimeConfig::default()
-        };
-        let mut runtime = ata_runtime::open(self.folder.path().into(), config).unwrap();
-        let summary = runtime
-            .gate_summary(GateSummaryRequest { unit: None })
-            .unwrap();
-        ata_types::json::serde_json::to_value(&summary).unwrap()
     }
 }
 
@@ -895,12 +882,6 @@ fn start_again_updating_new_side_takes_effect_immediately_and_stales_earlier_gat
         "{status}"
     );
 
-    let summary_stale = project.gate_summary();
-    assert_eq!(
-        summary_stale["units"][0]["components"]["stale"], true,
-        "{summary_stale}"
-    );
-
     // `ata diff` uses the new command and build immediately.
     let diff = project.ata(&["diff", "--extra", "0"], 0);
     assert_eq!(diff["same"], 3 + 30, "{diff}"); // the gate revealed 30
@@ -1030,11 +1011,6 @@ fn start_again_updating_old_side_or_shared_files_requires_decision_and_counts_ch
     let gate2 = project.ata(&["--final"], 0);
     assert_eq!(gate2["units"][0]["event"]["passed"], true, "{gate2}");
     assert_eq!(gate2["units"][0]["tool"]["replacement_count"], 2);
-    let summary2 = project.gate_summary();
-    assert_eq!(
-        summary2["units"][0]["components"]["tool"]["replacement_count"],
-        2
-    );
     let gate2_human = project.shown(&["--final", "--verbose"]);
     assert!(gate2_human.contains("2 time"), "{gate2_human}");
 

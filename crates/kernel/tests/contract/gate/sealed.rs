@@ -250,8 +250,9 @@ fn static_hidden_partition_is_never_redrawn_when_sealed_batch_is_revealed() {
     // Agent compare sees e10 (revealed) in visible arm and never sees e20 (already revealed now) before reveal.
     let mut agent = h.agent_kernel();
     let cmp = agent
-        .agent_compare(UnitRequest { unit: UNIT.into() })
-        .unwrap();
+        .compare(UnitRequest { unit: UNIT.into() })
+        .unwrap()
+        .comparison;
     assert!(
         cmp.points
             .iter()

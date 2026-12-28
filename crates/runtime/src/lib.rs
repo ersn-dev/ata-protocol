@@ -28,22 +28,19 @@ use std::{
 };
 
 use ata_host::{Tool, ToolSession, copy_scan};
-use ata_kernel::{Kernel, agent_gate_response, sanitize_agent_error, sanitize_recording_error};
+use ata_kernel::{Kernel, sanitize_agent_error, sanitize_recording_error};
 use ata_types::{
     api::{
-        AddInputsRequest, AddInputsResponse, AgentAddedInputs, AgentGateResponse, AgentInputs,
-        AgentKernelApi, AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError,
-        DiscoverResponse, ErrorCode, GateEnvironment, GateResponse, KernelApi, ProposalRequest,
-        ProposalResponse, ProposeContractRequest, ProposeRemovalRequest, ProposeResponse,
-        RecordRequest, RecordResponse, ReproduceResponse, SetModeRequest, StatusRequest,
-        UnitRequest, UserDecisionApi,
+        AddInputsRequest, AddInputsResponse, AgentInputs, AgentKernelApi, AgentUnitState, ApiError,
+        DiscoverResponse, ErrorCode, KernelApi, ProposalRequest, ProposalResponse,
+        ProposeContractRequest, ProposeRemovalRequest, ProposeResponse, RecordRequest,
+        RecordResponse, ReproduceResponse, SetModeRequest, StatusRequest, UnitRequest,
+        UserDecisionApi,
     },
-    compare::CompareReport,
     contract::{CompareSettings, Rule},
     decisions::{DecisionMode, UndecidedProposal},
-    independence::{GateSummaryRequest, GateSummaryResponse},
-    policy::{ToolCheckerSpec, ToolPolicyDefaults, VerificationMode},
-    sides::{ComponentIdentity, SideError},
+    policy::{ToolCheckerSpec, ToolPolicyDefaults},
+    sides::SideError,
     state::{Event, Session, Store},
 };
 
@@ -317,19 +314,6 @@ impl Runtime {
         self.kernel.propose_contract(request)
     }
 
-    /// Compute the latest gate summary for one unit or the full session.
-    pub fn gate_summary(
-        &mut self,
-        request: GateSummaryRequest,
-    ) -> Result<GateSummaryResponse, ApiError> {
-        self.kernel.gate_summary(request)
-    }
-
-    /// Declared checker component identities available on the bound target.
-    pub fn checkers(&self) -> Result<Vec<ComponentIdentity>, ApiError> {
-        self.kernel.checkers()
-    }
-
     /// Reproduce a unit's baseline on the original side, precompute copy-scan fingerprints over
     /// the manifest's `original_files`, and append a signed `reproduce` event.
     pub fn reproduce(&mut self, unit: String) -> Result<ReproduceResponse, ApiError> {
@@ -341,21 +325,6 @@ impl Runtime {
             None => (None, None),
         };
         self.kernel.reproduce(unit, digest, object)
-    }
-
-    /// Run the verification gate with default local temp-dir isolation and copy scan.
-    pub fn gate(&mut self, unit: String) -> Result<GateResponse, ApiError> {
-        self.gate_with_env(unit, GateEnvironment::Local)
-    }
-
-    /// Run the verification gate with explicit environment isolation (`local` temp-dir staging or
-    /// `separate` without original sources) using the default verification mode.
-    pub fn gate_with_env(
-        &mut self,
-        unit: String,
-        env: GateEnvironment,
-    ) -> Result<GateResponse, ApiError> {
-        self.gate_with_env_and_mode(unit, env, VerificationMode::Default)
     }
 
     /// The persistent configuration used to construct this runtime.
@@ -450,75 +419,8 @@ impl AgentRuntime {
 }
 
 impl AgentKernelApi for AgentRuntime {
-    fn agent_discover(&mut self) -> Result<DiscoverResponse, ApiError> {
-        self.runtime.discover().map_err(sanitize_agent_error)
-    }
-
-    fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError> {
-        let response = self
-            .runtime
-            .record(request)
-            .map_err(sanitize_recording_error)?;
-        Ok(response.into())
-    }
-
-    fn agent_add_inputs(
-        &mut self,
-        request: AddInputsRequest,
-    ) -> Result<Vec<AgentAddedInputs>, ApiError> {
-        let response = self
-            .runtime
-            .add_inputs(request)
-            .map_err(sanitize_recording_error)?;
-        Ok(response
-            .units
-            .into_iter()
-            .map(|entry| AgentAddedInputs {
-                unit: entry.unit,
-                added: entry.added,
-                known: entry.known,
-            })
-            .collect())
-    }
-
-    fn agent_propose_removal(
-        &mut self,
-        request: ProposeRemovalRequest,
-    ) -> Result<AgentProposalSummary, ApiError> {
-        let response = self
-            .runtime
-            .propose_removal(request)
-            .map_err(sanitize_recording_error)?;
-        Ok(response.into())
-    }
-
-    fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
-        // Kernel-side hidden-scenario redaction stays inside `Kernel::agent_compare`.
-        self.runtime.kernel.agent_compare(request)
-    }
-
     fn agent_inputs(&mut self, request: UnitRequest) -> Result<AgentInputs, ApiError> {
         self.runtime.kernel.agent_inputs(request)
-    }
-
-    fn agent_propose_contract(
-        &mut self,
-        request: ProposeContractRequest,
-    ) -> Result<AgentProposalSummary, ApiError> {
-        let response = self
-            .runtime
-            .propose_contract(request)
-            .map_err(sanitize_agent_error)?;
-        Ok(response.into())
-    }
-
-    fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {
-        self.runtime.begin_check();
-        let gate = self
-            .runtime
-            .gate(request.unit)
-            .map_err(sanitize_agent_error)?;
-        Ok(agent_gate_response(&gate))
     }
 
     fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {

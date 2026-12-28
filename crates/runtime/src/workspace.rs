@@ -102,17 +102,6 @@ fn resolve_workspace(root: &Path, workspace: &str) -> Result<PathBuf, String> {
 }
 
 impl Runtime {
-    /// Run the verification gate with explicit environment isolation and verification mode
-    /// (`default` or `strict`).
-    pub fn gate_with_env_and_mode(
-        &mut self,
-        unit: String,
-        env: GateEnvironment,
-        mode: VerificationMode,
-    ) -> Result<GateResponse, ApiError> {
-        self.gate_with_options(unit, env, mode, false)
-    }
-
     /// Run the verification gate with explicit environment isolation, verification mode, and
     /// optional forced rerun (`--again`), reusing the latest unchanged trusted gate before
     /// staging a workspace or running copy-scan preparation.

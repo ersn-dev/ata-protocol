@@ -7,18 +7,14 @@ use ata_types::api::{
     ApiError, ErrorCode, ExecutionIsolation, GateResponse, IsolationMethod, ToolProvenance,
 };
 use ata_types::compare::{CompareReport, ComparisonInForce, ComparisonSource};
-use ata_types::contract::{Category, CompareSettings};
+use ata_types::contract::CompareSettings;
 use ata_types::decisions::{AcceptedBy, Decisions};
 use ata_types::independence::{
-    ArmAgreement, CheckerKindSummary, ComparisonSummary, CopyScanSummary, GateComponents,
-    GateSummaryRequest, GateSummaryResponse, IndependenceCheck, IndependenceCheckName,
-    IndependenceFacts, IndependenceStatus, InputOrigins, SealedSummary, UnitGateSummary,
+    ArmAgreement, CheckerKindSummary, CopyScanSummary, IndependenceCheck, IndependenceCheckName,
+    IndependenceFacts, IndependenceStatus, InputOrigins, SealedSummary,
     is_no_original_invocation_kind,
 };
-use ata_types::json::{
-    parse_strict,
-    serde_json::{self, Value as Json},
-};
+use ata_types::json::serde_json::{self, Value as Json};
 use ata_types::policy::{DefaultsProvenance, VerificationMode};
 use ata_types::scenario::Outcome as ResultOutcome;
 use ata_types::sides::{DiscoveredUnit, MadeFrom, SideError};
@@ -33,7 +29,7 @@ const SEPARATE_ORIGINAL_PRESENT_PREFIX: &str =
 
 /// Compute `(matched, evaluated, not_run)` behavioral output agreement from outcome status
 /// counts, excluding `excluded` outcomes and separating `not-run` from the denominator.
-pub fn outputs_agreement(counts: &BTreeMap<String, u64>) -> (u64, u64, u64) {
+pub(crate) fn outputs_agreement(counts: &BTreeMap<String, u64>) -> (u64, u64, u64) {
     let matched = counts.get("match").copied().unwrap_or(0)
         + counts.get("differs-as-allowed").copied().unwrap_or(0)
         + counts.get("meets-new-expectation").copied().unwrap_or(0)
@@ -654,165 +650,6 @@ pub(crate) fn compute_input_origins(
 }
 
 impl Kernel {
-    /// Read-only summary of the latest trusted gate and its concrete evidence layers.
-    pub fn gate_summary(
-        &mut self,
-        request: GateSummaryRequest,
-    ) -> Result<GateSummaryResponse, ApiError> {
-        let ctx = self.open()?;
-        let units = match request.unit {
-            Some(id) => vec![ctx.unit(&id)?],
-            None => ctx.units(false),
-        };
-        let mut summaries = Vec::with_capacity(units.len());
-        for discovered in units {
-            let summary = self.unit_gate_summary(&ctx, &discovered)?;
-            summaries.push(summary);
-        }
-        Ok(GateSummaryResponse { units: summaries })
-    }
-
-    fn unit_gate_summary(
-        &mut self,
-        ctx: &Context,
-        discovered: &DiscoveredUnit,
-    ) -> Result<UnitGateSummary, ApiError> {
-        let unit = discovered.id.as_str();
-        let runs = ctx.ledger.gate_runs(unit);
-        let forced_runs = ctx.ledger.forced_gate_runs(unit);
-        let rerun_refused_at = ctx.ledger.rerun_refused(unit).to_vec();
-        let Some((seq, gate)) = ctx.ledger.gate(unit) else {
-            return Ok(UnitGateSummary {
-                unit: discovered.id.clone(),
-                gate_passed: None,
-                runs,
-                forced_runs,
-                rerun_refused_at,
-                outputs_matched: 0,
-                outputs_total: 0,
-                outputs_not_run: 0,
-                independence: None,
-                components: None,
-            });
-        };
-        let Some(report_digest) = gate.report_digest.as_deref() else {
-            return Err(crate::invalid("gate event does not address its report"));
-        };
-        let report_text = ctx.object(report_digest)?;
-        let report_json = parse_strict(&report_text)
-            .map_err(|err| crate::invalid(format!("invalid gate report {report_digest}: {err}")))?;
-
-        let mut layers = gate_layers_from_report(&report_json, gate.passed);
-        if self.agent_channel {
-            let sealed = &mut layers.sealed;
-            redact_facts(&mut layers.independence, sealed.reason.as_deref());
-            if let Some(reason) = &mut sealed.reason {
-                *reason = agent_reason(reason);
-            }
-            // The counts of a batch that did not run could help to guess it.
-            if sealed.status == "unavailable" {
-                sealed.batches.clear();
-            }
-        }
-        let (outputs_matched, outputs_total, outputs_not_run) = outputs_agreement(&gate.counts);
-
-        let (settings, source, has_contract_relaxations) = match gate.contract_digest.as_deref() {
-            Some(digest) => match ctx.contract_object(digest) {
-                Ok(contract) => {
-                    let has_relax = contract
-                        .rules
-                        .iter()
-                        .any(|r| matches!(r.category, Category::MayDiffer | Category::Excluded));
-                    (contract.compare, ComparisonSource::Contract, has_relax)
-                }
-                Err(_) => (
-                    CompareSettings::default(),
-                    ComparisonSource::Contract,
-                    false,
-                ),
-            },
-            None => {
-                let has_tool_relax = !self
-                    .target
-                    .default_may_differ(&discovered.source)
-                    .is_empty();
-                match self.target.default_compare(&discovered.source) {
-                    Some(settings) => (settings, ComparisonSource::Tool, has_tool_relax),
-                    None => (
-                        CompareSettings::default(),
-                        ComparisonSource::Default,
-                        has_tool_relax,
-                    ),
-                }
-            }
-        };
-        let errors_checked_by_kind_only =
-            count_report_errors_checked_by_kind_only(&report_json, ctx, gate, settings);
-        let comparison = ComparisonSummary {
-            key_order: settings.key_order,
-            messages: settings.messages,
-            error_native: settings.error_native,
-            source,
-            has_contract_relaxations,
-            errors_checked_by_kind_only,
-        };
-
-        let stale_reasons = self.gate_staleness_reasons(
-            ctx,
-            discovered,
-            seq,
-            gate,
-            layers.execution_isolation.method,
-        );
-        let stale = !stale_reasons.is_empty();
-
-        let mode: Option<VerificationMode> = report_json
-            .get("mode")
-            .and_then(|v| serde_json::from_value(v.clone()).ok());
-        let defaults: Option<DefaultsProvenance> = report_json
-            .get("defaults")
-            .and_then(|v| serde_json::from_value(v.clone()).ok());
-        let tool: Option<ToolProvenance> = report_json
-            .get("tool")
-            .and_then(|v| serde_json::from_value(v.clone()).ok());
-
-        let mut decisions: Option<Decisions> = report_json
-            .get("decisions")
-            .and_then(|v| v.to_string().parse().ok());
-        if self.agent_channel
-            && let Some(decisions) = &mut decisions
-            && decisions.differences.is_some()
-        {
-            decisions.differences = Some(published_differences(&report_json));
-        }
-
-        Ok(UnitGateSummary {
-            unit: discovered.id.clone(),
-            gate_passed: Some(gate.passed),
-            runs,
-            forced_runs,
-            rerun_refused_at,
-            outputs_matched,
-            outputs_total,
-            outputs_not_run,
-            independence: Some(layers.independence),
-            components: Some(GateComponents {
-                arms: layers.arms,
-                sealed: layers.sealed,
-                execution_isolation: layers.execution_isolation,
-                copy_scan: layers.copy_scan,
-                checkers: layers.checkers,
-                comparison,
-                stale,
-                stale_reasons,
-                mode,
-                defaults,
-                tool,
-                decisions,
-            }),
-        })
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn cached_gate_response(
         &self,
@@ -1099,5 +936,26 @@ impl Kernel {
             reasons.push("verification context changed since gate".into());
         }
         reasons
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outputs_agreement_excludes_excluded_and_separates_not_run() {
+        let mut counts = BTreeMap::new();
+        counts.insert("match".into(), 5);
+        counts.insert("differs-as-allowed".into(), 2);
+        counts.insert("mismatch".into(), 1);
+        counts.insert("missing".into(), 1);
+        counts.insert("excluded".into(), 4);
+        counts.insert("not-run".into(), 2);
+        assert_eq!(outputs_agreement(&counts), (7, 9, 2));
+
+        let mut all_not_run = BTreeMap::new();
+        all_not_run.insert("not-run".into(), 1053);
+        assert_eq!(outputs_agreement(&all_not_run), (0, 0, 1053));
     }
 }

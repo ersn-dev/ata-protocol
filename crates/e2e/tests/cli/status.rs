@@ -440,16 +440,16 @@ fn the_checkers_of_the_target_are_listed_as_a_policy_names_them() {
     project.write(manifest, &checked.to_string());
     let mut runtime = Runtime::replace_snapshot(project.folder.path().into(), project.config())
         .map(|_| ata_runtime::open(project.folder.path().into(), project.config()).unwrap());
-    let known = runtime.as_mut().unwrap().checkers().unwrap();
+    let known = runtime.as_mut().unwrap().default_checkers().unwrap();
     assert_eq!(known.len(), 1);
 
     let answer = status(&project);
     assert_eq!(
         answer["checkers"],
-        json!([{"name": "lint", "version": "1.2.0", "digest": known[0].digest}]),
+        json!([{"name": "lint", "version": "1.2.0", "digest": known[0].identity.digest}]),
         "{answer}"
     );
-    let line = format!("  lint  version 1.2.0  {}\n", known[0].digest);
+    let line = format!("  lint  version 1.2.0  {}\n", known[0].identity.digest);
     let shown = text(&project);
     assert!(shown.contains(&line), "{shown}");
 }

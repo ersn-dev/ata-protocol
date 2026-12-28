@@ -1,15 +1,10 @@
 //! Agent channel: the `AgentKernelApi` projection, and redaction of hidden
 //! data from agent-facing responses and errors.
 
-use std::collections::BTreeSet;
-
 use ata_types::api::{
-    AddInputsRequest, AgentAddedInputs, AgentGateResponse, AgentInputs, AgentKernelApi,
-    AgentProposalSummary, AgentRecordResponse, AgentUnitState, ApiError, DiscoverResponse,
-    ErrorCode, GateOptions, GateResponse, KernelApi, ProposeContractRequest, ProposeRemovalRequest,
-    RecordRequest, StatusRequest, UnitRequest, UnitStatus,
+    AgentGateResponse, AgentInputs, AgentKernelApi, AgentUnitState, ApiError, ErrorCode,
+    GateResponse, StatusRequest, UnitRequest, UnitStatus,
 };
-use ata_types::compare::CompareReport;
 use ata_types::scenario::is_name;
 use ata_types::sides::DiscoveredUnit;
 
@@ -27,16 +22,6 @@ impl Kernel {
     /// Bind this kernel client to the agent channel for subsequent requests.
     pub fn restrict_to_agent(&mut self) {
         self.agent_channel = true;
-    }
-
-    /// Run the verification gate on the agent channel with explicit gate options.
-    pub fn agent_gate_with_options(
-        &mut self,
-        unit: String,
-        options: GateOptions,
-    ) -> Result<AgentGateResponse, ApiError> {
-        self.as_agent(|k| k.gate_with_options(unit, options))
-            .map(|g| agent_gate_response(&g))
     }
 
     fn on_agent_channel<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -83,87 +68,9 @@ impl Kernel {
             source: unit.source,
         })
     }
-
-    fn agent_compare_in(
-        &mut self,
-        ctx: &Context,
-        unit: &DiscoveredUnit,
-    ) -> Result<CompareReport, ApiError> {
-        let ((), mut report, _, _) = self
-            .compare_in(ctx, unit, true, |_, _, _| ())
-            .map_err(sanitize_agent_error)?;
-        report.failures.clear();
-        report.warnings.clear();
-        if !report.unexpected.is_empty() {
-            // Unexpected locations are received identifiers, not necessarily in the plan.
-            let mut visible = BTreeSet::new();
-            for point in &report.points {
-                visible.insert((point.scenario_id.as_str(), None));
-                visible.insert((point.scenario_id.as_str(), Some(point.point.as_str())));
-            }
-            for entry in &mut report.unexpected {
-                let scenario = entry.scenario_id.as_str();
-                if !visible.contains(&(scenario, entry.point.as_deref())) {
-                    if !visible.contains(&(scenario, None)) {
-                        entry.scenario_id.clear();
-                    }
-                    entry.point = None;
-                }
-            }
-        }
-        Ok(report)
-    }
 }
 
 impl AgentKernelApi for Kernel {
-    fn agent_discover(&mut self) -> Result<DiscoverResponse, ApiError> {
-        self.as_agent(Kernel::discover)
-    }
-
-    fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError> {
-        let response = self
-            .on_agent_channel(|kernel| kernel.record(request))
-            .map_err(sanitize_recording_error)?;
-        Ok(response.into())
-    }
-
-    fn agent_add_inputs(
-        &mut self,
-        request: AddInputsRequest,
-    ) -> Result<Vec<AgentAddedInputs>, ApiError> {
-        let response = self
-            .on_agent_channel(|kernel| kernel.add_inputs(request))
-            .map_err(sanitize_recording_error)?;
-        Ok(response
-            .units
-            .into_iter()
-            .map(|entry| AgentAddedInputs {
-                unit: entry.unit,
-                added: entry.added,
-                known: entry.known,
-            })
-            .collect())
-    }
-
-    fn agent_propose_removal(
-        &mut self,
-        request: ProposeRemovalRequest,
-    ) -> Result<AgentProposalSummary, ApiError> {
-        let response = self
-            .on_agent_channel(|kernel| kernel.propose_removal(request))
-            .map_err(sanitize_recording_error)?;
-        Ok(response.into())
-    }
-
-    fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError> {
-        self.as_agent(|kernel| {
-            let ctx = kernel.open()?;
-            let discovered = ctx.unit(&request.unit)?;
-            kernel.require_supported(&ctx.session, &discovered)?;
-            kernel.agent_compare_in(&ctx, &discovered)
-        })
-    }
-
     fn agent_inputs(&mut self, request: UnitRequest) -> Result<AgentInputs, ApiError> {
         self.as_agent(|kernel| {
             let ctx = kernel.open()?;
@@ -193,19 +100,6 @@ impl AgentKernelApi for Kernel {
                 undrawn: matches!(hidden, AgentHidden::Unpartitioned),
             })
         })
-    }
-
-    fn agent_propose_contract(
-        &mut self,
-        request: ProposeContractRequest,
-    ) -> Result<AgentProposalSummary, ApiError> {
-        let response = self.as_agent(|kernel| kernel.propose_contract(request))?;
-        Ok(response.into())
-    }
-
-    fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError> {
-        let gate = self.as_agent(|kernel| kernel.gate(request))?;
-        Ok(agent_gate_response(&gate))
     }
 
     fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError> {

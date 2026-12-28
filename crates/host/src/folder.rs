@@ -198,7 +198,7 @@ impl ProjectFile {
     }
 
     /// The path from the project folder of the entry at `path`.
-    pub fn name_of(&self, path: &str) -> String {
+    pub(crate) fn name_of(&self, path: &str) -> String {
         joined(&self.name, path)
     }
 }

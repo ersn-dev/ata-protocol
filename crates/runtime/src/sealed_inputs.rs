@@ -27,13 +27,13 @@ use ata_types::{
 pub const DEFAULT_CHECK_BUDGET: Duration = Duration::from_secs(30);
 
 /// The most inputs in one batch, unless the minimum is higher.
-pub const DEFAULT_MAXIMUM: usize = 200;
+const DEFAULT_MAXIMUM: usize = 200;
 
 /// When to stop making one batch, even below the minimum.
-pub const DEFAULT_HARD_STOP: Duration = Duration::from_secs(5 * 60);
+const DEFAULT_HARD_STOP: Duration = Duration::from_secs(5 * 60);
 
 /// The most candidates to try for each input a batch needs.
-pub const DEFAULT_CANDIDATES_PER_INPUT: usize = 10;
+const DEFAULT_CANDIDATES_PER_INPUT: usize = 10;
 
 /// The most candidates in one round.
 const ROUND: usize = 20;

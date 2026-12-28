@@ -10,10 +10,11 @@ use ata_host::MANIFEST_FILE;
 use ata_runtime::{InitOptions, Runtime, RuntimeConfig, ToolSource, open_agent};
 use ata_types::{
     api::{
-        AgentKernelApi as _, DecideRequest, ErrorCode, ProposalRequest, ProposeContractRequest,
+        DecideRequest, ErrorCode, GateEnvironment, ProposalRequest, ProposeContractRequest,
         RecordRequest, StatusRequest, UnitStatus,
     },
     json::{canonical_json, digest, parse_strict, serde_json::json},
+    policy::VerificationMode,
     scenario::Scenario,
     sides::TargetSide as _,
 };
@@ -168,16 +169,6 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
 
     let mut runtime = fixture.init(Some(TARGET)).unwrap();
     runtime.api().discover().unwrap();
-    let mut paths = runtime.api().files(unit("textkit")).unwrap().files;
-    paths.sort();
-    assert_eq!(
-        paths,
-        [
-            "python/textkit_rs/__init__.py".into(),
-            format!("python/textkit_rs/{}", native[0]),
-            "python/textkit_rs/helpers/value.py".into(),
-        ]
-    );
 
     let mut target = fixture.target();
     let initial = target.prepare("textkit".into()).unwrap();
@@ -224,8 +215,7 @@ fn textkit_prepare_binds_package_files_and_refuses_ambiguous_native() {
     }
 
     fs::write(package.join(&native[1]), []).unwrap();
-    let err = runtime.api().files(unit("textkit")).unwrap_err();
-    assert_eq!(err.code, ErrorCode::SideFailure);
+    let err = target.revision("textkit".into()).unwrap_err();
     for expected in ["ambiguous_native", &native[0], &native[1]] {
         assert!(err.message.contains(expected), "{}", err.message);
     }
@@ -308,15 +298,16 @@ fn open_agent_works_while_a_proposal_waits_and_refuses_decisions() {
     drop(runtime);
 
     let mut agent = open_agent(fixture.root.clone(), fixture.config()).unwrap();
-    agent.agent_discover().unwrap();
-    agent
-        .agent_record(RecordRequest {
-            units: Some(vec!["textkit".into()]),
-        })
+    let report = agent
+        .final_check(
+            vec!["textkit".into()],
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            false,
+        )
         .unwrap();
-    let gate = agent.agent_gate(unit("textkit")).unwrap();
     // The gate ran under the rules in force and lists what waits.
-    assert_eq!(gate.decisions.undecided.len(), 1);
+    assert_eq!(report.units[0].gate.decisions.undecided.len(), 1);
 }
 
 #[test]

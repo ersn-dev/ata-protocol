@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use ata_kernel::GateCacheOutcome;
 use ata_types::api::*;
 use ata_types::decisions::{AcceptedBy, DecisionMode};
-use ata_types::independence::GateSummaryRequest;
 use ata_types::json::serde_json::json;
 use ata_types::sealed::BaselineKind;
 use ata_types::state::Event;
@@ -162,13 +161,9 @@ fn again_as_user_under_ask_forces_a_new_run_and_records_forced_flag() {
     assert_eq!(forced.forced_runs, 1);
     assert_eq!(h.report_json(&forced.event)["forced"], json!(true));
 
-    let summary = user
-        .gate_summary(GateSummaryRequest {
-            unit: Some(UNIT.into()),
-        })
-        .unwrap();
-    assert_eq!(summary.units[0].runs, 2);
-    assert_eq!(summary.units[0].forced_runs, 1);
+    let latest = user.latest_gate(unit()).unwrap().unwrap();
+    assert_eq!(latest.response.runs, 2);
+    assert_eq!(latest.response.forced_runs, 1);
 }
 
 #[test]
@@ -178,15 +173,17 @@ fn again_as_agent_under_ask_is_refused_and_commits_signed_rerun_refused_event() 
     assert!(first.passed);
 
     let mut agent = h.agent_kernel();
-    let refused = agent
-        .agent_gate_with_options(
-            UNIT.into(),
-            GateOptions {
-                again: true,
-                ..GateOptions::default()
-            },
-        )
-        .unwrap();
+    let refused = ata_kernel::agent_gate_response(
+        &agent
+            .gate_with_options(
+                UNIT.into(),
+                GateOptions {
+                    again: true,
+                    ..GateOptions::default()
+                },
+            )
+            .unwrap(),
+    );
     assert!(refused.passed);
     assert!(refused.cached);
     assert!(refused.rerun_refused);
@@ -207,15 +204,10 @@ fn again_as_agent_under_ask_is_refused_and_commits_signed_rerun_refused_event() 
     assert_eq!(refused_events[0].mode, DecisionMode::Ask);
     assert_eq!(refused.rerun_refused_at[0], refused_events[0].at);
 
-    let summary = h
-        .kernel()
-        .gate_summary(GateSummaryRequest {
-            unit: Some(UNIT.into()),
-        })
-        .unwrap();
-    assert_eq!(summary.units[0].runs, 1);
-    assert_eq!(summary.units[0].forced_runs, 0);
-    assert_eq!(summary.units[0].rerun_refused_at, refused.rerun_refused_at);
+    let latest = h.kernel().latest_gate(unit()).unwrap().unwrap();
+    assert_eq!(latest.response.runs, 1);
+    assert_eq!(latest.response.forced_runs, 0);
+    assert_eq!(latest.response.rerun_refused_at, refused.rerun_refused_at);
 }
 
 #[test]
@@ -227,15 +219,17 @@ fn again_as_agent_under_auto_and_skip_forces_a_new_run() {
         assert!(first.passed);
 
         let mut agent = h.agent_kernel();
-        let forced = agent
-            .agent_gate_with_options(
-                UNIT.into(),
-                GateOptions {
-                    again: true,
-                    ..GateOptions::default()
-                },
-            )
-            .unwrap();
+        let forced = ata_kernel::agent_gate_response(
+            &agent
+                .gate_with_options(
+                    UNIT.into(),
+                    GateOptions {
+                        again: true,
+                        ..GateOptions::default()
+                    },
+                )
+                .unwrap(),
+        );
         assert!(forced.passed);
         assert!(!forced.cached);
         assert!(!forced.rerun_refused);
@@ -266,16 +260,17 @@ fn changed_target_runs_normally_with_forced_false_even_when_again_is_true() {
         // Target revision changes -> gate must run normally (not forced) in every mode,
         // even on the agent channel with `again: true`.
         h.bump_target();
-        let agent = h
-            .agent_kernel()
-            .agent_gate_with_options(
-                UNIT.into(),
-                GateOptions {
-                    again: true,
-                    ..GateOptions::default()
-                },
-            )
-            .unwrap();
+        let agent = ata_kernel::agent_gate_response(
+            &h.agent_kernel()
+                .gate_with_options(
+                    UNIT.into(),
+                    GateOptions {
+                        again: true,
+                        ..GateOptions::default()
+                    },
+                )
+                .unwrap(),
+        );
         assert!(agent.passed);
         assert!(!agent.cached);
         assert!(!agent.rerun_refused);
@@ -408,10 +403,11 @@ fn separate_env_with_decision_modes_reuses_reproduce_invalidates_on_removal_and_
             mode: DecisionMode::Ask,
         })
         .unwrap();
-    let refused = h
-        .agent_kernel()
-        .agent_gate_with_options(UNIT.into(), separate_options(true))
-        .unwrap();
+    let refused = ata_kernel::agent_gate_response(
+        &h.agent_kernel()
+            .gate_with_options(UNIT.into(), separate_options(true))
+            .unwrap(),
+    );
     assert!(refused.cached);
     assert!(refused.rerun_refused);
     assert_eq!(refused.rerun_refused_at.len(), 1);

@@ -481,7 +481,7 @@ fn reproduce_fails_without_an_event_when_too_few_inputs_are_left() {
 fn an_agent_gate_makes_and_runs_batches() {
     let h = Calc::new(&[1]);
     h.queue(entries(&h, &[10]));
-    assert!(h.agent_kernel().agent_gate(unit()).unwrap().passed);
+    assert!(ata_kernel::agent_gate_response(&h.agent_kernel().gate(unit()).unwrap()).passed);
     assert_eq!(h.asked().len(), 1);
     assert!(target_ran(&h, 10));
 }
@@ -505,12 +505,12 @@ fn an_agent_sees_no_stored_input() {
     assert_eq!(reply(10), reply(99));
 
     h.target_out.borrow_mut().insert(id(1), -1);
-    let failed = h.agent_kernel().agent_gate(unit()).unwrap();
+    let failed = ata_kernel::agent_gate_response(&h.agent_kernel().gate(unit()).unwrap());
     assert!(!format!("{failed:?}").contains(&hidden), "{failed:?}");
 
     h.target_out.borrow_mut().insert(id(1), 10);
     h.bump_target();
-    assert!(h.agent_kernel().agent_gate(unit()).unwrap().passed);
+    assert!(ata_kernel::agent_gate_response(&h.agent_kernel().gate(unit()).unwrap()).passed);
     assert_eq!(h.asked().len(), 1);
     assert!(h.agent_sees().contains(&hidden));
 }

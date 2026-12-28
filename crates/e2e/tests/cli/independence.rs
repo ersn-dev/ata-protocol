@@ -1,6 +1,6 @@
 //! Joint #74 + #80 E2E validation of #118 cheats, honest final reports,
 //! `x-no-original-invocation` checker integration, `copy_scan.ignore`, small-file
-//! `too-small` / `not-applicable`, and `Runtime::gate_summary` hidden secrecy.
+//! `too-small` / `not-applicable`, and hidden arm secrecy.
 
 use std::{
     fs,
@@ -11,7 +11,6 @@ use std::{
 use ata_testkit::{fake_project, install_test_tool};
 use ata_types::{
     api::{DecideRequest, ProposePolicyRequest},
-    independence::GateSummaryRequest,
     json::{
         canonical_json, parse_strict,
         serde_json::{Value, json},
@@ -128,24 +127,40 @@ impl Harness {
     }
 
     fn gate_summary_in(&self, dir: &Path, auth: &str) -> Value {
-        let mut rt = ata_runtime::open(
-            dir.to_path_buf(),
-            ata_runtime::RuntimeConfig {
-                tool_roots: vec![self.tool_dir.parent().unwrap().to_path_buf()],
-                allow_direct: false,
-                key_dir: None,
-                authority_dir: Some(PathBuf::from(auth)),
-                separate: false,
-                check_budget: std::time::Duration::ZERO,
-            },
-        )
-        .unwrap();
-        let summary = rt
-            .gate_summary(GateSummaryRequest {
-                unit: Some("inc".into()),
-            })
-            .unwrap();
-        ata_types::json::serde_json::to_value(&summary.units[0]).unwrap()
+        let log = fs::read_to_string(dir.join(".ata/log.jsonl")).expect("read log.jsonl");
+        let gate_event = log
+            .lines()
+            .rev()
+            .filter_map(|line| parse_strict(line).ok())
+            .find(|line| line["event"] == "gate")
+            .expect("latest gate event");
+        let passed = gate_event["passed"].as_bool().unwrap();
+        let report_digest = gate_event["report_digest"].as_str().unwrap();
+        let hex = report_digest
+            .strip_prefix("sha256:")
+            .expect("sha256 digest");
+        let report_text =
+            fs::read_to_string(dir.join(".ata/objects").join(hex)).expect("read gate report");
+        let report = parse_strict(&report_text).expect("valid report json");
+        let separate = report["independence"]["execution_isolation"]["method"] == "separate";
+        let more: &[&str] = if separate {
+            &["--env", "separate"]
+        } else {
+            &[]
+        };
+        let final_unit = self.final_in(dir, auth, more, if passed { 0 } else { 1 });
+        json!({
+            "gate_passed": final_unit["passed"],
+            "outputs_matched": final_unit["outputs_matched"],
+            "outputs_total": final_unit["outputs_total"],
+            "independence": final_unit["independence"],
+            "components": {
+                "sealed": report["independence"]["sealed"],
+                "copy_scan": report["independence"]["copy_scan"],
+                "execution_isolation": report["independence"]["execution_isolation"],
+                "arms": report["arms"],
+            }
+        })
     }
 
     fn approve_policy(&self, auth: &str, policy: &Value) {
@@ -702,9 +717,8 @@ fn cli_gate_human_json_and_summary_preserve_hidden_secrecy() {
         .iter()
         .find(|a| a["kind"] == "hidden")
         .expect("hidden arm must be summarized");
-    assert_eq!(hidden_arm["matched"], 1);
-    assert_eq!(hidden_arm["total"], 1);
-    let text = canonical_json(&summary).unwrap();
-    assert!(!text.contains("scenario_id"), "{text}");
-    assert!(!text.contains("\"points\""), "{text}");
+    assert_eq!(hidden_arm["counts"]["match"], 1);
+    assert_eq!(hidden_arm["points"], json!([]));
+    let hidden_text = canonical_json(hidden_arm).unwrap();
+    assert!(!hidden_text.contains("scenario_id"), "{hidden_text}");
 }
