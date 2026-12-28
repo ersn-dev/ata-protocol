@@ -21,6 +21,8 @@ use ata_types::{
 };
 use tempfile::TempDir;
 
+use crate::lines;
+
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt as _;
 
@@ -216,16 +218,6 @@ impl Project {
         }
         state
     }
-}
-
-/// Requests as the driver reads them.
-fn lines(requests: &[(&str, Json)]) -> String {
-    let mut input = String::new();
-    for (id, (method, params)) in requests.iter().enumerate() {
-        let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        input += &format!("{request}\n");
-    }
-    input
 }
 
 /// The replies of one driver session.

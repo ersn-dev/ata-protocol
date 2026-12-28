@@ -335,19 +335,35 @@ seconds.";
 pub(crate) const DRIVER_HTTP_SEQUENCE_HELP: &str = "\
 Manifest usage: \"command\": [\"ata\", \"driver\", \"http-sequence\"], \"execution\"
 is \"sequence\". Slots:
-  app              required; relative path under `root` or {\"file\": \"<key>\"}
-                   / {\"artifact\": \"<key>\"} naming the service entry file;
-                   runs with its directory as cwd and prints its loopback port
-                   as the first LF-terminated stdout line
+  app              required; the service entry file: a relative path under
+                   `root`, {\"file\": \"<key>\"}, {\"artifact\": \"<key>\"} or, with
+                   `run_files`, {\"run_file\": \"<path>\"} for a file in the run
+                   directory; the service prints its loopback port as its first
+                   LF-terminated stdout line
   launch           optional argument vector placed before `app` (or with
                    \"{app}\" placeholder); strings or binding references
+  run_files        optional map of run-directory paths to bindings, as for
+                   `ata driver command`; may be {}
+  output_files     paths in the run directory that `files` reports; needs
+                   `run_files`
   headers          lowercase response header names to observe (default [])
   timeout_seconds  per-port and per-request deadline in (0, 600] (default 10)
-  observations     declared components (only \"result\" is supported)
+  observations     declared components: `result`, and with `run_files` also
+                   `files` and `changed_files`
 Step: {\"action\": \"request\", \"input\": {\"$map\": [[\"method\", \"GET\"],
   [\"path\", \"/items/{id}\"], [\"headers\", {\"$map\": []}],
   [\"body\", ...], [\"bind\", {\"$map\": [[\"id\", [\"id\"]]]}]]}}
-Observations: `result` ({ok: {$map: [[status, int], [headers, $map], [body, value]]}}).";
+Without `run_files` the service runs in the folder of `app`. With it, the service
+runs in a run directory of copies, which is put back between scenarios, and the
+directory's path is shown as `/run-directory` in the response body, observed
+headers, `files` and `changed_files`.
+Observations: `result` ({ok: {$map: [[status, int], [headers, $map],
+[body, value]]}}), `files` (output path -> content) and `changed_files` (as for
+`ata driver command`). A file that is JSON with an object or array at the top is
+a value, so a contract rule can select inside it; other files are $bytes. At
+most 4 MiB for each output file, and for all changed files together. Files are
+captured after the response, while the service still runs: a later write is not
+seen.";
 
 pub(crate) const DECIDE_HELP: &str = "\
 No proposal stops the work: the user can decide them all at the end.

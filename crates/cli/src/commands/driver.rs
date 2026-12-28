@@ -14,7 +14,8 @@ pub(crate) enum Name {
     #[command(after_long_help = crate::args::DRIVER_COMMAND_HELP)]
     Command,
     /// Run an HTTP service per scenario, send sequential HTTP/1.1 requests with response
-    /// bindings, and observe status, selected headers, and decoded bodies.
+    /// bindings, and observe status, selected headers, decoded bodies and, with `run_files`,
+    /// the files of the service.
     #[command(after_long_help = crate::args::DRIVER_HTTP_SEQUENCE_HELP)]
     HttpSequence,
 }
