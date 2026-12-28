@@ -17,6 +17,7 @@ use crate::{
     diff::{check_generator, invalid},
     open::{open, project_root, store_for},
     start::{Inputs, MARKS_DROPPED, nothing_set_up},
+    unshared,
     work::{NOT_SAVED, SavedDiff},
 };
 
@@ -27,6 +28,8 @@ pub struct AddRequest {
     pub part: Option<String>,
     /// What to add.
     pub what: Added,
+    /// The files that the inputs were read from.
+    pub files: Vec<PathBuf>,
 }
 
 /// What `ata add` takes.
@@ -158,6 +161,9 @@ pub fn add(
         }
         saved.write(&store)?;
         notes.extend(is_rebuilt.then(|| NOT_SAVED.to_owned()));
+    }
+    if is_generated {
+        unshared::keep_inputs(&runtime.root, &store, &request.files)?;
     }
     Ok(AddReport {
         inputs: added.units.pop().map(|entry| AgentAddedInputs {

@@ -49,6 +49,8 @@ pub(crate) struct Manifest {
     pub(crate) version: String,
     /// What the author of the manifest tells the agent.
     pub(crate) note: Option<String>,
+    /// The manifest as it was read.
+    pub(crate) json: Json,
     /// All declared sources mapped to their original-side drivers.
     pub(crate) sources: BTreeMap<String, Driver>,
     /// Each declared source's `required_commands`.
@@ -448,7 +450,7 @@ impl Manifest {
             sources,
             source_prerequisites,
             target_prerequisites,
-            view_digest: view_digest(json, &target_name)?,
+            view_digest: view_digest(json.clone(), &target_name)?,
             target_name,
             target_policy,
             accepted_sources,
@@ -466,6 +468,7 @@ impl Manifest {
             ignored_names,
             pools,
             host,
+            json,
         })
     }
 

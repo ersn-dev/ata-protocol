@@ -239,13 +239,16 @@ struct Start {
 
 impl Start {
     fn request(self, project: &Path) -> Result<StartRequest, ApiError> {
-        let samples = match self.samples {
-            Some(directory) => read_samples(&project.join(directory))?,
+        let directory = self.samples.map(|directory| project.join(directory));
+        let samples = match &directory {
+            Some(directory) => read_samples(directory)?,
             None => Vec::new(),
         };
+        let mut inputs = Inputs::new(samples, self.inputs.as_deref())?;
+        inputs.files = directory.into_iter().collect();
         Ok(StartRequest {
             from: self.from,
-            inputs: Inputs::new(samples, self.inputs.as_deref())?,
+            inputs,
             ignore_files: self.ignore_files,
             readers: self.readers,
             ignore_stderr: self.ignore_stderr,
@@ -443,7 +446,9 @@ impl Arguments {
             (None, Some(command)) => Added::Generator(command),
             _ => return Err(invalid("give either `inputs` or `generator`")),
         };
-        Ok(AddRequest { part, what })
+        // Inputs come inline here, from no file.
+        let files = Vec::new();
+        Ok(AddRequest { part, what, files })
     }
 
     /// The same combinations that the options of `ata start` allow.

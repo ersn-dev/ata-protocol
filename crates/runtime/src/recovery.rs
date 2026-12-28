@@ -10,17 +10,16 @@ use ata_host::{MANIFEST_FILE, Tool};
 use ata_kernel::Kernel;
 use ata_types::{
     api::{ApiError, ErrorCode, RecoverResponse, SnapshotCommit, SnapshotRequest, UserDecisionApi},
-    json::{
-        parse_strict,
-        serde_json::{Map, Value as Json},
-    },
+    json::serde_json::{Map, Value as Json},
     state::{Session, SnapshotFileEntry, Store as _, ToolSnapshot},
 };
 
 use crate::{
     CheckBudget, RuntimeConfig,
     diff::{invalid, join},
-    open::{kernel_for_tool, load_copy, load_live_tool, open, project_root, store_for},
+    open::{
+        kernel_for_tool, load_copy, load_live_tool, open, project_root, read_session, store_for,
+    },
     snapshot::{MaterializedTool, UntrustedCopy, untrusted_copy},
     start::{after_recover, is_generated_manifest},
     work::SavedDiff,
@@ -43,8 +42,9 @@ pub struct Recovery {
 /// The pinned copy of the tool that the untrusted history names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pinned {
-    /// The migration runs the live files, so there is no copy.
-    NotUsed,
+    /// The migration runs the live files, so there is no copy; what they run now, as in
+    /// [`PinnedCopy::runs`].
+    Live(Vec<(String, String)>),
     /// It can be pinned again.
     Readable(PinnedCopy),
     /// It is missing or damaged, for this reason.
@@ -79,7 +79,7 @@ pub struct Recovered {
 pub fn review(project: PathBuf, config: RuntimeConfig) -> Result<Recovery, ApiError> {
     let root = project_root(project)?;
     let store = store_for(root.clone(), &config);
-    let session = store.peek_session()?.ok_or_else(|| ApiError {
+    let session = read_session(&store)?.ok_or_else(|| ApiError {
         code: ErrorCode::NoSession,
         message: "nothing is set up here yet; run `ata start` first".into(),
     })?;
@@ -95,7 +95,7 @@ pub fn review(project: PathBuf, config: RuntimeConfig) -> Result<Recovery, ApiEr
         });
         match (copy, live) {
             (Ok((copy, tool)), live) => {
-                let shown = PinnedCopy::new(&copy, &session, live);
+                let shown = PinnedCopy::new(&copy, &tool, &session, live);
                 (tool, Pinned::Readable(shown), Some(copy.files))
             }
             // Nothing of it runs here: the kernel needs a tool only to be there.
@@ -113,7 +113,9 @@ pub fn review(project: PathBuf, config: RuntimeConfig) -> Result<Recovery, ApiEr
             }
         }
     } else {
-        (live?, Pinned::NotUsed, None)
+        let live = live?;
+        let shown = runs(live.manifest(), &session.target);
+        (live, Pinned::Live(shown), None)
     };
     let kernel = kernel_for_tool(
         store,
@@ -140,7 +142,7 @@ impl Recovery {
         let response = self.kernel.recover()?;
         let copy = match self.pinned {
             Pinned::Readable(copy) if pin => Some(copy),
-            Pinned::NotUsed => None,
+            Pinned::Live(_) => None,
             Pinned::Readable(_) | Pinned::Unusable(_) => {
                 return Ok(Recovered {
                     response,
@@ -171,23 +173,24 @@ impl Recovery {
 }
 
 impl PinnedCopy {
-    fn new(copy: &UntrustedCopy, session: &Session, live: Result<Tool, ApiError>) -> Self {
+    /// `tool` is the copy as it was loaded, the one that runs once it is pinned again.
+    fn new(
+        copy: &UntrustedCopy,
+        tool: &Tool,
+        session: &Session,
+        live: Result<Tool, ApiError>,
+    ) -> Self {
         let differences = live.map_err(|err| err.message).and_then(|live| {
-            let (snapshot, objects) = live.capture_snapshot().map_err(|err| err.message)?;
-            let manifest = objects
-                .iter()
-                .find(|object| object.digest == snapshot.manifest)
-                .and_then(|object| parse_strict(str::from_utf8(&object.bytes).ok()?).ok())
-                .ok_or("its manifest cannot be read")?;
+            let (snapshot, _) = live.capture_snapshot().map_err(|err| err.message)?;
             Ok(differences(
-                (&copy.descriptor, &copy.manifest),
-                (&snapshot, &manifest),
+                (&copy.descriptor, tool.manifest()),
+                (&snapshot, live.manifest()),
             ))
         });
         Self {
             digest: copy.digest.clone(),
             manifest: object_path(&copy.descriptor.manifest),
-            runs: runs(&copy.manifest, &session.target),
+            runs: runs(tool.manifest(), &session.target),
             differences,
         }
     }
