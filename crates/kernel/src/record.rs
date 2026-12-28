@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
 use ata_types::compare::{CompareRequest, Status};
-use ata_types::contract::{Category, Contract};
+use ata_types::contract::{Category, Contract, Rule};
 use ata_types::json::digest;
 use ata_types::scenario::{ExecutionReply, Scenario};
 use ata_types::sides::{DiscoveredUnit, prerequisite_drift};
@@ -115,6 +115,51 @@ impl Kernel {
         }
         self.settle(&mut ctx, units, recordings, &mut response)?;
         Ok(response)
+    }
+
+    /// Every input whose result is known: the recorded ones and those that a gate revealed. For
+    /// the runtime only: some can be hidden.
+    pub fn known_inputs(&mut self, unit: &str) -> Result<Vec<Scenario>, ApiError> {
+        let baseline = self.open()?.active_baseline(unit)?;
+        Ok(baseline.map_or_else(Vec::new, |baseline| baseline.effective().scenarios))
+    }
+
+    /// Those of the `given` inputs, or of the unit's pool, that a recording would add. None of
+    /// them can be a hidden one.
+    pub fn inputs_to_record(
+        &mut self,
+        unit: &str,
+        given: Option<Vec<Scenario>>,
+    ) -> Result<Vec<Scenario>, ApiError> {
+        let ctx = self.open()?;
+        let unit = ctx.unit(unit)?;
+        let active = ctx.active_baseline(&unit.id)?;
+        if let Some(mut inputs) = given {
+            inputs.retain(|input| {
+                let id = &input.scenario_id;
+                active.as_ref().is_none_or(|active| !active.knows(id))
+            });
+            return Ok(inputs);
+        }
+        let (contract, _, _) = self.contract_in_force(&ctx, &unit)?;
+        let mut inputs = self.new_pool_inputs(&unit.id, &contract, active.as_ref())?;
+        leave_out_requirements(&ctx, &unit, &mut inputs, &BTreeSet::new())?;
+        Ok(inputs)
+    }
+
+    /// The contract by which a recording of `unit` compares two runs, as if `exclusions` waited
+    /// for a decision too.
+    pub fn contract_for_recording(
+        &mut self,
+        unit: &str,
+        exclusions: Vec<Rule>,
+    ) -> Result<Contract, ApiError> {
+        let ctx = self.open()?;
+        let unit = ctx.unit(unit)?;
+        let mut contract = self.recording_contract(&ctx, &unit)?;
+        contract.rules.extend(exclusions);
+        drop_excluded_type_checks(&mut contract);
+        Ok(contract)
     }
 
     /// Stage what needs a decision, publish the rest in one event, and add both to `response`.
@@ -885,8 +930,8 @@ impl Kernel {
         Ok(run)
     }
 
-    /// The contract in force with the exclusions of undecided proposals, for comparing runs of
-    /// the original while recording. No comparison or gate uses these exclusions.
+    /// The contract in force with what undecided proposals exclude or check by type only, for
+    /// comparing runs of the original while recording. No comparison or gate uses these rules.
     fn recording_contract(
         &self,
         ctx: &Context,
@@ -899,10 +944,13 @@ impl Kernel {
                 && let Some(candidate) = readable(ctx.contract_object(staged_object(proposal)))?
             {
                 let mut rules = candidate.rules;
-                rules.retain(|rule| rule.category == Category::Excluded);
+                rules.retain(|rule| {
+                    matches!(rule.category, Category::Excluded | Category::MatchType)
+                });
                 contract.rules.append(&mut rules);
             }
         }
+        drop_excluded_type_checks(&mut contract);
         Ok(contract)
     }
 
@@ -1000,6 +1048,23 @@ impl Kernel {
         }
         changes
     }
+}
+
+/// Drop each `match-type` rule inside what another rule excludes. One contract cannot hold both,
+/// but the rules of several proposals can meet while recording, and the exclusion asks for less.
+fn drop_excluded_type_checks(contract: &mut Contract) {
+    let (exclusions, mut rules): (Vec<_>, Vec<_>) = std::mem::take(&mut contract.rules)
+        .into_iter()
+        .partition(|rule| rule.category == Category::Excluded);
+    rules.retain(|rule| {
+        rule.category != Category::MatchType
+            || !exclusions.iter().any(|exclusion| {
+                (exclusion.scenario.is_none() || exclusion.scenario == rule.scenario)
+                    && exclusion.path.covers(&rule.path)
+            })
+    });
+    rules.extend(exclusions);
+    contract.rules = rules;
 }
 
 const FIRST_AFTER_RECOVERY: &str = "first baseline publication in this unit after recovery";

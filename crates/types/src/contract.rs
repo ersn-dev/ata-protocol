@@ -1,6 +1,6 @@
 //! Migration contracts (ADR-020, ADR-027) and the shared `<point>:<path>` selector syntax.
 //!
-//! Supports `preserve` (implicit), `may-differ`, `excluded`, `must-change`, and
+//! Supports `preserve` (implicit), `may-differ`, `match-type`, `excluded`, `must-change`, and
 //! `new-requirement` (with optional baseline-free scenarios carried in `new_requirement_scenarios`).
 
 use std::collections::BTreeSet;
@@ -111,6 +111,8 @@ pub enum Category {
     Preserve,
     /// Permitted difference below the point root.
     MayDiffer,
+    /// Any value of the baseline's type.
+    MatchType,
     /// Excluded from comparison.
     Excluded,
     /// Compare against an approved expectation.
@@ -125,6 +127,7 @@ impl Category {
         match self {
             Self::Preserve => "preserve",
             Self::MayDiffer => "may-differ",
+            Self::MatchType => "match-type",
             Self::Excluded => "excluded",
             Self::MustChange => "must-change",
             Self::NewRequirement => "new-requirement",
@@ -196,6 +199,18 @@ impl Path {
             push_segment(&mut out, segment);
         }
         out
+    }
+
+    /// Whether the path names an ADR-015 value: neither the point root, nor a whole `result`,
+    /// nor anything of an error.
+    pub fn selects_value(&self) -> bool {
+        match self.segments.as_slice() {
+            [Segment::Component(name), rest @ ..] if name == "result" => {
+                rest.first() == Some(&Segment::Ok)
+            }
+            [] => false,
+            _ => true,
+        }
     }
 
     /// Whether `self` is `other` or one of its ancestors.
@@ -425,7 +440,7 @@ pub(crate) fn resolve<'a>(observation: &'a Observation, segments: &[Segment]) ->
 pub struct Rule {
     /// Stable rule id.
     pub id: String,
-    /// `may-differ`, `excluded`, `must-change` or `new-requirement`.
+    /// `may-differ`, `match-type`, `excluded`, `must-change` or `new-requirement`.
     pub category: Category,
     /// Exact scenario, when selected.
     pub scenario: Option<String>,
@@ -634,6 +649,7 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
     }
     let category = match members.get("category").and_then(Json::as_str) {
         Some("may-differ") => Category::MayDiffer,
+        Some("match-type") => Category::MatchType,
         Some("excluded") => Category::Excluded,
         Some("must-change") => Category::MustChange,
         Some("new-requirement") => Category::NewRequirement,
@@ -668,6 +684,9 @@ fn read_rule(id: &str, json: &Json, settings: CompareSettings) -> Result<Rule, S
     }
     if category == Category::MayDiffer && path.segments.is_empty() {
         return Err("may-differ cannot select a whole point root".into());
+    }
+    if category == Category::MatchType && !path.selects_value() {
+        return Err("match-type must select a value".into());
     }
     if category == Category::NewRequirement && !path.segments.is_empty() {
         return Err("new-requirement must select a whole point root".into());

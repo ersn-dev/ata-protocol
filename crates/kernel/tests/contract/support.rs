@@ -39,10 +39,14 @@ fn results(outputs: &Outputs, scenarios: &[Scenario]) -> ExecutionReply {
             .iter()
             .map(|s| {
                 let value = outputs.get(&s.scenario_id).copied().unwrap_or(0);
-                if !s.points()[0].components.contains(&"stdout".to_owned()) {
+                let components = &s.points()[0].components;
+                if !components.contains(&"stdout".to_owned()) {
                     return obs(&s.scenario_id, value);
                 }
-                let printed = json!({"result": {"ok": value}, "stdout": {"$bytes": ""}});
+                let mut printed = json!({"stdout": {"$bytes": ""}});
+                if components.contains(&"result".to_owned()) {
+                    printed["result"] = json!({"ok": value});
+                }
                 PointObservation::new(
                     s.scenario_id.clone(),
                     "after-call".into(),

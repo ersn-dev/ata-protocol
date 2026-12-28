@@ -4730,6 +4730,421 @@
     "unapplied": [],
     "warnings": 0
    }
+  },
+  {
+   "name": "match-type checks the type only, on each side that has a value, and grants nothing where neither does",
+   "scenarios": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "body": {
+      "steps": [
+       {
+        "action": "call",
+        "input": [
+         1
+        ]
+       }
+      ],
+      "points": {
+       "after-call": {
+        "after_step": 0,
+        "components": [
+         "result"
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "baseline": [
+    {
+     "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+     "point": "after-call",
+     "observation": {
+      "result": {
+       "ok": {
+        "$map": [
+         [
+          "equal",
+          1
+         ],
+         [
+          "other",
+          2
+         ],
+         [
+          "float",
+          4
+         ],
+         [
+          "text",
+          "a"
+         ],
+         [
+          "gone",
+          6
+         ],
+         [
+          "list",
+          [
+           1,
+           2
+          ]
+         ],
+         [
+          "order",
+          {
+           "$map": [
+            [
+             "a",
+             1
+            ],
+            [
+             "b",
+             2
+            ]
+           ]
+          }
+         ],
+         [
+          "same-tag",
+          {
+           "$x-id": "a"
+          }
+         ],
+         [
+          "other-tag",
+          {
+           "$x-id": "a"
+          }
+         ],
+         [
+          "sibling",
+          8
+         ]
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "contract": {
+    "schema": "urn:ata-protocol:schema:contract:1",
+    "unit": "unit",
+    "revision": 1,
+    "compare": {
+     "key_order": false,
+     "messages": true
+    },
+    "rules": {
+     "equal": {
+      "category": "match-type",
+      "selector": {
+       "path": "after-call:$.result.ok{\"equal\"}"
+      }
+     },
+     "other": {
+      "category": "match-type",
+      "selector": {
+       "path": "after-call:$.result.ok{\"other\"}"
+      }
+     },
+     "float": {
+      "category": "match-type",
+      "selector": {
+       "path": "after-call:$.result.ok{\"float\"}"
+      }
+     },
+     "text": {
+      "category": "match-type",
+      "selector": {
+       "path": "after-call:$.result.ok{\"text\"}"
+      }
+     },
+     "gone": {
+      "category": "match-type",
+      "selector": {
+       "path": "after-call:$.result.ok{\"gone\"}"
+      }
+     },
+     "added": {
+      "category": "match-type",
+      "selector": {
+       "path": "after-call:$.result.ok{\"added\"}"
+      }
+     },
+     "list": {
+      "category": "match-type",
+      "selector": {
+       "path": "after-call:$.result.ok{\"list\"}"
+      }
+     },
+     "order": {
+      "category": "match-type",
+      "selector": {
+       "path": "after-call:$.result.ok{\"order\"}"
+      }
+     },
+     "same-tag": {
+      "category": "match-type",
+      "selector": {
+       "path": "after-call:$.result.ok{\"same-tag\"}"
+      }
+     },
+     "other-tag": {
+      "category": "match-type",
+      "selector": {
+       "path": "after-call:$.result.ok{\"other-tag\"}"
+      }
+     },
+     "absent": {
+      "category": "match-type",
+      "selector": {
+       "path": "after-call:$.result.ok{\"absent\"}"
+      }
+     }
+    }
+   },
+   "reply": {
+    "observations": [
+     {
+      "schema": "urn:ata-protocol:schema:scenario:0",
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "observation": {
+       "result": {
+        "ok": {
+         "$map": [
+          [
+           "equal",
+           1
+          ],
+          [
+           "other",
+           3
+          ],
+          [
+           "float",
+           {
+            "$float": 4
+           }
+          ],
+          [
+           "text",
+           5
+          ],
+          [
+           "added",
+           7
+          ],
+          [
+           "list",
+           [
+            "x"
+           ]
+          ],
+          [
+           "order",
+           {
+            "$map": [
+             [
+              "b",
+              2
+             ],
+             [
+              "a",
+              1
+             ]
+            ]
+           }
+          ],
+          [
+           "same-tag",
+           {
+            "$x-id": "b"
+           }
+          ],
+          [
+           "other-tag",
+           {
+            "$x-key": "a"
+           }
+          ],
+          [
+           "sibling",
+           9
+          ]
+         ]
+        }
+       }
+      }
+     }
+    ],
+    "failures": []
+   },
+   "expected": {
+    "points": [
+     {
+      "scenario_id": "sha256:e45c166dd34df5940500e242c78f3bae6aa0d815e2f76e49d4d2fad390c5c1b2",
+      "point": "after-call",
+      "outcomes": [
+       {
+        "category": "match-type",
+        "rule_id": "added",
+        "path": "after-call:$.result.ok{\"added\"}",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"added\"}",
+          "kind": "extra",
+          "actual": "7"
+         }
+        ]
+       },
+       {
+        "category": "match-type",
+        "rule_id": "equal",
+        "path": "after-call:$.result.ok{\"equal\"}",
+        "status": "match"
+       },
+       {
+        "category": "match-type",
+        "rule_id": "float",
+        "path": "after-call:$.result.ok{\"float\"}",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"float\"}",
+          "kind": "type",
+          "expected": "4",
+          "actual": "{\"$float\":4}"
+         }
+        ]
+       },
+       {
+        "category": "match-type",
+        "rule_id": "gone",
+        "path": "after-call:$.result.ok{\"gone\"}",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"gone\"}",
+          "kind": "missing",
+          "expected": "6"
+         }
+        ]
+       },
+       {
+        "category": "match-type",
+        "rule_id": "list",
+        "path": "after-call:$.result.ok{\"list\"}",
+        "status": "differs-as-allowed",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"list\"}",
+          "kind": "length",
+          "expected": "2",
+          "actual": "1"
+         },
+         {
+          "path": "after-call:$.result.ok{\"list\"}[0]",
+          "kind": "type",
+          "expected": "1",
+          "actual": "\"x\""
+         }
+        ]
+       },
+       {
+        "category": "match-type",
+        "rule_id": "order",
+        "path": "after-call:$.result.ok{\"order\"}",
+        "status": "match",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"order\"}",
+          "kind": "value",
+          "expected": "{\"$map\":[[\"a\",1],[\"b\",2]]}",
+          "actual": "{\"$map\":[[\"b\",2],[\"a\",1]]}"
+         }
+        ]
+       },
+       {
+        "category": "match-type",
+        "rule_id": "other",
+        "path": "after-call:$.result.ok{\"other\"}",
+        "status": "differs-as-allowed",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"other\"}",
+          "kind": "value",
+          "expected": "2",
+          "actual": "3"
+         }
+        ]
+       },
+       {
+        "category": "match-type",
+        "rule_id": "other-tag",
+        "path": "after-call:$.result.ok{\"other-tag\"}",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"other-tag\"}",
+          "kind": "type",
+          "expected": "{\"$x-id\":\"a\"}",
+          "actual": "{\"$x-key\":\"a\"}"
+         }
+        ]
+       },
+       {
+        "category": "match-type",
+        "rule_id": "same-tag",
+        "path": "after-call:$.result.ok{\"same-tag\"}",
+        "status": "differs-as-allowed",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"same-tag\"}",
+          "kind": "value",
+          "expected": "{\"$x-id\":\"a\"}",
+          "actual": "{\"$x-id\":\"b\"}"
+         }
+        ]
+       },
+       {
+        "category": "match-type",
+        "rule_id": "text",
+        "path": "after-call:$.result.ok{\"text\"}",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"text\"}",
+          "kind": "type",
+          "expected": "\"a\"",
+          "actual": "5"
+         }
+        ]
+       },
+       {
+        "category": "preserve",
+        "status": "mismatch",
+        "differences": [
+         {
+          "path": "after-call:$.result.ok{\"sibling\"}",
+          "kind": "value",
+          "expected": "8",
+          "actual": "9"
+         }
+        ]
+       }
+      ]
+     }
+    ],
+    "unexpected": [],
+    "unapplied": [
+     "absent"
+    ],
+    "warnings": 0
+   }
   }
  ]
 }

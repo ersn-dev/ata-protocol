@@ -161,7 +161,7 @@ fn point_report(
     let mut outcomes = Vec::new();
     let mut covered = Vec::new();
     for (index, rule) in contract.rules.iter().enumerate() {
-        if (reproduction && rule.category != Category::Excluded)
+        if (reproduction && !matches!(rule.category, Category::Excluded | Category::MatchType))
             || !rule.applies(&planned.scenario_id, &planned.point)
         {
             continue;
@@ -285,7 +285,7 @@ fn point_report(
         if let Some(segment) = ambiguity {
             // An ambiguous exclusion or permission grants nothing and remains unapplied unless
             // another selected point resolves it uniquely. Assertions still report a mismatch.
-            let is_relaxation = matches!(rule.category, Category::Excluded | Category::MayDiffer);
+            let is_relaxation = is_relaxation(rule.category);
             applied[index] |= !is_relaxation;
             if target.is_some() {
                 if is_relaxation {
@@ -312,7 +312,7 @@ fn point_report(
             continue;
         }
         let located = matches!(in_baseline, Ok(Some(_))) || matches!(in_target, Some(Ok(Some(_))));
-        if matches!(rule.category, Category::Excluded | Category::MayDiffer) && !located {
+        if is_relaxation(rule.category) && !located {
             continue;
         }
         applied[index] = true;
@@ -346,11 +346,15 @@ fn point_report(
                         Status::Mismatch
                     };
                 }
-                Category::MayDiffer => {
+                Category::MayDiffer | Category::MatchType => {
                     let base = in_baseline.as_ref().expect("resolved baseline");
                     outcome.differences =
                         subtree_diffs(settings, base.as_ref(), actual.as_ref(), &rule_path);
-                    outcome.status = if outcome.differences.is_empty() {
+                    outcome.status = if rule.category == Category::MatchType
+                        && !same_type(base.as_ref(), actual.as_ref())
+                    {
+                        Status::Mismatch
+                    } else if outcome.differences.is_empty() {
                         Status::Match
                     } else {
                         Status::DiffersAsAllowed
@@ -434,6 +438,27 @@ fn point_report(
         baseline_kind: shown_baseline.as_ref().map(|_| "reproduced".into()),
         baseline: shown_baseline,
         target: if show { target } else { None },
+    }
+}
+
+/// Whether rules of this category only loosen the comparison, so one that selects nothing or
+/// nothing unique grants nothing.
+const fn is_relaxation(category: Category) -> bool {
+    matches!(
+        category,
+        Category::Excluded | Category::MayDiffer | Category::MatchType
+    )
+}
+
+/// Whether both sides hold a value of the same ADR-015 type; what is in it does not count.
+fn same_type(expected: Option<&Selected>, actual: Option<&Selected>) -> bool {
+    let (Some(Selected::Value(expected)), Some(Selected::Value(actual))) = (expected, actual)
+    else {
+        return false;
+    };
+    match (&expected.data, &actual.data) {
+        (Data::Extension { tag: one, .. }, Data::Extension { tag: other, .. }) => one == other,
+        (one, other) => std::mem::discriminant(one) == std::mem::discriminant(other),
     }
 }
 

@@ -240,6 +240,14 @@ fn an_excluded_location_may_change() {
 }
 
 #[test]
+fn a_value_checked_by_type_may_change() {
+    let mut request = text(30);
+    request.contract = stdout_rule("match-type");
+    let batch = make(Fake::new(changing), request).unwrap();
+    assert_eq!((batch.entries.len(), batch.changing), (30, 0));
+}
+
+#[test]
 fn no_other_rule_lets_an_answer_change() {
     let mut request = text(2);
     request.contract = stdout_rule("may-differ");

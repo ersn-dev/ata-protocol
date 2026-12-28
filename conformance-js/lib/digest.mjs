@@ -85,7 +85,7 @@ function contract(document) {
     requireThat(name(id), 'invalid rule id');
     requireThat(isObject(rule), 'invalid rule');
     const asserts = rule.category === 'must-change' || rule.category === 'new-requirement';
-    requireThat(asserts || rule.category === 'may-differ' || rule.category === 'excluded', 'invalid rule category');
+    requireThat(asserts || ['may-differ', 'match-type', 'excluded'].includes(rule.category), 'invalid rule category');
     fixed(rule, asserts ? ['category', 'selector', 'expected'] : ['category', 'selector']);
     fixed(rule.selector, asserts ? ['scenario', 'path'] : ['path'], ['scenario', 'path']);
     const { path } = rule.selector;
@@ -94,6 +94,8 @@ function contract(document) {
     const root = path.endsWith(':$') && path.indexOf(':') === path.length - 2;
     requireThat((rule.category !== 'new-requirement' || root) && (rule.category !== 'may-differ' || !root),
       'rule category does not allow selector location');
+    requireThat(rule.category !== 'match-type' || !/^[^:]*:\$(\.result(\.error.*)?)?$/u.test(path),
+      'match-type must select a value');
     if (asserts) observed(rule.expected);
   }
 }

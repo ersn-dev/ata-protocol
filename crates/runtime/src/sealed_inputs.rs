@@ -323,7 +323,7 @@ fn complete(
 }
 
 /// Whether `second` repeats `first` by the rules of baseline reproduction: exact, except for
-/// what an `excluded` rule covers.
+/// what an `excluded` rule covers, and for the value where a `match-type` rule keeps the type.
 fn reproduces(
     contract: &Contract,
     first: &[PointObservation],

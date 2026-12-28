@@ -1,6 +1,7 @@
 //! Contract rules and comparison plans: expectations, `may_differ`, `new_requirement`,
 //! proposal validation, tool compare settings, and record/discover support.
 
+use crate::support::{Calc, scenario};
 use crate::*;
 
 #[test]
@@ -388,6 +389,106 @@ fn may_differ_preserves_non_vacuity_and_does_not_relax_baseline_reproduction() {
     assert!(!gate.event.passed);
     let object = report_object(&h, &gate.event);
     assert_eq!(object["kernel_checks"]["baseline_reproduction"], "fail");
+}
+
+#[test]
+fn match_type_lets_the_original_change_a_value_but_not_its_type() {
+    let validator = evidence_validator();
+    let mut h = Harness::new();
+    h.record();
+    let id = h
+        .propose_contract(&contract(
+            1,
+            json!({"request-id": {
+                "category": "match-type",
+                "selector": {"scenario": multi_id(), "path": "rejected:$.result.ok{\"id\"}"}
+            }}),
+        ))
+        .unwrap();
+    h.approve(&id);
+    // Original and target each return their own id.
+    h.original
+        .borrow_mut()
+        .insert("rejected".into(), (500, "req-drifted".into()));
+    h.set_target("rejected", 500, "req-other");
+    let gate = h.gate();
+    assert!(gate.event.passed, "{:?}", gate.event.reasons);
+    let report = gate.comparison.as_ref().unwrap();
+    assert_eq!(
+        statuses(report, "rejected"),
+        ["differs-as-allowed", "match"]
+    );
+    let object = report_object(&h, &gate.event);
+    assert_eq!(object["kernel_checks"]["baseline_reproduction"], "pass");
+    assert!(object.to_string().contains(r#""accepted_by":"user""#));
+    assert!(validator.is_valid(&object));
+
+    *h.original_rejected.borrow_mut() = Some(
+        Observation::from_json(&json!({"result": {"ok": {"$map": [["status", 500], ["id", 7]]}}}))
+            .unwrap(),
+    );
+    let gate = h.gate_again();
+    assert!(!gate.event.passed);
+    let object = report_object(&h, &gate.event);
+    assert_eq!(object["kernel_checks"]["baseline_reproduction"], "fail");
+}
+
+#[test]
+fn a_gate_that_only_checks_types_is_vacuous() {
+    // A result always leaves something for preserve, so the unit only prints.
+    let h = Calc::discovered(&[]);
+    h.observations.borrow_mut().push("stdout".into());
+    let mut body = scenario(1).body;
+    body["points"]["after-call"]["components"] = json!(["stdout"]);
+    h.pool.borrow_mut().push(Scenario::from_body(body).unwrap());
+    h.record();
+    assert!(h.gate().passed);
+    let rules = json!({"out": {
+        "category": "match-type",
+        "selector": {"path": "after-call:$.stdout"}
+    }});
+    let proposal = h.propose_contract(rules, &[]).unwrap();
+    h.decide(&proposal, true).unwrap();
+    let gate = h.gate();
+    assert!(!gate.passed);
+    assert!(
+        gate.reasons
+            .iter()
+            .any(|r| r.contains("no behavioral assertion")),
+        "{:?}",
+        gate.reasons
+    );
+}
+
+#[test]
+fn a_type_check_is_reviewed_as_a_relaxation() {
+    let mut h = Harness::new();
+    h.record();
+    let first = h.propose_contract(&contract(1, status_rules(422))).unwrap();
+    h.approve(&first);
+    let second = h
+        .propose_contract(&contract(
+            2,
+            json!({"status": {
+                "category": "match-type",
+                "selector": {"path": "rejected:$.result.ok"}
+            }}),
+        ))
+        .unwrap();
+    let review = h
+        .kernel
+        .proposal(ProposalRequest { proposal: second })
+        .unwrap()
+        .review
+        .join("\n");
+    for line in [
+        r#"weakened: rule "status" turns an assertion into a type check"#,
+        "baseline reproduction",
+        "whole component or result branch",
+        r#"every scenario at point "rejected""#,
+    ] {
+        assert!(review.contains(line), "{line:?} not in {review}");
+    }
 }
 
 #[test]
