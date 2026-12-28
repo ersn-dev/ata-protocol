@@ -23,8 +23,6 @@ use ata_types::{
     state::{GateEvent, Store as _},
 };
 
-use crate::{checkout, copy_files};
-
 /// `discover` and `prepare` of the tool.
 const OPERATION: &str = r#"
 import json, sys
@@ -78,13 +76,8 @@ impl Project {
     fn new(names: &[&str], edit: impl FnOnce(&mut Json)) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let project = Self { temp };
-        let driver = checkout().join("drivers/python-function");
-        copy_files(
-            &driver.join("codecs"),
-            &project.path("tool/codecs"),
-            &["default.py"],
-        );
-        let driver = fs::read_to_string(driver.join("driver.py")).unwrap();
+        ata_testkit::install_python_driver(&project.path("tool"));
+        let driver = fs::read_to_string(project.path("tool/driver.py")).unwrap();
         assert_eq!(driver.matches(DRIVER_CHECK).count(), 1);
         let driver = driver.replace(DRIVER_CHECK, &format!("{DRIVER_CHECK}{KEEP_BOUND}"));
         project.write("tool/driver.py", &driver);

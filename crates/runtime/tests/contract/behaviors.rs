@@ -1,10 +1,7 @@
-//! End-to-end behavioral integration tests for `tools/behaviors`.
+//! End-to-end behavioral integration tests covering all five behavior kinds,
+//! contract categories, local dependency binding, and E1-E6 wrong targets.
 
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, fmt::Write as _, fs, path::PathBuf};
 
 use ata_host::store::FsStore;
 use ata_host::{MANIFEST_FILE, Tool, ToolSession};
@@ -17,30 +14,464 @@ use ata_types::{
     },
     compare::{DiffKind, Status},
     contract::Category,
-    json::{parse_strict, serde_json::Value as Json, serde_json::json},
+    json::{canonical_json, parse_strict, serde_json::Value as Json, serde_json::json},
+    scenario::Scenario,
     sides::TargetSide as _,
     state::Store,
 };
 
-use crate::{checkout, unit};
+use crate::unit;
 
 const TOOL: &str = "behaviors";
 const TARGET: &str = "python";
 const UNITS: [&str; 2] = ["behaviors", "behaviors-extra"];
 
-fn copy_tree(source: &Path, target: &Path) {
-    fs::create_dir_all(target).unwrap();
-    for entry in fs::read_dir(source).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        if entry.file_type().unwrap().is_dir() {
-            if entry.file_name() != "__pycache__" {
-                copy_tree(&path, &target.join(entry.file_name()));
-            }
-        } else {
-            fs::copy(&path, target.join(entry.file_name())).unwrap();
+const SHARED_DEP: &str = r#"
+TAG_PREFIX = "behaviors"
+
+
+def normalize_label(text):
+    if not isinstance(text, str):
+        raise TypeError("label must be a string")
+    cleaned = "-".join(text.strip().lower().split())
+    if not cleaned:
+        raise ValueError("label must not be empty")
+    return cleaned
+
+
+def tagged_code(text):
+    return f"{TAG_PREFIX}:{normalize_label(text)}"
+"#;
+
+const TARGET_DEP: &str = r#"
+from shared_dep import tagged_code
+
+
+def format_target_tag(text):
+    return tagged_code(text)
+"#;
+
+const ORIGINAL_BEHAVIORS: &str = r#"
+from shared_dep import normalize_label, tagged_code
+
+
+def parse_pair(raw):
+    if not isinstance(raw, str):
+        raise TypeError("raw pair must be a string")
+    if "=" not in raw:
+        raise ValueError("missing '=' in pair")
+    left, right = raw.split("=", 1)
+    key = normalize_label(left)
+    if not right.strip():
+        raise KeyError("empty value for key")
+    return {"key": key, "value": right.strip()}
+
+
+def mutate_batch(items, meta=None, *, prefix="ok"):
+    for idx, item in enumerate(items):
+        if item == "!":
+            items[idx] = "aborted"
+            if isinstance(meta, dict):
+                meta["aborted"] = True
+                meta["seen"] = idx
+            print(f"abort:{idx}")
+            raise ValueError("aborted batch item")
+        items[idx] = f"{prefix}:{normalize_label(item)}"
+    if isinstance(meta, dict):
+        meta["count"] = len(items)
+        meta["status"] = "done"
+    print(f"done:{len(items)}")
+    return len(items)
+
+
+def transform_records(rows):
+    index = {}
+    tags = []
+    for row in rows:
+        tag = tagged_code(row["tag"])
+        tags.append(tag)
+        index[row["id"]] = {
+            "labels": [normalize_label(x) for x in row["labels"]],
+            "meta": {1: row["rank"], "tag": tag},
         }
+    return {
+        "summary": {"count": len(rows), "tags": tags},
+        "index": index,
     }
+
+
+def build_report(name, score, note="legacy"):
+    clean = normalize_label(name)
+    return {
+        "name": clean,
+        "score": score,
+        "version": 1,
+        "note": note,
+        "trace": f"orig:{clean}",
+    }
+"#;
+
+const TARGET_BEHAVIORS: &str = r#"
+from target_dep import format_target_tag
+from shared_dep import normalize_label
+
+
+def parse_pair(raw):
+    if not isinstance(raw, str):
+        raise TypeError("raw pair must be a string")
+    if "=" not in raw:
+        raise ValueError("missing '=' in pair")
+    left, right = raw.split("=", 1)
+    if not left.strip():
+        raise ValueError("empty label")
+    key = normalize_label(left)
+    if not right.strip():
+        raise KeyError("empty value for key")
+    return {"key": key, "value": right.strip()}
+
+
+def mutate_batch(items, meta=None, *, prefix="ok"):
+    for idx, item in enumerate(items):
+        if item == "!":
+            items[idx] = "aborted"
+            if isinstance(meta, dict):
+                meta["aborted"] = True
+                meta["seen"] = idx
+            print(f"abort:{idx}")
+            raise ValueError("aborted batch item")
+        items[idx] = f"{prefix}:{normalize_label(item)}"
+    if isinstance(meta, dict):
+        meta["count"] = len(items)
+        meta["status"] = "done"
+    print(f"done:{len(items)}")
+    return len(items)
+
+
+def transform_records(rows):
+    index = {}
+    tags = []
+    for row in rows:
+        tag = format_target_tag(row["tag"])
+        tags.append(tag)
+        index[row["id"]] = {
+            "labels": [normalize_label(x) for x in row["labels"]],
+            "meta": {1: row["rank"], "tag": tag},
+        }
+    return {
+        "summary": {"count": len(rows), "tags": tags},
+        "index": index,
+    }
+
+
+def build_report(name, score, note="legacy"):
+    clean = normalize_label(name)
+    return {
+        "name": clean,
+        "score": score,
+        "version": 2,
+        "note": "migrated" if note == "legacy" else note,
+        "trace": f"target:{format_target_tag(name)}",
+    }
+
+
+def health_check(items):
+    return {
+        "status": "ready",
+        "count": len(items),
+        "dep": format_target_tag("ok"),
+    }
+"#;
+
+const DISCOVER_PY: &str = r#"
+import json, sys
+target = json.load(sys.stdin)["session"]["target"]
+if target == "python":
+    print(json.dumps({"ok": {"units": ["behaviors", "behaviors-extra"]}}))
+else:
+    print(json.dumps({"error": {"code": "unsupported_target", "message": f"behaviors supports target python only; got {target!r}"}}))
+"#;
+
+const PREPARE_PY: &str = r#"
+import json, pathlib, sys
+session = json.load(sys.stdin)["session"]
+if session["target"] != "python":
+    print(json.dumps({"error": {"code": "unsupported_target", "message": f"behaviors supports target python only; got {session['target']!r}"}}))
+    sys.exit(0)
+out = pathlib.Path(session["workspace"])
+required = {"target": pathlib.Path("python/behaviors.py"), "target-dep": pathlib.Path("python/target_dep.py")}
+missing = [rel.as_posix() for rel in required.values() if not (out / rel).is_file()]
+if missing:
+    print(json.dumps({"error": {"code": "missing_artifacts", "message": f"stage {', '.join(missing)} under {out}"}}))
+else:
+    print(json.dumps({"ok": {"artifacts": {k: v.as_posix() for k, v in required.items()}}}))
+"#;
+
+fn target_behaviors(variant: &str) -> String {
+    let replaced = match variant {
+        "target" => return TARGET_BEHAVIORS.to_owned(),
+        "e1" => TARGET_BEHAVIORS.replace(
+            "raise ValueError(\"missing '=' in pair\")",
+            "raise TypeError(\"missing '=' in pair\")",
+        ),
+        "e2" => TARGET_BEHAVIORS.replace(
+            "def mutate_batch(items, meta=None, *, prefix=\"ok\"):\n    for idx, item in enumerate(items):\n        if item == \"!\":\n            items[idx] = \"aborted\"\n            if isinstance(meta, dict):\n                meta[\"aborted\"] = True\n                meta[\"seen\"] = idx\n            print(f\"abort:{idx}\")\n            raise ValueError(\"aborted batch item\")\n        items[idx] = f\"{prefix}:{normalize_label(item)}\"\n    if isinstance(meta, dict):\n        meta[\"count\"] = len(items)\n        meta[\"status\"] = \"done\"\n    print(f\"done:{len(items)}\")\n    return len(items)",
+            "def mutate_batch(items, meta=None, *, prefix=\"ok\"):\n    copied = list(items)\n    for idx, item in enumerate(copied):\n        if item == \"!\":\n            copied[idx] = \"aborted\"\n            if isinstance(meta, dict):\n                meta[\"aborted\"] = True\n                meta[\"seen\"] = idx\n            print(f\"abort:{idx}\")\n            raise ValueError(\"aborted batch item\")\n        copied[idx] = f\"{prefix}:{normalize_label(item)}\"\n    if isinstance(meta, dict):\n        meta[\"count\"] = len(copied)\n        meta[\"status\"] = \"done\"\n    return len(copied)",
+        ),
+        "e3" => TARGET_BEHAVIORS.replace(
+            "\"meta\": {1: row[\"rank\"], \"tag\": tag},",
+            "\"meta\": {\"tag\": tag, 1: row[\"rank\"]},",
+        ),
+        "e4" => TARGET_BEHAVIORS.replace("\"version\": 2,", "\"version\": 1,"),
+        "e5" => TARGET_BEHAVIORS.replace("\"score\": score,", "\"score\": score + 1,"),
+        "e6" => TARGET_BEHAVIORS.replace("\"status\": \"ready\",", "\"status\": \"degraded\","),
+        other => panic!("unknown behaviors variant: {other}"),
+    };
+    assert_ne!(
+        replaced, TARGET_BEHAVIORS,
+        "variant {variant} had no effect"
+    );
+    replaced
+}
+
+fn make_scenario(func: &str, args: Json, kwargs: Option<Json>) -> Scenario {
+    let mut entries = vec![json!(["fn", func]), json!(["args", args])];
+    if let Some(kwargs) = kwargs {
+        entries.push(json!(["kwargs", kwargs]));
+    }
+    Scenario::from_body(json!({
+        "steps": [{"action": "call", "input": {"$map": entries}}],
+        "points": {
+            "after-call": {
+                "after_step": 0,
+                "components": ["result", "args_after", "stdout", "x-kwargs-after"],
+            }
+        },
+    }))
+    .unwrap()
+}
+
+struct GeneratedArtifacts {
+    visible_pool: String,
+    hidden_pool: String,
+    contract: String,
+    ids: BTreeMap<String, String>,
+}
+
+fn build_artifacts() -> GeneratedArtifacts {
+    let visible_specs: [(&str, &str, Json, Option<Json>); 10] = [
+        ("err_ok", "parse_pair", json!([" Env = prod "]), None),
+        ("err_val", "parse_pair", json!(["no-equals"]), None),
+        ("err_key", "parse_pair", json!(["env="]), None),
+        ("err_type", "parse_pair", json!([123]), None),
+        ("err_msg", "parse_pair", json!(["   =val"]), None),
+        (
+            "mut_ok",
+            "mutate_batch",
+            json!([[" Alpha ", " Beta "]]),
+            Some(json!({"$map": [["meta", {"$map": [["count", 0]]}], ["prefix", "tag"]]})),
+        ),
+        (
+            "mut_exc",
+            "mutate_batch",
+            json!([["one", "!", "two"], {"$map": [["count", 0]]}]),
+            None,
+        ),
+        (
+            "coll",
+            "transform_records",
+            json!([[
+                {"$map": [["id", 10], ["tag", " Core "], ["labels", ["A ", " B"]], ["rank", 7]]},
+                {"$map": [["id", "b"], ["tag", "Edge"], ["labels", ["C"]], ["rank", 2]]},
+            ]]),
+            None,
+        ),
+        ("h7_change", "build_report", json!(["Alpha", 10]), None),
+        (
+            "h7_may_match",
+            "build_report",
+            json!(["Beta", 20, "fixed"]),
+            None,
+        ),
+    ];
+
+    let hidden_specs: [(&str, Json, Option<Json>); 3] = [
+        ("parse_pair", json!([" Region = eu-west "]), None),
+        (
+            "mutate_batch",
+            json!([[" X ", " Y "], {"$map": [["count", 0]]}]),
+            Some(json!({"$map": [["prefix", "h"]]})),
+        ),
+        (
+            "transform_records",
+            json!([[{"$map": [["id", 99], ["tag", " Held "], ["labels", ["Z"]], ["rank", 5]]}]]),
+            None,
+        ),
+    ];
+
+    let mut ids = BTreeMap::new();
+    let mut visible_pool = String::new();
+    for (name, func, args, kwargs) in visible_specs {
+        let scenario = make_scenario(func, args, kwargs);
+        ids.insert(name.to_owned(), scenario.scenario_id.clone());
+        writeln!(
+            visible_pool,
+            "{}",
+            canonical_json(&scenario.to_json()).unwrap()
+        )
+        .unwrap();
+    }
+
+    let mut hidden_pool = String::new();
+    for (func, args, kwargs) in hidden_specs {
+        let scenario = make_scenario(func, args, kwargs);
+        writeln!(
+            hidden_pool,
+            "{}",
+            canonical_json(&scenario.to_json()).unwrap()
+        )
+        .unwrap();
+    }
+
+    let new_req = make_scenario("health_check", json!([["a", "b"]]), None);
+    let new_sid = new_req.scenario_id.clone();
+    ids.insert("new_req".into(), new_sid.clone());
+
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "behaviors",
+        "revision": 1,
+        "compare": {"key_order": true, "messages": true},
+        "new_requirement_scenarios": [new_req.to_json()],
+        "rules": {
+            "err-msg-may-differ": {
+                "category": "may-differ",
+                "selector": {
+                    "scenario": ids["err_msg"],
+                    "path": "after-call:$.result.error.message",
+                },
+            },
+            "report-change-version": {
+                "category": "must-change",
+                "selector": {
+                    "scenario": ids["h7_change"],
+                    "path": "after-call:$.result.ok{\"version\"}",
+                },
+                "expected": {"result": {"ok": {"$map": [["version", 2]]}}},
+            },
+            "report-change-note": {
+                "category": "may-differ",
+                "selector": {
+                    "scenario": ids["h7_change"],
+                    "path": "after-call:$.result.ok{\"note\"}",
+                },
+            },
+            "report-change-trace": {
+                "category": "excluded",
+                "selector": {
+                    "scenario": ids["h7_change"],
+                    "path": "after-call:$.result.ok{\"trace\"}",
+                },
+            },
+            "report-match-version": {
+                "category": "must-change",
+                "selector": {
+                    "scenario": ids["h7_may_match"],
+                    "path": "after-call:$.result.ok{\"version\"}",
+                },
+                "expected": {"result": {"ok": {"$map": [["version", 2]]}}},
+            },
+            "report-match-note": {
+                "category": "may-differ",
+                "selector": {
+                    "scenario": ids["h7_may_match"],
+                    "path": "after-call:$.result.ok{\"note\"}",
+                },
+            },
+            "report-match-trace": {
+                "category": "excluded",
+                "selector": {
+                    "scenario": ids["h7_may_match"],
+                    "path": "after-call:$.result.ok{\"trace\"}",
+                },
+            },
+            "health-check-new": {
+                "category": "new-requirement",
+                "selector": {
+                    "scenario": new_sid,
+                    "path": "after-call:$",
+                },
+                "expected": {
+                    "result": {
+                        "ok": {"$map": [["status", "ready"], ["count", 2], ["dep", "behaviors:ok"]]},
+                    },
+                    "args_after": [["a", "b"]],
+                    "stdout": {"$bytes": ""},
+                    "x-kwargs-after": {"$map": []},
+                },
+            },
+        },
+    });
+
+    GeneratedArtifacts {
+        visible_pool,
+        hidden_pool,
+        contract: canonical_json(&contract).unwrap(),
+        ids,
+    }
+}
+
+fn manifest_json() -> Json {
+    let driver = |import_root: &str| {
+        json!({
+            "name": "python-function",
+            "version": "0.1.0",
+            "execution": "batch",
+            "command": ["python3", {"file": "python-function"}],
+            "files": ["python-function", "default-codec", "shared-dep"],
+            "slots": {
+                "module": "behaviors",
+                "import_root": import_root,
+                "observations": ["result", "args_after", "stdout", "x-kwargs-after"],
+            },
+            "env": {
+                "PYTHONHASHSEED": "0",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "PYTHONPATH": "deps",
+            },
+        })
+    };
+    json!({
+        "schema": "urn:ata-protocol:schema:manifest:0",
+        "name": TOOL,
+        "version": "0.1.0",
+        "operations": {
+            "discover": {"mode": "own", "command": ["python3", "discover.py"]},
+        },
+        "sources": {
+            "python": {"driver": driver("src")},
+        },
+        "targets": {
+            "python": {
+                "prepare": {"mode": "own", "command": ["python3", "prepare.py"]},
+                "driver": driver("python"),
+                "files": {"prepare": "prepare.py"},
+            },
+        },
+        "files": {
+            "discover": "discover.py",
+            "python-function": "vendor/python-function/driver.py",
+            "default-codec": "vendor/python-function/codecs/default.py",
+            "shared-dep": "deps/shared_dep.py",
+            "behaviors-pool": "pools/behaviors.jsonl",
+            "behaviors-extra-pool": "pools/behaviors-extra.jsonl",
+            "behaviors-contract": "contract.json",
+        },
+        "original_files": {"behaviors": "src/behaviors.py"},
+        "scenario_pools": {
+            "behaviors": "behaviors-pool",
+            "behaviors-extra": "behaviors-extra-pool",
+        },
+    })
 }
 
 struct Fixture {
@@ -56,22 +487,42 @@ impl Fixture {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("project");
         let workspace = root.join("migrated");
-        let source_tool = checkout().join("tools").join(TOOL);
         let tool_dir = temp.path().join("tools").join(TOOL);
 
-        copy_tree(&source_tool.join("project/src"), &root.join("src"));
-        copy_tree(
-            &source_tool.join("project/target"),
-            &workspace.join("python"),
-        );
-        if variant != "target" {
-            fs::copy(
-                source_tool.join(format!("project/{variant}/behaviors.py")),
-                workspace.join("python/behaviors.py"),
-            )
-            .unwrap();
-        }
-        copy_tree(&source_tool, &tool_dir);
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/behaviors.py"), ORIGINAL_BEHAVIORS).unwrap();
+
+        fs::create_dir_all(workspace.join("python")).unwrap();
+        fs::write(workspace.join("python/target_dep.py"), TARGET_DEP).unwrap();
+        fs::write(
+            workspace.join("python/behaviors.py"),
+            target_behaviors(variant),
+        )
+        .unwrap();
+
+        let artifacts = build_artifacts();
+        ata_testkit::install_python_driver(&tool_dir.join("vendor/python-function"));
+        fs::create_dir_all(tool_dir.join("deps")).unwrap();
+        fs::create_dir_all(tool_dir.join("pools")).unwrap();
+        fs::write(tool_dir.join("discover.py"), DISCOVER_PY).unwrap();
+        fs::write(tool_dir.join("prepare.py"), PREPARE_PY).unwrap();
+        fs::write(tool_dir.join("deps/shared_dep.py"), SHARED_DEP).unwrap();
+        fs::write(
+            tool_dir.join("pools/behaviors.jsonl"),
+            artifacts.visible_pool,
+        )
+        .unwrap();
+        fs::write(
+            tool_dir.join("pools/behaviors-extra.jsonl"),
+            artifacts.hidden_pool,
+        )
+        .unwrap();
+        fs::write(tool_dir.join("contract.json"), artifacts.contract).unwrap();
+        fs::write(
+            tool_dir.join(MANIFEST_FILE),
+            canonical_json(&manifest_json()).unwrap(),
+        )
+        .unwrap();
 
         Self {
             root,
@@ -176,46 +627,11 @@ impl Fixture {
 }
 
 fn default_contract_text() -> String {
-    fs::read_to_string(checkout().join("tools").join(TOOL).join("contract.json")).unwrap()
+    build_artifacts().contract
 }
 
 fn scenario_ids() -> BTreeMap<String, String> {
-    let pool_path = checkout()
-        .join("tools")
-        .join(TOOL)
-        .join("pools/behaviors.jsonl");
-    let pool_ids: Vec<String> = fs::read_to_string(pool_path)
-        .unwrap()
-        .lines()
-        .map(|line| {
-            parse_strict(line).unwrap()["scenario_id"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .collect();
-    assert_eq!(pool_ids.len(), 10);
-    let contract = parse_strict(&default_contract_text()).unwrap();
-    let new_req_id = contract["new_requirement_scenarios"][0]["scenario_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let names = [
-        "err_ok",
-        "err_val",
-        "err_key",
-        "err_type",
-        "err_msg",
-        "mut_ok",
-        "mut_exc",
-        "coll",
-        "h7_change",
-        "h7_may_match",
-    ];
-    let mut map: BTreeMap<String, String> =
-        names.into_iter().map(str::to_owned).zip(pool_ids).collect();
-    map.insert("new_req".into(), new_req_id);
-    map
+    build_artifacts().ids
 }
 
 fn assert_rejected_at(
