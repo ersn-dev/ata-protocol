@@ -110,7 +110,7 @@ fn publishing_repairs_a_damaged_object() {
     let ws = Workspace::new();
     ws.init();
     let mut tx = ws.store().lock().unwrap();
-    let text = "canonical IDL";
+    let text = "canonical object";
     let expected = digest(text);
     tx.commit(publish(text), vec![staged(text)]).unwrap();
     let path = ws.path(&format!("objects/{}", &expected[7..]));
@@ -141,11 +141,13 @@ fn publishing_leaves_a_correct_object_untouched() {
     let ws = Workspace::new();
     ws.init();
     let mut tx = ws.store().lock().unwrap();
-    tx.commit(publish("idl"), vec![staged("idl")]).unwrap();
-    let path = ws.path(&format!("objects/{}", &digest("idl")[7..]));
+    tx.commit(publish("object"), vec![staged("object")])
+        .unwrap();
+    let path = ws.path(&format!("objects/{}", &digest("object")[7..]));
     // A replacement is a rename of a new file, so it cannot keep the inode.
     let inode = fs::metadata(&path).unwrap().ino();
-    tx.commit(publish("idl"), vec![staged("idl")]).unwrap();
+    tx.commit(publish("object"), vec![staged("object")])
+        .unwrap();
     assert_eq!(fs::metadata(path).unwrap().ino(), inode);
 }
 
@@ -158,10 +160,10 @@ fn publishing_refuses_a_symlink_at_the_object_address() {
     tx.commit(publish("first"), vec![staged("first")]).unwrap();
     let outside = ws.temp.join("outside");
     fs::write(&outside, "untouched").unwrap();
-    let path = ws.path(&format!("objects/{}", &digest("idl")[7..]));
+    let path = ws.path(&format!("objects/{}", &digest("object")[7..]));
     std::os::unix::fs::symlink(&outside, &path).unwrap();
     assert_eq!(
-        tx.commit(publish("idl"), vec![staged("idl")])
+        tx.commit(publish("object"), vec![staged("object")])
             .unwrap_err()
             .code,
         ErrorCode::InvalidStateFile
