@@ -37,15 +37,26 @@ pub fn mcp_bin() -> PathBuf {
     MCP_BIN.clone()
 }
 
-/// Install the draft tool and its input-only scenario pool. Returns its manifest directory.
-/// Panics if the fixture could not be installed or a scenario is invalid.
-pub fn install_test_tool(directory: PathBuf, inputs: &[i64], components: &[&str]) -> PathBuf {
-    let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
-    let manifest = parse_strict(INC_MANIFEST_JSON).unwrap();
+/// Directory holding the test-only Python function batch driver fixture.
+pub fn python_driver_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/python-driver")
+}
+
+/// Copy the test-only Python function driver (`driver.py` and `codecs/default.py`) into `directory`.
+/// Panics if the files cannot be copied.
+pub fn install_python_driver(directory: &Path) {
+    let driver = python_driver_dir();
     fs::create_dir_all(directory.join("codecs")).unwrap();
     for file in ["driver.py", "codecs/default.py"] {
         fs::copy(driver.join(file), directory.join(file)).unwrap();
     }
+}
+
+/// Install the draft tool and its input-only scenario pool. Returns its manifest directory.
+/// Panics if the fixture could not be installed or a scenario is invalid.
+pub fn install_test_tool(directory: PathBuf, inputs: &[i64], components: &[&str]) -> PathBuf {
+    let manifest = parse_strict(INC_MANIFEST_JSON).unwrap();
+    install_python_driver(&directory);
     let mut pool = String::new();
     for input in inputs {
         let scenario = Scenario::from_body(json!({
