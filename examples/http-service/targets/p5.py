@@ -1,5 +1,5 @@
-"""Target P5: correct except for the `x-request-id` format (random UUIDs), which the contract
-puts out of scope; it must pass."""
+"""Target P5: correct except for the `x-request-id` format (random UUIDs), of which the contract
+checks only the type; it must pass."""
 
 import uuid
 

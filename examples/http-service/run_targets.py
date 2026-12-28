@@ -5,7 +5,7 @@
 A tool-side smoke check, not the checker: this script drives the scenario pool step by step
 over `ata-driver-sequence/0` (as the runner does), runs the original twice to show its
 observations reproduce, and applies `contract.json` in the narrow form this tool needs
-(`must-change` at one status, `excluded` headers) to list each target's differences. It exits
+(`must-change` at one status, `match-type` headers) to list each target's differences. It exits
 1 when a target's differences are not the frozen ones from the preregistered expectations. The kernel's verdict
 comes from the real pipeline.
 """
@@ -131,28 +131,28 @@ def fields(observation):
 
 
 def contract_view():
-    """Expected statuses and excluded headers, keyed by scenario and point."""
-    expected, excluded = {}, {}
+    """Expected statuses and the headers checked by type only, keyed by scenario and point."""
+    expected, by_type = {}, {}
     for rule in CONTRACT["rules"].values():
         point, _, path = rule["selector"]["path"].partition(":")
         if rule["category"] == "must-change" and path == '$.result.ok{"status"}':
             status = dict(rule["expected"]["result"]["ok"]["$map"])["status"]
             expected[(NAMES[rule["selector"]["scenario"]], point)] = json.dumps(status)
-        elif rule["category"] == "excluded" and path.startswith('$.result.ok{"headers"}{'):
+        elif rule["category"] == "match-type" and path.startswith('$.result.ok{"headers"}{'):
             scope = rule["selector"].get("scenario"), point
-            excluded.setdefault(scope, set()).add(json.loads(path[len('$.result.ok{"headers"}{'):-1]))
+            by_type.setdefault(scope, set()).add(json.loads(path[len('$.result.ok{"headers"}{'):-1]))
         else:
             raise ValueError(f"run_targets.py does not apply rule {rule}")
-    return expected, excluded
+    return expected, by_type
 
 
-def excluded_headers(excluded, scenario, point):
-    return excluded.get((None, point), set()) | excluded.get((scenario, point), set())
+def headers_by_type(by_type, scenario, point):
+    return by_type.get((None, point), set()) | by_type.get((scenario, point), set())
 
 
 def reproduces(baseline, replay):
     """Compare complete observations, preserving ordered maps and masking selected values only."""
-    _, excluded = contract_view()
+    _, by_type = contract_view()
     if baseline.keys() != replay.keys():
         return False
     for sid, points in baseline.items():
@@ -160,46 +160,28 @@ def reproduces(baseline, replay):
         if isinstance(other, str) or points.keys() != other.keys():
             return False
         for point, observation in points.items():
-            names = excluded_headers(excluded, sid, point)
-            expected, actual = observation, other[point]
-            if names:
-                expected_headers = header_entries(expected)
-                actual_headers = header_entries(actual)
-                if expected_headers is not None and actual_headers is not None:
-                    counts = {name: (sum(key == name for key, _ in expected_headers),
-                                     sum(key == name for key, _ in actual_headers)) for name in names}
-                    shared = {name for name, pair in counts.items() if pair == (1, 1)}
-                    one_sided = {name for name, pair in counts.items() if pair in ((0, 1), (1, 0))}
-                    expected = mask_headers(expected, expected_headers, shared, one_sided)
-                    actual = mask_headers(actual, actual_headers, shared, one_sided)
+            names = headers_by_type(by_type, sid, point)
+            expected, actual = (masked(o, names) for o in (observation, other[point]))
             if json.dumps(expected, sort_keys=True) != json.dumps(actual, sort_keys=True):
                 return False
     return True
 
 
-def header_entries(observation):
+def masked(observation, names):
+    """The observation with the value of each header in `names` replaced by its type."""
     result = observation["result"].get("ok")
-    if not isinstance(result, dict):
-        return None
-    headers = [value for key, value in result.get("$map", ()) if key == "headers"]
-    return headers[0]["$map"] if len(headers) == 1 else None
-
-
-def mask_headers(observation, entries, shared, one_sided):
-    if not (shared or one_sided):
+    if not (names and isinstance(result, dict)):
         return observation
-    result = observation["result"]
-    value = result["ok"]
-    masked = [[name, None if isinstance(name, str) and name in shared else field]
-              for name, field in entries if not isinstance(name, str) or name not in one_sided]
-    return {**observation, "result": {**result, "ok": {**value, "$map": [
-        [key, {**item, "$map": masked} if key == "headers" else item]
-        for key, item in value["$map"]
-    ]}}}
+    value = [
+        [key, {"$map": [[name, type(field).__name__ if name in names else field] for name, field in item["$map"]]}
+         if key == "headers" else item]
+        for key, item in result["$map"]
+    ]
+    return {**observation, "result": {**observation["result"], "ok": {"$map": value}}}
 
 
 def differences(baseline, target):
-    must_change, excluded = contract_view()
+    must_change, by_type = contract_view()
     diffs, failed = set(), set()
     for sid, points in baseline.items():
         name = NAMES[sid]
@@ -207,12 +189,12 @@ def differences(baseline, target):
             failed.add(name)
             continue
         for point, observation in points.items():
-            want, got = fields(observation), fields(target[sid][point])
+            names = headers_by_type(by_type, sid, point)
+            want, got = fields(masked(observation, names)), fields(masked(target[sid][point], names))
             if (name, point) in must_change:
                 want["status"] = must_change[(name, point)]
-            removed = {f"header:{name}" for name in excluded_headers(excluded, sid, point)}
             for field in set(want) | set(got):
-                if field not in removed and want.get(field) != got.get(field):
+                if want.get(field) != got.get(field):
                     diffs.add((name, point, field))
     return diffs, failed
 

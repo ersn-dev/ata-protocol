@@ -2,6 +2,7 @@
 //! (`behaviors`, `calc`, `cross_target`, `textkit`) through the embedded runtime.
 //!
 //! - `behaviors`: gate outcomes for each behavior kind and wrong target.
+//! - `changing`: rules proposed for values that change on every run.
 //! - `scenarios`: end-to-end scenarios (`calc`, `cross_target`, `textkit`).
 //! - `final_check`: sealed inputs are made by the gate, not before; agent answers to additions.
 //! - `sealed_inputs`: which sealed inputs are kept, and when making them stops.
@@ -11,6 +12,7 @@
 //! fixture.
 
 mod behaviors;
+mod changing;
 mod final_check;
 mod scenarios;
 mod sealed_inputs;

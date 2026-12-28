@@ -307,52 +307,24 @@ fn http_service_example_runs_with_ata_cli() {
         parse_strict(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
     };
 
-    // First start initializes the session and refuses recording because `x-request-id` is random
-    // until the contract excluding it is proposed and approved.
-    let first = ata_cmd(&["start", "--tool", "http-service", "--workspace", "migrated"])
-        .arg("--json")
-        .output()
-        .unwrap();
-    assert_eq!(
-        first.status.code(),
-        Some(2),
-        "stdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&first.stdout),
-        String::from_utf8_lossy(&first.stderr)
-    );
-    let stderr = String::from_utf8_lossy(&first.stderr);
-    assert!(
-        stderr.contains("two runs on the original gave different results"),
-        "{stderr}"
-    );
-
-    // Stage an exclusions-only contract first so `ata start --again` can reproduce the original
-    // despite its random `x-request-id` header; `must-change` rules require recorded scenarios.
-    let contract_path = http_service.join("contract.json");
-    let mut exclusions = parse_strict(&fs::read_to_string(&contract_path).unwrap()).unwrap();
-    exclusions["rules"]
-        .as_object_mut()
-        .unwrap()
-        .retain(|_, rule| rule["category"] == "excluded");
-    let exclusions_path = root.path().join("exclusions.json");
-    fs::write(&exclusions_path, exclusions.to_string()).unwrap();
-    ata_json(
-        &[
-            "propose",
-            "drafts",
-            "--contract",
-            exclusions_path.to_str().unwrap(),
-            "--reason",
-            "exclude per-request correlation ids while recording",
-        ],
+    // `x-request-id` is random, so the first start proposes to check only its type, and records.
+    let started = ata_json(
+        &["start", "--tool", "http-service", "--workspace", "migrated"],
         0,
     );
+    assert_eq!(started["recording"]["pending"], json!([]), "{started}");
+    let checked_by_type = started["proposals"][0]["match_type"].as_array().unwrap();
+    // One path for each point name that the scenarios have.
+    assert_eq!(checked_by_type.len(), 9, "{started}");
+    assert!(
+        checked_by_type.iter().all(|path| path
+            .as_str()
+            .is_some_and(|path| path.ends_with(r#"{"headers"}{"x-request-id"}"#))),
+        "{started}"
+    );
 
-    let started = ata_json(&["start", "--again"], 0);
-    assert_eq!(started["units"][0]["unit"], "drafts", "{started}");
-    assert_eq!(started["units"][0]["source"], "http", "{started}");
-
-    // Now that the scenarios are recorded, propose and approve the full contract.
+    // The full contract holds the same rules and requires the new status.
+    let contract_path = http_service.join("contract.json");
     let proposed = ata_json(
         &[
             "propose",
@@ -360,7 +332,7 @@ fn http_service_example_runs_with_ata_cli() {
             "--contract",
             contract_path.to_str().unwrap(),
             "--reason",
-            "exclude per-request ids and require 422 on untitled publish",
+            "check request ids by type and require 422 on untitled publish",
         ],
         0,
     );
@@ -391,23 +363,32 @@ fn http_service_example_runs_with_ata_cli() {
     );
     assert_eq!(diffs[0]["example"]["actual"]["text"], "500", "{failed}");
 
-    // Matching target k satisfies all 14 behavioral outputs (13 matches + 1 must-change, with 13
-    // excluded x-request-id headers) and passes copy_scan cleanly.
+    // Matching target k satisfies all 27 outputs (13 matches, 1 must-change and 13 x-request-id
+    // headers checked by type only) and passes copy_scan cleanly.
     fs::copy(http_service.join("targets/k.py"), target_dir.join("app.py")).unwrap();
     let checked = ata_json(&["--final", "drafts"], 0);
     assert_eq!(checked["end_state"], "done", "{checked}");
     let unit = &checked["units"][0];
     assert_eq!(unit["event"]["passed"], true, "{checked}");
     assert_eq!(unit["differences"], json!([]), "{checked}");
-    assert_eq!(unit["outputs_matched"], 14, "{checked}");
-    assert_eq!(unit["outputs_total"], 14, "{checked}");
+    assert_eq!(unit["outputs_matched"], 27, "{checked}");
+    assert_eq!(unit["outputs_total"], 27, "{checked}");
     assert_eq!(
         unit["event"]["counts"],
-        json!({"excluded": 13, "match": 13, "meets-new-expectation": 1}),
+        json!({"differs-as-allowed": 13, "match": 13, "meets-new-expectation": 1}),
         "{checked}"
     );
     assert_eq!(
         unit["independence"]["copy_scan"]["status"], "pass",
         "{checked}"
     );
+
+    // Target p5 writes its ids in another format, still a string.
+    fs::copy(
+        http_service.join("targets/p5.py"),
+        target_dir.join("app.py"),
+    )
+    .unwrap();
+    let other_ids = ata_json(&["--final", "drafts"], 0);
+    assert_eq!(other_ids["end_state"], "done", "{other_ids}");
 }
