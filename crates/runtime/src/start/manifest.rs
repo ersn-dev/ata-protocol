@@ -18,7 +18,7 @@ use ata_types::{
 };
 
 use super::Commands;
-use crate::diff::{inside, invalid, leaves, matches, split, value_start};
+use crate::diff::{inside, invalid, join, leaves, matches, split, value_start};
 
 /// The folder for the files that `ata start` writes.
 pub(super) const FOLDER: &str = "ata";
@@ -216,6 +216,110 @@ impl Plan {
             true => vec!["the rest of the manifest"],
             false => differing,
         }
+    }
+}
+
+/// The `ata start --again` command, as a shell reads it, that gives the generated `manifest` with
+/// `more` files shared; `None` when the options of the manifest cannot be told.
+pub(crate) fn again_command(
+    root: &Path,
+    manifest: &Json,
+    workspace: &str,
+    more: &[&str],
+) -> Option<String> {
+    let mut saved = manifest.clone();
+    saved.as_object_mut()?.remove(NOTE);
+    let slots = |side: &str| manifest.pointer(&format!("/{side}/driver/slots"));
+    let strings = |json: &Json| -> Option<Vec<String>> {
+        let items = json.as_array()?.iter();
+        items.map(|item| item.as_str().map(str::to_owned)).collect()
+    };
+    let words = |side: &str| {
+        let words = slots(side)?["program"].as_array()?.iter();
+        let words = words.map(|word| match &word["run_file"] {
+            // A bare name would be looked up on PATH.
+            Json::String(path) if !path.contains('/') => Some(format!("./{path}")),
+            Json::String(path) => Some(path.clone()),
+            _ => word.as_str().map(str::to_owned),
+        });
+        Some(join(&words.collect::<Option<Vec<_>>>()?))
+    };
+    let shared = manifest["shared_files"].as_object()?.values();
+    let build = manifest.pointer("/targets/new/prepare/slots/build");
+    let mut pass_env = strings(&slots("sources/old")?["pass_env"])?;
+    pass_env.retain(|name| name != "PATH");
+    let timeout = slots("sources/old")?["timeout_seconds"].to_string();
+    let mut commands = Commands {
+        old: words("sources/old")?,
+        new: words("targets/new")?,
+        build: match build {
+            Some(words) => Some(join(&strings(words)?)),
+            None => None,
+        },
+        shared: shared
+            .map(|path| path.as_str().map(str::to_owned))
+            .collect::<Option<_>>()?,
+        old_dir: None,
+        new_dir: None,
+        pass_env,
+        timeout_seconds: timeout.parse().ok()?,
+    };
+    let old_dir = PathBuf::from(manifest.pointer("/original_files/old")?.as_str()?);
+    // A folder is named only where the commands do not show it.
+    let gives_it = |commands: &Commands| {
+        Plan::new(root, commands).is_ok_and(|plan| plan.is_written_as(saved.clone()))
+    };
+    let folders = [(false, false), (true, false), (false, true), (true, true)];
+    folders.into_iter().find(|&(old, new)| {
+        commands.old_dir = old.then(|| old_dir.clone());
+        commands.new_dir = new.then(|| workspace.into());
+        gives_it(&commands)
+    })?;
+
+    let mut line = String::from("ata start --again");
+    let mut option = |name: &str, value: &str| {
+        line.push_str(&format!(" {name} {}", shell_word(value)));
+    };
+    option("--old", &commands.old);
+    option("--new", &commands.new);
+    if let Some(build) = &commands.build {
+        option("--build", build);
+    }
+    if let Some(folder) = &commands.old_dir {
+        option("--old-dir", &slash_path(folder));
+    }
+    if let Some(folder) = &commands.new_dir {
+        option("--new-dir", &slash_path(folder));
+    }
+    for name in &commands.pass_env {
+        option("--pass-env", name);
+    }
+    if commands.timeout_seconds != super::DEFAULT_TIMEOUT_SECONDS {
+        option("--timeout-seconds", &timeout);
+    }
+    for path in commands
+        .shared
+        .iter()
+        .map(String::as_str)
+        .chain(more.iter().copied())
+    {
+        match path.starts_with('-') {
+            true => option("--shared", &format!("./{path}")),
+            false => option("--shared", path),
+        }
+    }
+    Some(line)
+}
+
+/// `value` as one word of a command line that a person runs.
+fn shell_word(value: &str) -> String {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "_-./=:,+@".contains(c);
+    if !value.is_empty() && value.chars().all(is_plain) {
+        value.into()
+    } else if cfg!(windows) {
+        format!("\"{}\"", value.replace('"', "\\\""))
+    } else {
+        format!("'{}'", value.replace('\'', r"'\''"))
     }
 }
 
@@ -525,7 +629,7 @@ fn outermost(shared: Vec<Shared>) -> Vec<String> {
 }
 
 /// `path` from the project folder with `/`; `None` when it is not inside or holds `..`.
-pub(super) fn project_path(root: &Path, path: &Path) -> Option<String> {
+pub(crate) fn project_path(root: &Path, path: &Path) -> Option<String> {
     // The project folder may be named through a link.
     let resolved = path
         .is_absolute()

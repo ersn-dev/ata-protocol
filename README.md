@@ -157,7 +157,7 @@ In practice you tell your agent something like "Move this project to Rust. Use A
 
 ## How it works
 
-1. **`ata start`**, once. It records what the old program does, writes `ata/ata-tool.json` and `ata/inputs.jsonl`, keeps its records in `.ata/`, and adds one line to `AGENTS.md` that tells agents to use it. In the final check each program gets only its own folder, `PATH`, and what you name: `--shared PATH` for data that both read, `--pass-env NAME` for a variable.
+1. **`ata start`**, once. It records what the old program does, writes `ata/ata-tool.json` and `ata/inputs.jsonl`, keeps its records in `.ata/`, and adds one line to `AGENTS.md` that tells agents to use it. In the final check each program gets only its own folder, `PATH`, and what you name: `--shared PATH` for data that both read, `--pass-env NAME` for a variable. `ata start` warns when the old program's text names a file of the project that the programs do not get, and `ata` and `ata --final` keep a line about it.
 2. **`ata diff`**, after each part. It builds the new program and runs both on the recorded inputs. This is help while writing, not proof.
 3. **`ata --final`**, before the agent says it is done. When the inputs the agent can see pass, ATA makes new ones it has not seen and runs those too.
 4. **You read the report.** It says what matches, what differs, what was never tried, where the inputs came from, how often the check ran, and what waits for your decision.

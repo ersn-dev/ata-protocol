@@ -149,6 +149,8 @@ here. When a command does not show it, as with npm start, ata start stops and
 asks for --old-dir or --new-dir. The two must not overlap, because the new
 program never gets the old one. Neither gets any other file of the project:
 name what both read with --shared, and variables besides PATH with --pass-env.
+A warning names files that they do not get although the old program's text names
+them, and the command that shares them.
 When the old program fails on every input because of a file or variable that is
 missing, the answer names it, and nothing is set up.
 

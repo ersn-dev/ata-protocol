@@ -46,12 +46,12 @@ use crate::{
     },
     side_error,
     snapshot::{active_snapshot_file_bytes, active_snapshot_manifest, require_runnable},
-    tool_session,
+    tool_session, unshared,
     work::{Marks, SavedDiff},
     workspace::{private_directory, resolve},
 };
 use manifest::{FOLDER, NAME, OBSERVED, POOL, Plan, SOURCE};
-pub(crate) use manifest::{MANIFEST, UNIT, is_generated_manifest};
+pub(crate) use manifest::{MANIFEST, UNIT, again_command, is_generated_manifest, project_path};
 
 /// The line that `ata start` adds to `AGENTS.md`.
 pub const AGENTS_LINE: &str = "This migration uses ATA. Run `ata` first; when `ata --final` says the behavior check is done, no more ATA checks are needed unless you change the code.";
@@ -359,6 +359,11 @@ pub fn start(
         && SavedDiff::read(&store)?.as_ref() != Some(saved)
     {
         saved.write(&store)?;
+    }
+
+    if is_generated {
+        unshared::keep_inputs(&root, &store, &inputs.files)?;
+        warnings.extend(runtime.unshared_warning(&trial_files));
     }
 
     let defaults =
@@ -1030,6 +1035,8 @@ pub struct Inputs {
     pub(crate) marks: BTreeMap<String, Marks>,
     /// How many were left out because they are the same as another one.
     pub(crate) repeated: usize,
+    /// The files and folders that the inputs were read from.
+    pub files: Vec<PathBuf>,
 }
 
 impl Inputs {

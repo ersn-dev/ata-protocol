@@ -47,6 +47,9 @@ fn write_head(out: &mut impl Write, migration: &MigrationStatus) -> io::Result<(
         )?,
         None => {}
     }
+    if let Some(line) = &migration.not_shared {
+        writeln!(out, "{}", printable(line))?;
+    }
     writeln!(
         out,
         "\nMigration: {}, new program in {}",

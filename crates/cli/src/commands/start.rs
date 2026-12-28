@@ -145,12 +145,13 @@ impl Start {
         } else {
             StartFrom::Saved
         };
-        let samples = match self.samples {
-            Some(directory) => read_samples(&directory)?,
+        let samples = match &self.samples {
+            Some(directory) => read_samples(directory)?,
             None => Vec::new(),
         };
-        let lines = self.inputs.map(|path| read_text(&path)).transpose()?;
-        let inputs = Inputs::new(samples, lines.as_deref())?;
+        let lines = self.inputs.as_deref().map(read_text).transpose()?;
+        let mut inputs = Inputs::new(samples, lines.as_deref())?;
+        inputs.files = self.inputs.into_iter().chain(self.samples).collect();
         if self.part.is_some() && !self.again && lines.is_none() {
             return Err(crate::invalid_request(
                 "--part names the part that --again records or that --inputs are for; give one of them",
