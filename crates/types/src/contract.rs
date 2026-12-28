@@ -484,7 +484,7 @@ impl Contract {
     }
 
     /// The implicit all-preserve contract with explicit comparison settings.
-    pub fn implicit_with(unit: impl Into<String>, compare: CompareSettings) -> Self {
+    fn implicit_with(unit: impl Into<String>, compare: CompareSettings) -> Self {
         Self::implicit_with_rules(unit, compare, Vec::new())
     }
 

@@ -332,7 +332,7 @@ pub const fn plain_diff_kind(kind: DiffKind) -> &'static str {
 }
 
 /// Convert a contract category into plain words for accepted differences.
-pub const fn plain_category(category: Category) -> &'static str {
+const fn plain_category(category: Category) -> &'static str {
     match category {
         Category::Excluded => "ignored",
         Category::MayDiffer => "allowed to differ",

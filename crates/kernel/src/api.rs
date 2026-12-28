@@ -102,17 +102,6 @@ impl KernelApi for Kernel {
         Ok(ctx.baseline(&request.unit)?.set)
     }
 
-    fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError> {
-        let ctx = self.open()?;
-        let discovered = ctx.unit(&request.unit)?;
-        self.require_supported(&ctx.session, &discovered)?;
-        let files = self
-            .target
-            .files(request.unit)
-            .map_err(|err| side_failure("target.files", err))?;
-        Ok(FilesResponse { files })
-    }
-
     fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError> {
         let ctx = self.open()?;
         let discovered = ctx.unit(&request.unit)?;

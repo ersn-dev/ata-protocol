@@ -10,12 +10,9 @@ use std::{
 };
 
 use ata_testkit::{fake_project, install_test_tool};
-use ata_types::{
-    independence::GateSummaryRequest,
-    json::{
-        canonical_json, parse_strict,
-        serde_json::{Value, json},
-    },
+use ata_types::json::{
+    canonical_json, parse_strict,
+    serde_json::{Value, json},
 };
 use tempfile::TempDir;
 
@@ -123,25 +120,19 @@ impl Harness {
         parse_strict(&text).expect("valid object json")
     }
 
-    fn gate_summary(&self, auth: &str) -> Value {
-        let mut rt = ata_runtime::open(
-            self.root().to_path_buf(),
-            ata_runtime::RuntimeConfig {
-                tool_roots: vec![self.tool_dir.parent().unwrap().to_path_buf()],
-                allow_direct: false,
-                key_dir: None,
-                authority_dir: Some(PathBuf::from(auth)),
-                separate: false,
-                check_budget: std::time::Duration::ZERO,
-            },
-        )
-        .unwrap();
-        let summary = rt
-            .gate_summary(GateSummaryRequest {
-                unit: Some("inc".into()),
-            })
-            .unwrap();
-        ata_types::json::serde_json::to_value(&summary.units[0]).unwrap()
+    fn latest_gate_report(&self, auth: &str, strict: bool) -> Value {
+        let mut args = vec!["--authority", auth, "--final", "inc"];
+        if strict {
+            args.push("--strict");
+        }
+        let unit = self.json(&args, 0)["units"][0].clone();
+        let report_digest = unit["event"]["report_digest"].as_str().unwrap();
+        let report = self.read_object(report_digest);
+        json!({
+            "passed": unit["passed"],
+            "independence": unit["independence"],
+            "report": report,
+        })
     }
 }
 
@@ -306,19 +297,13 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
         "{gate_strict_human}"
     );
 
-    let unit_summary = harness.gate_summary(auth);
-    assert_eq!(unit_summary["components"]["mode"], "strict");
-    assert_eq!(unit_summary["components"]["defaults"]["contract"], "tool");
-    assert_eq!(unit_summary["components"]["defaults"]["policy"], "tool");
-    assert_eq!(unit_summary["components"]["defaults"]["checkers"], "tool");
-    assert_eq!(unit_summary["components"]["sealed"]["batch_size"], 70);
-    assert_eq!(
-        unit_summary["components"]["checkers"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
+    let latest = harness.latest_gate_report(auth, true);
+    assert_eq!(latest["report"]["mode"], "strict");
+    assert_eq!(latest["report"]["defaults"]["contract"], "tool");
+    assert_eq!(latest["report"]["defaults"]["policy"], "tool");
+    assert_eq!(latest["report"]["defaults"]["checkers"], "tool");
+    assert_eq!(latest["report"]["independence"]["sealed"]["batch_size"], 70);
+    assert_eq!(latest["report"]["items"].as_array().unwrap().len(), 2);
 
     // Optional checker failure is caught in `--strict` even when `default` passes.
     fs::write(
@@ -375,9 +360,9 @@ fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
         let gate_out = harness.human(&["--authority", auth, "--final", "inc", "--verbose"], 0);
         assert!(gate_out.contains("tool: unpinned"), "{gate_out}");
 
-        let summary = harness.gate_summary(auth);
-        assert_eq!(summary["independence"]["checks"][2]["status"], "pass");
-        assert_eq!(summary["components"]["tool"]["snapshotted"], false);
+        let latest = harness.latest_gate_report(auth, false);
+        assert_eq!(latest["independence"]["checks"][2]["status"], "pass");
+        assert_eq!(latest["report"]["tool"]["snapshotted"], false);
     }
 
     // Case B: `copy_scan.enabled: false` in manifest policy -> copied-source not-run.
@@ -414,11 +399,14 @@ fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
         fs::write(&target_file, CLEAN_TARGET_NO_STDOUT).unwrap();
 
         harness.json(&["--authority", auth, "--final", "inc"], 0);
-        let summary = harness.gate_summary(auth);
-        let check = &summary["independence"]["checks"][1];
+        let latest = harness.latest_gate_report(auth, false);
+        let check = &latest["independence"]["checks"][1];
         assert_eq!(check["check"], "copied-source");
         assert_eq!(check["status"], "not-run");
-        assert_eq!(summary["components"]["copy_scan"]["status"], "not-run");
+        assert_eq!(
+            latest["report"]["independence"]["copy_scan"]["status"],
+            "not-run"
+        );
     }
 
     // Case C: `sealed.batch_size: 0` in manifest policy -> secret-inputs not-run.
@@ -453,10 +441,13 @@ fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
         fs::write(&target_file, CLEAN_TARGET_NO_STDOUT).unwrap();
 
         harness.json(&["--authority", auth, "--final", "inc"], 0);
-        let summary = harness.gate_summary(auth);
-        let check = &summary["independence"]["checks"][2];
+        let latest = harness.latest_gate_report(auth, false);
+        let check = &latest["independence"]["checks"][2];
         assert_eq!(check["check"], "secret-inputs");
         assert_eq!(check["status"], "not-run");
-        assert_eq!(summary["components"]["sealed"]["status"], "not-run");
+        assert_eq!(
+            latest["report"]["independence"]["sealed"]["status"],
+            "not-run"
+        );
     }
 }

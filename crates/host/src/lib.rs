@@ -442,24 +442,6 @@ impl TargetSide for ToolTarget {
         )
     }
 
-    fn files(&mut self, unit: String) -> Result<Vec<String>, SideError> {
-        self.checked().map_err(failure)?;
-        self.inspect(unit)
-            .map(|prepared| {
-                prepared
-                    .output
-                    .artifacts
-                    .into_values()
-                    .map(|path| {
-                        path.into_os_string()
-                            .into_string()
-                            .expect("JSON artifact path is UTF-8")
-                    })
-                    .collect()
-            })
-            .map_err(failure)
-    }
-
     fn revision(&mut self, unit: String) -> Result<String, SideError> {
         self.checked().map_err(failure)?;
         self.inspect(unit)

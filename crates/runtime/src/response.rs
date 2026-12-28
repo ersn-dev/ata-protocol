@@ -275,7 +275,7 @@ pub fn start(report: &StartReport) -> Value {
 }
 
 /// Encode the published baselines, staged candidates and untouched units in request order.
-pub fn record(response: &RecordResponse) -> Value {
+fn record(response: &RecordResponse) -> Value {
     let recorded: Vec<_> = response
         .recorded
         .iter()
@@ -440,7 +440,7 @@ fn accepted_group_json(group: &AcceptedGroup) -> Value {
 
 /// Encode one unit's final verification report. Never includes hidden points or unused sealed
 /// inputs.
-pub fn final_unit(unit: &FinalUnitReport) -> Value {
+fn final_unit(unit: &FinalUnitReport) -> Value {
     let gate = &unit.gate;
     let mut obj = json!({
         "end_state": unit.end_state.as_str(),
@@ -492,7 +492,7 @@ pub fn final_report(report: &FinalReport) -> Value {
 }
 
 /// Encode computed progress and evidence in discovery order.
-pub fn status(response: &StatusResponse) -> Value {
+fn status(response: &StatusResponse) -> Value {
     let units: Vec<_> = response
         .units
         .iter()
@@ -554,7 +554,7 @@ pub fn verdict(passed: bool, decisions: &Decisions, hidden_not_counted: bool) ->
 }
 
 /// Stable name for a unit's migration progress.
-pub const fn unit_status(status: UnitStatus) -> &'static str {
+const fn unit_status(status: UnitStatus) -> &'static str {
     match status {
         UnitStatus::Discovered => "discovered",
         UnitStatus::Recorded => "recorded",

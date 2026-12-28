@@ -269,12 +269,12 @@ fn assert_zero_hidden_leak(
         );
     }
 
-    let agent_ver = h.kernel.agent_compare(request()).unwrap();
+    let agent_ver = h.agent_kernel().compare(request()).unwrap().comparison;
     let ver_text = agent_ver.to_json().to_string();
     for needle in &forbidden {
         assert!(
             !ver_text.contains(needle),
-            "agent_compare leaked {needle:?}: {ver_text}"
+            "agent compare leaked {needle:?}: {ver_text}"
         );
     }
 }

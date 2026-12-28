@@ -4,10 +4,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::api::{ExecutionIsolation, ToolProvenance};
-use crate::compare::ComparisonSource;
-use crate::decisions::Decisions;
-use crate::policy::{DefaultsProvenance, VerificationMode};
 use crate::sides::MadeFrom;
 
 /// Returns whether an evidence item `kind` denotes a no-original-invocation checker.
@@ -241,104 +237,4 @@ pub struct CheckerKindSummary {
     pub failed: u64,
     /// Number of not-run items of this kind.
     pub not_run: u64,
-}
-
-/// Comparison settings and relaxation summary for the latest gate.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ComparisonSummary {
-    /// Whether map entry order was compared.
-    pub key_order: bool,
-    /// Whether error messages were compared.
-    pub messages: bool,
-    /// Whether native error names were compared.
-    pub error_native: bool,
-    /// Where the comparison settings came from (`default`, `tool`, or `contract`).
-    pub source: ComparisonSource,
-    /// Whether the active contract contains any `may-differ` or `excluded` rules.
-    pub has_contract_relaxations: bool,
-    /// Number of compared error pairs checked by error kind only.
-    pub errors_checked_by_kind_only: u64,
-}
-
-/// Underlying evidence components of a unit's latest gate.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GateComponents {
-    /// Per-arm output agreement (hidden arm exposes counts only, never points or scenario ids).
-    pub arms: Vec<ArmAgreement>,
-    /// Sealed scenario layer summary.
-    pub sealed: SealedSummary,
-    /// Execution isolation metadata.
-    pub execution_isolation: ExecutionIsolation,
-    /// Copy-scan layer summary.
-    pub copy_scan: CopyScanSummary,
-    /// Configured checker results grouped by kind.
-    pub checkers: Vec<CheckerKindSummary>,
-    /// Comparison settings in force and relaxation summary.
-    pub comparison: ComparisonSummary,
-    /// Whether the latest gate is stale relative to current inputs, baseline, contract, or policy.
-    pub stale: bool,
-    /// Explicit reasons why the latest gate is stale, when `stale` is `true`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub stale_reasons: Vec<String>,
-    /// Verification mode recorded by the latest gate (`default` or `strict`), if present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<VerificationMode>,
-    /// Provenance of contract, policy, and checker defaults recorded by the latest gate, if present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub defaults: Option<DefaultsProvenance>,
-    /// Tool provenance recorded by the latest gate, if present.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool: Option<ToolProvenance>,
-    /// Who accepted what the latest gate shows, as its report names it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub decisions: Option<Decisions>,
-}
-
-fn is_zero(n: &u64) -> bool {
-    *n == 0
-}
-
-/// Concrete facts and independence summary derived from a unit's latest trusted gate.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UnitGateSummary {
-    /// Discovered unit id.
-    pub unit: String,
-    /// Outcome of the latest trusted gate, or `None` if no trusted gate exists.
-    pub gate_passed: Option<bool>,
-    /// Total trusted gate runs recorded for this unit in the trusted log suffix.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub runs: u64,
-    /// Total trusted forced (`--again`) gate runs recorded for this unit.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub forced_runs: u64,
-    /// Timestamps of refused `--again` attempts under `ask` mode in the trusted log suffix.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rerun_refused_at: Vec<String>,
-    /// Exact behavioral matches across evaluated points.
-    pub outputs_matched: u64,
-    /// Total evaluated points across arms (excluding `excluded` and `not-run`).
-    pub outputs_total: u64,
-    /// Points not run due to driver timeout or earlier failure.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub outputs_not_run: u64,
-    /// The independence facts, present when a trusted gate exists.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub independence: Option<IndependenceFacts>,
-    /// Underlying evidence components, present when a trusted gate exists.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub components: Option<GateComponents>,
-}
-
-/// Select a unit or the entire session for latest gate summary inspection.
-#[derive(Debug, Clone, Default)]
-pub struct GateSummaryRequest {
-    /// `None` selects all discovered units.
-    pub unit: Option<String>,
-}
-
-/// Latest gate summaries for one or more units in discovery order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GateSummaryResponse {
-    /// Per-unit latest gate summaries in discovery order.
-    pub units: Vec<UnitGateSummary>,
 }

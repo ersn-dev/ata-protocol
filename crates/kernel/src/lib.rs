@@ -117,24 +117,6 @@ impl Kernel {
         }
     }
 
-    /// Construct an agent-channel kernel already bound to agent projections.
-    pub fn new_agent(
-        original: Box<dyn OriginalSide>,
-        target: Box<dyn TargetSide>,
-        comparator: Box<dyn Comparator>,
-        store: Box<dyn Store>,
-        clock: Box<dyn Clock>,
-    ) -> Self {
-        Self {
-            original,
-            target,
-            comparator,
-            store,
-            clock,
-            agent_channel: true,
-            sealed_inputs: None,
-        }
-    }
     /// Declared checker component identities available on the bound target.
     pub fn checkers(&self) -> Result<Vec<ComponentIdentity>, ApiError> {
         self.target

@@ -6,9 +6,12 @@ use std::{collections::BTreeSet, fs, path::Path, time::Duration};
 use ata_host::MANIFEST_FILE;
 use ata_runtime::{Runtime, open, open_agent, response};
 use ata_types::{
-    api::{AddInputsRequest, AgentKernelApi, ProposeRemovalRequest, RecordRequest, UnitInputs},
-    independence::GateSummaryRequest,
+    api::{
+        AddInputsRequest, AgentKernelApi as _, GateEnvironment, GateResponse,
+        ProposeRemovalRequest, RecordRequest, UnitInputs,
+    },
     json::{canonical_json, parse_strict, serde_json::json},
+    policy::VerificationMode,
     scenario::Scenario,
     state::Action,
 };
@@ -90,14 +93,9 @@ fn has_sealed_store(directory: &Path) -> bool {
     })
 }
 
-/// The number of sealed inputs that the latest gate of `textkit` ran and passed.
-fn sealed_run(runtime: &mut Runtime) -> u64 {
-    let summary = runtime
-        .gate_summary(GateSummaryRequest {
-            unit: Some("textkit".into()),
-        })
-        .unwrap();
-    let sealed = &summary.units[0].components.as_ref().unwrap().sealed;
+/// The number of sealed inputs that a gate of `textkit` ran and passed.
+fn sealed_run(gate: &GateResponse) -> u64 {
+    let sealed = &gate.sealed;
     assert_eq!(sealed.status, "pass", "{sealed:?}");
     let in_batches: u64 = sealed.batches.iter().map(|batch| batch.count).sum();
     assert_eq!(in_batches, sealed.batch_size);
@@ -138,18 +136,32 @@ fn a_gate_makes_runs_and_reveals_sealed_inputs_on_both_channels() {
 
     let mut runtime = open(fixture.root.clone(), config.clone()).unwrap();
     runtime.begin_check();
-    let gate = runtime.gate("textkit".into()).unwrap();
+    let gate = runtime
+        .gate_with_options(
+            "textkit".into(),
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            false,
+        )
+        .unwrap();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
     assert!(gate.event.revealed_digest.is_some());
-    assert!(sealed_run(&mut runtime) >= 30);
+    assert!(sealed_run(&gate) >= 30);
     assert!(has_sealed_store(&fixture.key));
     drop(runtime);
 
     let mut agent = open_agent(fixture.root.clone(), config).unwrap();
-    let verdict = agent.agent_gate(unit("textkit")).unwrap();
-    assert!(verdict.passed, "{:?}", verdict.reasons);
-    let mut runtime = fixture.open();
-    assert!(sealed_run(&mut runtime) >= 30);
+    let report = agent
+        .final_check(
+            vec!["textkit".into()],
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            false,
+        )
+        .unwrap();
+    let agent_gate = &report.units[0].gate;
+    assert!(agent_gate.event.passed, "{:?}", agent_gate.event.reasons);
+    assert!(sealed_run(agent_gate) >= 30);
 }
 
 #[test]
@@ -159,28 +171,32 @@ fn agent_adds_inputs_and_proposes_removal_without_evidence_or_a_stop() {
     let mut runtime = fixture.runtime();
     runtime.record(record()).unwrap();
     let recorded = runtime.api().baseline(unit("textkit")).unwrap().scenarios;
+    let mut request = inputs(&["from the agent"]);
+    request.units[0].scenarios.push(recorded[0].clone());
+    let added = runtime.add_inputs(request).unwrap();
+    assert_eq!((added.units[0].added, added.units[0].known), (1, 1));
     drop(runtime);
 
     let mut agent = open_agent(fixture.root.clone(), fixture.config()).unwrap();
-    let mut request = inputs(&["from the agent"]);
-    request.units[0].scenarios.push(recorded[0].clone());
-    let added = agent.agent_add_inputs(request).unwrap();
-    assert_eq!((added[0].added, added[0].known), (1, 1));
-
     let proposal = agent
-        .agent_propose_removal(ProposeRemovalRequest {
+        .propose_removal(ProposeRemovalRequest {
             unit: "textkit".into(),
             scenario_ids: vec![recorded[0].scenario_id.clone()],
             reason: "not a real input".into(),
         })
         .unwrap();
-    assert_eq!(proposal.action, Action::RemoveInputs);
+    assert_eq!(proposal.proposal.action, Action::RemoveInputs);
+    drop(agent);
 
     // Nothing waits for the decision.
-    let more = agent.agent_add_inputs(inputs(&["still working"])).unwrap();
-    assert_eq!(more[0].added, 1);
+    let mut runtime = fixture.open();
+    let more = runtime.add_inputs(inputs(&["still working"])).unwrap();
+    assert_eq!(more.units[0].added, 1);
+    drop(runtime);
+
+    let mut agent = open_agent(fixture.root.clone(), fixture.config()).unwrap();
     assert_eq!(
-        agent.agent_compare(unit("textkit")).unwrap().points.len(),
+        agent.agent_inputs(unit("textkit")).unwrap().scenarios.len(),
         5
     );
 }

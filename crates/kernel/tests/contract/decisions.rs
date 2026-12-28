@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::decisions::{AcceptedBy, DecisionMode, Decisions};
-use ata_types::independence::GateSummaryRequest;
 use ata_types::json::serde_json::Value as Json;
 use ata_types::policy::{CheckScenarios, POLICY_SCHEMA, ToolCheckerSpec};
 use ata_types::sealed::BaselineKind;
@@ -20,19 +19,31 @@ fn set_mode(h: &Calc, mode: DecisionMode) -> SetModeResponse {
     h.kernel().set_mode(SetModeRequest { mode }).unwrap()
 }
 
+struct Proposed {
+    id: String,
+    mode: Option<DecisionMode>,
+    rejected_before: Option<String>,
+}
+
 /// Propose a contract as an agent.
-fn propose(h: &Calc, revision: u64, rules: Json) -> AgentProposalSummary {
+fn propose(h: &Calc, revision: u64, rules: Json) -> Proposed {
     let contract = json!({
         "schema": "urn:ata-protocol:schema:contract:1", "unit": UNIT, "revision": revision,
         "compare": {"key_order": true, "messages": true}, "rules": rules,
     });
-    h.agent_kernel()
-        .agent_propose_contract(ProposeContractRequest {
+    let response = h
+        .agent_kernel()
+        .propose_contract(ProposeContractRequest {
             unit: UNIT.into(),
             contract: contract.to_string(),
             reason: "cannot be ported".into(),
         })
-        .unwrap()
+        .unwrap();
+    Proposed {
+        id: response.proposal.id,
+        mode: response.decision.and_then(|d| d.mode),
+        rejected_before: response.rejected_before,
+    }
 }
 
 fn propose_policy(h: &Calc, revision: u64, members: Json) -> ProposeResponse {
@@ -361,7 +372,7 @@ fn skip_publishes_a_changed_original_in_one_call_and_says_what_it_replaced() {
     let events = h.events().len();
     let mut response = h
         .agent_kernel()
-        .agent_record(RecordRequest { units: None })
+        .record(RecordRequest { units: None })
         .unwrap();
     assert!(response.pending.is_empty());
     let recorded = response.recorded.remove(0);
@@ -862,27 +873,25 @@ fn an_agent_learns_nothing_about_hidden_inputs_from_decisions() {
     let everything = reported(&h, &user).differences.unwrap();
     assert_eq!(everything, BTreeMap::from([(AcceptedBy::Auto, 3)]));
     let mut kernel = h.agent_kernel();
-    let agent = kernel.agent_gate(unit()).unwrap();
+    let agent = ata_kernel::agent_gate_response(&kernel.gate(unit()).unwrap());
     assert_eq!(
         agent.decisions.differences,
         Some(BTreeMap::from([(AcceptedBy::Auto, 2)]))
     );
     assert!(agent.hidden_not_counted);
     let status = kernel.agent_status(StatusRequest { unit: None }).unwrap();
-    let summary = kernel
-        .gate_summary(GateSummaryRequest { unit: None })
-        .unwrap();
-    let components = summary.units[0].components.as_ref().unwrap();
+    let latest = kernel.latest_gate(unit()).unwrap().unwrap();
+    let latest_agent = ata_kernel::agent_gate_response(&latest.response);
     assert_eq!(
-        components.decisions.as_ref().unwrap().differences,
+        latest_agent.decisions.differences,
         agent.decisions.differences
     );
     let texts = [
         h.report_json(&user).to_string(),
         format!("{agent:?}"),
         format!("{status:?}"),
-        format!("{summary:?}"),
-        format!("{:?}", kernel.agent_compare(unit()).unwrap()),
+        format!("{latest_agent:?}"),
+        format!("{:?}", kernel.compare(unit()).unwrap().comparison),
     ];
     for text in texts {
         for n in &hidden {
@@ -931,11 +940,11 @@ fn an_undecided_contract_stops_no_work_and_loosens_nothing() {
     let waits = propose(&h, 1, json!({"one": may_differ(1)}));
     let mut agent = h.agent_kernel();
     h.pool.borrow_mut().push(scenario(3));
-    let recorded = agent.agent_record(RecordRequest { units: None }).unwrap();
+    let recorded = agent.record(RecordRequest { units: None }).unwrap();
     assert_eq!(recorded.recorded[0].unit, UNIT);
     assert_eq!(h.baseline(), [1, 2, 3].map(id));
     h.add(&[4]).unwrap();
-    let compared = agent.agent_compare(unit()).unwrap();
+    let compared = agent.compare(unit()).unwrap().comparison;
     assert_eq!(compared.counts()["mismatch"], 1);
 
     let gate = h.gate();
@@ -944,7 +953,7 @@ fn an_undecided_contract_stops_no_work_and_loosens_nothing() {
     assert!(decisions.accepted.is_empty());
     assert_eq!(decisions.undecided[0].proposal, waits.id);
     assert_eq!(decisions.differences, Some(BTreeMap::new()));
-    let answer = agent.agent_gate(unit()).unwrap();
+    let answer = ata_kernel::agent_gate_response(&agent.gate(unit()).unwrap());
     assert!(!answer.passed, "{answer:?}");
 
     h.decide(&waits.id, true).unwrap();
@@ -952,19 +961,16 @@ fn an_undecided_contract_stops_no_work_and_loosens_nothing() {
 }
 
 #[test]
-fn gate_summary_names_the_decisions_of_its_gate() {
+fn latest_gate_names_the_decisions_of_its_gate() {
     let h = Calc::new(&[1, 2]);
     set_mode(&h, DecisionMode::Skip);
     h.propose_removal(&[1]).unwrap();
     h.gate();
-    let summary = h
-        .kernel()
-        .gate_summary(GateSummaryRequest { unit: None })
-        .unwrap()
-        .units
-        .remove(0);
-    let decisions = summary.components.unwrap().decisions.unwrap();
-    assert_eq!(listed(&decisions), [("p-1", AcceptedBy::Skip)]);
+    let latest = h.kernel().latest_gate(unit()).unwrap().unwrap();
+    assert_eq!(
+        listed(&latest.response.decisions),
+        [("p-1", AcceptedBy::Skip)]
+    );
 }
 
 #[test]
@@ -985,7 +991,7 @@ fn an_undecided_requirement_does_not_stop_the_recording_of_other_inputs() {
         "{:?}",
         gate.reasons
     );
-    let agent = h.agent_kernel().agent_gate(unit()).unwrap();
+    let agent = ata_kernel::agent_gate_response(&h.agent_kernel().gate(unit()).unwrap());
     assert_eq!(agent.reasons, gate.reasons);
     h.decide(&proposal, true).unwrap();
     h.target_out.borrow_mut().insert(id(5), 77);
@@ -1355,7 +1361,8 @@ fn a_lost_contract_keeps_new_inputs_out_until_it_is_settled() {
         let refusals = [
             h.kernel().record(RecordRequest { units: None }).map(drop),
             h.agent_kernel()
-                .agent_record(RecordRequest { units: None })
+                .record(RecordRequest { units: None })
+                .map_err(ata_kernel::sanitize_recording_error)
                 .map(drop),
             h.add(&[2]).map(drop),
         ];

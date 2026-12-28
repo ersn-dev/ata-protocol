@@ -16,7 +16,7 @@ pub use crate::policy::{DefaultsProvenance, GateEnvironment, VerificationMode};
 use crate::scenario::Scenario;
 use crate::sides::DiscoveredUnit;
 use crate::state::{
-    Action, Decision, GateEvent, LogEvent, Proposal, RecoveryReason, Session, StagedObject,
+    Decision, GateEvent, LogEvent, Proposal, RecoveryReason, Session, StagedObject,
 };
 
 /// Stable error identifiers for all clients.
@@ -285,13 +285,6 @@ pub struct ProposeRemovalRequest {
 pub struct UnitRequest {
     /// Unit id.
     pub unit: String,
-}
-
-/// The files the target lists for a unit; none are created.
-#[derive(Debug, Clone)]
-pub struct FilesResponse {
-    /// Paths relative to the target workspace.
-    pub files: Vec<String>,
 }
 
 /// A diagnostic comparison of one target build; never a verdict.
@@ -709,67 +702,6 @@ pub struct AgentUnitState {
     pub last_gate: Option<bool>,
 }
 
-/// Agent-facing pending re-record item without candidate baseline digest.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentPendingUnit {
-    /// Unit the candidate belongs to.
-    pub unit: String,
-    /// The `re-record` proposal id awaiting review.
-    pub proposal: String,
-    /// What no longer matches the active baseline, and how to settle it without a decision.
-    pub reason: String,
-    /// The proposal of the unit that the user rejected last. Since then no decision mode accepts
-    /// anything for the unit, so this one waits for the user.
-    pub rejected_before: Option<String>,
-}
-
-/// Agent-facing publication of one unit's baseline.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentRecordedUnit {
-    /// Unit that was recorded.
-    pub unit: String,
-    /// The replacement proposal that took effect with it, if any.
-    pub proposal: Option<String>,
-}
-
-/// Agent-facing record summary without evidence addresses.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentRecordResponse {
-    /// Units whose baselines were published.
-    pub recorded: Vec<AgentRecordedUnit>,
-    /// Units whose candidates await user approval.
-    pub pending: Vec<AgentPendingUnit>,
-    /// Units whose active baseline was reproduced and has no new input.
-    pub unchanged: Vec<String>,
-    /// Units without any input to record.
-    pub without_inputs: Vec<String>,
-}
-
-impl From<RecordResponse> for AgentRecordResponse {
-    fn from(response: RecordResponse) -> Self {
-        let recorded = response.recorded.into_iter();
-        let pending = response.pending.into_iter();
-        Self {
-            recorded: recorded
-                .map(|entry| AgentRecordedUnit {
-                    unit: entry.unit,
-                    proposal: entry.proposal,
-                })
-                .collect(),
-            pending: pending
-                .map(|entry| AgentPendingUnit {
-                    unit: entry.unit,
-                    proposal: entry.proposal,
-                    reason: entry.reason,
-                    rejected_before: entry.rejected_before,
-                })
-                .collect(),
-            unchanged: response.unchanged,
-            without_inputs: response.without_inputs,
-        }
-    }
-}
-
 /// Agent-facing additions to one unit, without evidence addresses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentAddedInputs {
@@ -779,31 +711,6 @@ pub struct AgentAddedInputs {
     pub added: u64,
     /// Inputs that were already recorded or revealed.
     pub known: u64,
-}
-
-/// Agent-facing proposal summary without contract digests or timestamps.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentProposalSummary {
-    /// Allocated proposal id.
-    pub id: String,
-    /// Proposal action.
-    pub action: Action,
-    /// The decision mode under which it took effect at once; `None` while it waits.
-    pub mode: Option<DecisionMode>,
-    /// The proposal of the unit that the user rejected last. Since then no decision mode accepts
-    /// anything for the unit, so this one waits for the user.
-    pub rejected_before: Option<String>,
-}
-
-impl From<ProposeResponse> for AgentProposalSummary {
-    fn from(response: ProposeResponse) -> Self {
-        Self {
-            id: response.proposal.id,
-            action: response.proposal.action,
-            mode: response.decision.and_then(|decision| decision.mode),
-            rejected_before: response.rejected_before,
-        }
-    }
 }
 
 /// Agent-facing gate outcome with safe, non-hidden reasons.
@@ -859,8 +766,6 @@ pub trait KernelApi {
     ) -> Result<ProposeResponse, ApiError>;
     /// Read the trusted baseline set without running a side or writing evidence.
     fn baseline(&mut self, request: UnitRequest) -> Result<BaselineSet, ApiError>;
-    /// List the target files of a unit in the target workspace; creates none.
-    fn files(&mut self, request: UnitRequest) -> Result<FilesResponse, ApiError>;
     /// Build, run and compare without writing migration state.
     fn compare(&mut self, request: UnitRequest) -> Result<CompareResponse, ApiError>;
     /// Submit a candidate contract; the log signature is not user approval.
@@ -909,31 +814,8 @@ pub struct AgentInputs {
 
 /// Agent-restricted kernel operations returning sanitized errors and redacted projections.
 pub trait AgentKernelApi {
-    /// Discover units and commit their ids.
-    fn agent_discover(&mut self) -> Result<DiscoverResponse, ApiError>;
-    /// Record baselines for units and return redacted status.
-    fn agent_record(&mut self, request: RecordRequest) -> Result<AgentRecordResponse, ApiError>;
-    /// Record only the new inputs of the request, without approval.
-    fn agent_add_inputs(
-        &mut self,
-        request: AddInputsRequest,
-    ) -> Result<Vec<AgentAddedInputs>, ApiError>;
-    /// Ask the user to remove recorded inputs and return redacted proposal metadata.
-    fn agent_propose_removal(
-        &mut self,
-        request: ProposeRemovalRequest,
-    ) -> Result<AgentProposalSummary, ApiError>;
-    /// Replay the current target and return the kernel's agent-facing comparison.
-    fn agent_compare(&mut self, request: UnitRequest) -> Result<CompareReport, ApiError>;
-    /// List the recorded inputs that `agent_compare` shows results for. Runs nothing.
+    /// List the recorded inputs that an agent may see for a unit. Runs nothing.
     fn agent_inputs(&mut self, request: UnitRequest) -> Result<AgentInputs, ApiError>;
-    /// Submit a candidate contract and return redacted proposal metadata.
-    fn agent_propose_contract(
-        &mut self,
-        request: ProposeContractRequest,
-    ) -> Result<AgentProposalSummary, ApiError>;
-    /// Run the verification gate and return only the pass/fail verdict.
-    fn agent_gate(&mut self, request: UnitRequest) -> Result<AgentGateResponse, ApiError>;
     /// Read the kernel's agent-facing unit status without private diagnostics.
     fn agent_status(&mut self, request: StatusRequest) -> Result<Vec<AgentUnitState>, ApiError>;
 }

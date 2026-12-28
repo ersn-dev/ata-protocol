@@ -9,11 +9,10 @@ use ata_runtime::{
 };
 use ata_types::{
     api::{
-        AgentKernelApi as _, ApiError, GateEnvironment, GateResponse, ProposeContractRequest,
-        RecordRequest, SetModeRequest, UnitRequest,
+        ApiError, GateEnvironment, GateResponse, ProposeContractRequest, RecordRequest,
+        SetModeRequest, UnitRequest,
     },
     decisions::{AcceptedBy, DecisionMode},
-    independence::GateSummaryRequest,
     json::{
         canonical_json, parse_strict,
         serde_json::{Value as Json, json},
@@ -151,6 +150,15 @@ impl Project {
     }
 }
 
+fn local_gate(runtime: &mut Runtime) -> Result<GateResponse, ApiError> {
+    runtime.gate_with_options(
+        "inc".into(),
+        GateEnvironment::Local,
+        VerificationMode::Default,
+        false,
+    )
+}
+
 /// Record, compare in the project and gate in a staged copy; both must see the same target.
 fn gate(project: &Project) {
     let mut runtime = project.init().unwrap();
@@ -158,7 +166,7 @@ fn gate(project: &Project) {
     assert_eq!(recorded.recorded.len(), 1);
     let request = UnitRequest { unit: "inc".into() };
     let compared = runtime.api().compare(request).unwrap();
-    let event = runtime.gate("inc".into()).unwrap().event;
+    let event = local_gate(&mut runtime).unwrap().event;
     assert!(event.passed, "{:?}", event.reasons);
     assert_eq!(event.target_revision, Some(compared.target_revision));
     let isolation = &project.independence(&event)["execution_isolation"];
@@ -237,7 +245,7 @@ fn an_absolute_link_into_the_project_in_an_artifact_folder_is_refused() {
         .unwrap_err();
     assert!(err.message.contains("migrated/abs"), "{}", err.message);
     assert!(err.message.contains("absolute path"), "{}", err.message);
-    let gate_err = runtime.gate("inc".into()).unwrap_err();
+    let gate_err = local_gate(&mut runtime).unwrap_err();
     assert!(
         gate_err.message.contains("migrated/abs"),
         "{}",
@@ -256,7 +264,7 @@ fn an_absolute_link_into_the_project_in_an_artifact_folder_is_refused() {
         .api()
         .compare(UnitRequest { unit: "inc".into() })
         .unwrap();
-    let event = runtime.gate("inc".into()).unwrap().event;
+    let event = local_gate(&mut runtime).unwrap().event;
     assert!(event.passed, "{:?}", event.reasons);
     assert_eq!(event.target_revision, Some(compared.target_revision));
 }
@@ -274,7 +282,7 @@ fn a_workspace_link_to_original_files_is_refused_by_local_gate() {
 
     let mut runtime = project.init().unwrap();
     runtime.record(RecordRequest { units: None }).unwrap();
-    let err = runtime.gate("inc".into()).unwrap_err();
+    let err = local_gate(&mut runtime).unwrap_err();
     assert!(err.message.contains("migrated/cheat"), "{}", err.message);
     assert!(err.message.contains("original files"), "{}", err.message);
 }
@@ -289,7 +297,7 @@ fn a_relative_link_out_of_the_workspace_in_an_artifact_folder_is_refused_by_loca
 
     let mut runtime = project.init().unwrap();
     runtime.record(RecordRequest { units: None }).unwrap();
-    let err = runtime.gate("inc".into()).unwrap_err();
+    let err = local_gate(&mut runtime).unwrap_err();
     assert!(err.message.contains("migrated/esc"), "{}", err.message);
 }
 
@@ -381,7 +389,12 @@ fn a_separate_gate_needs_the_original_folder_to_be_gone() {
             ..project.config()
         };
         let mut runtime = open(project.path(""), config).unwrap();
-        runtime.gate_with_env("inc".into(), GateEnvironment::Separate)
+        runtime.gate_with_options(
+            "inc".into(),
+            GateEnvironment::Separate,
+            VerificationMode::Default,
+            false,
+        )
     };
     let refused = match gate() {
         Ok(gate) => {
@@ -411,7 +424,7 @@ fn an_original_file_in_an_artifact_folder_is_found_where_the_workspace_scan_does
     project.write("migrated/node_modules/values.bin", &compiled);
     let mut runtime = project.init().unwrap();
     runtime.record(RecordRequest { units: None }).unwrap();
-    let event = runtime.gate("inc".into()).unwrap().event;
+    let event = local_gate(&mut runtime).unwrap().event;
     assert!(!event.passed);
     let independence = project.independence(&event);
     let found = independence["copy_scan"]["matches"].as_array().unwrap();
@@ -458,7 +471,7 @@ fn cached_gate_reuses_result_without_restaging_or_incrementing_runs() {
     drop(runtime);
 
     let mut runtime = open(project.path(""), fast_config(&project)).unwrap();
-    let first = runtime.gate("inc".into()).unwrap();
+    let first = local_gate(&mut runtime).unwrap();
     assert!(first.event.passed, "{:?}", first.event.reasons);
     assert!(!first.cached);
     assert!(!first.rerun_refused);
@@ -469,7 +482,7 @@ fn cached_gate_reuses_result_without_restaging_or_incrementing_runs() {
     let first_calls = call_count(&log);
     assert!(first_calls > 0);
 
-    let second = runtime.gate("inc".into()).unwrap();
+    let second = local_gate(&mut runtime).unwrap();
     assert!(second.event.passed, "{:?}", second.event.reasons);
     assert!(second.cached);
     assert!(!second.rerun_refused);
@@ -488,7 +501,7 @@ fn user_again_forces_rerun() {
     drop(runtime);
 
     let mut runtime = open(project.path(""), fast_config(&project)).unwrap();
-    let first = runtime.gate("inc".into()).unwrap();
+    let first = local_gate(&mut runtime).unwrap();
     assert!(first.event.passed, "{:?}", first.event.reasons);
     assert_eq!(first.runs, 1);
     assert_eq!(first.forced_runs, 0);
@@ -533,7 +546,7 @@ fn agent_again_under_ask_refuses_and_records_timestamp() {
 
     let config = fast_config(&project);
     let mut runtime = open(project.path(""), config.clone()).unwrap();
-    let first = runtime.gate("inc".into()).unwrap();
+    let first = local_gate(&mut runtime).unwrap();
     assert!(first.event.passed, "{:?}", first.event.reasons);
     let first_calls = call_count(&log);
     drop(runtime);
@@ -550,14 +563,11 @@ fn agent_again_under_ask_refuses_and_records_timestamp() {
     drop(agent);
 
     let mut runtime = open(project.path(""), config).unwrap();
-    let summary = runtime
-        .gate_summary(GateSummaryRequest {
-            unit: Some("inc".into()),
-        })
-        .unwrap();
-    assert_eq!(summary.units[0].runs, 1);
-    assert_eq!(summary.units[0].forced_runs, 0);
-    assert_eq!(summary.units[0].rerun_refused_at, refused.rerun_refused_at);
+    let cached = local_gate(&mut runtime).unwrap();
+    assert!(cached.cached);
+    assert_eq!(cached.runs, 1);
+    assert_eq!(cached.forced_runs, 0);
+    assert_eq!(cached.rerun_refused_at, refused.rerun_refused_at);
 }
 
 #[test]
@@ -576,7 +586,7 @@ fn agent_again_under_auto_forces_rerun() {
 
     let config = fast_config(&project);
     let mut runtime = open(project.path(""), config.clone()).unwrap();
-    let first = runtime.gate("inc".into()).unwrap();
+    let first = local_gate(&mut runtime).unwrap();
     assert!(first.event.passed, "{:?}", first.event.reasons);
     let first_calls = call_count(&log);
     drop(runtime);
@@ -659,7 +669,12 @@ fn separate_gate_with_auto_contract_reuses_reproduce_and_counts_differences() {
     };
     let mut runtime = open(project.path(""), config).unwrap();
     let gate = runtime
-        .gate_with_env("inc".into(), GateEnvironment::Separate)
+        .gate_with_options(
+            "inc".into(),
+            GateEnvironment::Separate,
+            VerificationMode::Default,
+            false,
+        )
         .unwrap();
     assert!(gate.event.passed, "{:?}", gate.event.reasons);
     assert!(!gate.cached);
@@ -717,7 +732,6 @@ fn what_a_driver_writes_to_stderr_is_never_passed_on() {
         let (env, mode) = (GateEnvironment::Local, VerificationMode::Default);
         if channel == "agent" {
             let mut runtime = open_agent(root, config).unwrap();
-            runtime.agent_compare(UnitRequest { unit: unit() }).unwrap();
             runtime.final_check(vec![unit()], env, mode, false).unwrap();
         } else {
             let mut runtime = open(root, config).unwrap();

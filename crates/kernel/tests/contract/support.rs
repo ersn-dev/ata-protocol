@@ -189,10 +189,6 @@ impl TargetSide for Target {
         }
     }
 
-    fn files(&mut self, _unit: String) -> Result<Vec<String>, SideError> {
-        Ok(vec!["src/lib.rs".into()])
-    }
-
     fn revision(&mut self, _unit: String) -> Result<String, SideError> {
         *self.asked_revisions.borrow_mut() += 1;
         Ok(self.revision.borrow().clone())
@@ -416,24 +412,33 @@ impl Calc {
     /// Add inputs as an agent.
     pub(crate) fn add(&self, inputs: &[i64]) -> Result<AgentAddedInputs, ApiError> {
         self.agent_kernel()
-            .agent_add_inputs(AddInputsRequest {
+            .add_inputs(AddInputsRequest {
                 units: vec![UnitInputs {
                     unit: UNIT.into(),
                     scenarios: inputs.iter().map(|&n| scenario(n)).collect(),
                 }],
             })
-            .map(|mut units| units.remove(0))
+            .map_err(ata_kernel::sanitize_recording_error)
+            .map(|mut response| {
+                let entry = response.units.remove(0);
+                AgentAddedInputs {
+                    unit: entry.unit,
+                    added: entry.added,
+                    known: entry.known,
+                }
+            })
     }
 
     /// Ask for a removal as an agent; returns the proposal id.
     pub(crate) fn propose_removal(&self, inputs: &[i64]) -> Result<String, ApiError> {
         self.agent_kernel()
-            .agent_propose_removal(ProposeRemovalRequest {
+            .propose_removal(ProposeRemovalRequest {
                 unit: UNIT.into(),
                 scenario_ids: inputs.iter().map(|&n| id(n)).collect(),
                 reason: "covered elsewhere".into(),
             })
-            .map(|proposal| proposal.id)
+            .map_err(ata_kernel::sanitize_recording_error)
+            .map(|response| response.proposal.id)
     }
 
     pub(crate) fn review(&self, proposal: &str) -> ProposalResponse {
@@ -561,7 +566,7 @@ impl Calc {
     /// Scenario ids an agent sees when it compares, which are those of the inputs it can list.
     pub(crate) fn agent_sees(&self) -> BTreeSet<String> {
         let mut kernel = self.agent_kernel();
-        let report = kernel.agent_compare(unit()).unwrap();
+        let report = kernel.compare(unit()).unwrap().comparison;
         let points = report.points.into_iter();
         let seen: BTreeSet<_> = points.map(|point| point.scenario_id).collect();
         let inputs = kernel.agent_inputs(unit()).unwrap();

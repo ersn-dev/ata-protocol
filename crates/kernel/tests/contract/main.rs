@@ -463,9 +463,6 @@ impl TargetSide for Target {
             observations: vec!["result".into()],
         }
     }
-    fn files(&mut self, _unit: String) -> Result<Vec<String>, SideError> {
-        Ok(Vec::new())
-    }
     fn revision(&mut self, _unit: String) -> Result<String, SideError> {
         Ok(self.revision.get().to_string())
     }
@@ -720,6 +717,40 @@ impl Harness {
             .unwrap();
         harness.kernel.discover().unwrap();
         harness
+    }
+
+    fn agent_kernel(&self) -> Kernel {
+        let mut kernel = Kernel::new(
+            Box::new(FakeOriginal {
+                revision: self.original_revision.clone(),
+                values: self.original.clone(),
+                rejected: self.original_rejected.clone(),
+                received: self.original_received.clone(),
+                scenario_change: self.scenario_change.clone(),
+                prerequisites: self.original_prerequisites.clone(),
+            }),
+            Box::new(Target {
+                default_policy: self.default_policy.clone(),
+                prepare_fails: self.prepare_fails.clone(),
+                prepare_calls: self.prepare_calls.clone(),
+                revision: self.target_revision.clone(),
+                values: self.target_values.clone(),
+                extra_target: self.extra_target.clone(),
+                target_reply: self.target_reply.clone(),
+                run_calls: self.run_calls.clone(),
+                checkers: self.checkers.clone(),
+                checkers_error: self.checkers_error.clone(),
+                check_requests: self.check_requests.clone(),
+                run_check: self.run_check.clone(),
+                default_compare: self.default_compare.clone(),
+                prerequisites: self.target_prerequisites.clone(),
+            }),
+            Box::new(BuiltinComparator),
+            Box::new(self.store.clone()),
+            Box::new(|| AT.to_owned()),
+        );
+        kernel.restrict_to_agent();
+        kernel
     }
 
     fn record(&mut self) -> RecordResponse {

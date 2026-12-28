@@ -736,8 +736,6 @@ fn zero_baseline_unit_transitions_from_discovered_to_verified_via_new_requiremen
     assert!(compare.contract_digest.is_some());
     assert!(!compare.comparison.no_mismatch());
     assert_eq!(h.agent_status().status, UnitStatus::Discovered);
-    let agent = h.kernel.agent_compare(UnitRequest { unit: UNIT.into() });
-    assert!(!agent.unwrap().no_mismatch());
 
     // 2. Target meets requirement -> gate passes and unit transitions Discovered -> Verified.
     h.extra_target.borrow_mut().insert(
@@ -1013,20 +1011,17 @@ fn unsupported_source_unit_is_skipped_on_bulk_record_and_refused_on_explicit_ops
         ErrorCode::UnsupportedSource
     );
     assert_eq!(
-        kernel.files(request()).unwrap_err().code,
-        ErrorCode::UnsupportedSource
-    );
-    assert_eq!(
         kernel.baseline(request()).unwrap_err().code,
         ErrorCode::UnsupportedSource
     );
 
-    // Agent status reports NotSupported with reason, and agent_compare runs nothing.
+    // Agent status reports NotSupported with reason, and agent-restricted compare runs nothing.
     let agent_states = kernel.agent_status(StatusRequest { unit: None }).unwrap();
     assert_eq!(agent_states[0].status, UnitStatus::NotSupported);
     assert!(!agent_states[0].reasons.is_empty());
+    kernel.restrict_to_agent();
     assert_eq!(
-        kernel.agent_compare(request()).unwrap_err().code,
+        kernel.compare(request()).unwrap_err().code,
         ErrorCode::UnsupportedSource
     );
 }

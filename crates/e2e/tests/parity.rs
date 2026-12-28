@@ -18,10 +18,7 @@ use std::{
 use ata_runtime::{InitOptions, RuntimeConfig, ToolSource};
 use ata_testkit::{fake_project, install_test_tool, mcp_bin};
 use ata_types::{
-    api::{
-        AgentKernelApi, GateEnvironment, ProposePolicyRequest, RecordRequest, StatusRequest,
-        UnitRequest,
-    },
+    api::{AgentKernelApi, GateEnvironment, ProposePolicyRequest, RecordRequest, StatusRequest},
     json::{
         canonical_json, parse_strict,
         serde_json::{Value, json},
@@ -317,15 +314,27 @@ fn setup_project() -> (
     (project, tools_root, authority, config)
 }
 
+fn agent_gate(agent: &mut ata_runtime::AgentRuntime) -> ata_types::api::GateResponse {
+    let report = agent
+        .final_check(
+            vec!["inc".into()],
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            false,
+        )
+        .unwrap();
+    report.units.into_iter().next().unwrap().gate
+}
+
 #[test]
 fn agent_runtime_record_and_gate_passes_every_independence_check() {
     let (project, _tools, _auth, config) = setup_project();
-    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config).unwrap();
-
-    agent.agent_discover().unwrap();
-    let rec = agent.agent_record(RecordRequest { units: None }).unwrap();
+    let mut rt = ata_runtime::open(project.path().to_path_buf(), config.clone()).unwrap();
+    rt.discover().unwrap();
+    let rec = rt.record(RecordRequest { units: None }).unwrap();
     assert_eq!(rec.recorded[0].unit, "inc");
     assert!(rec.pending.is_empty());
+    drop(rt);
 
     fs::create_dir_all(project.path().join("migrated")).unwrap();
     fs::write(
@@ -334,11 +343,10 @@ fn agent_runtime_record_and_gate_passes_every_independence_check() {
     )
     .unwrap();
 
-    let gate = agent
-        .agent_gate(UnitRequest { unit: "inc".into() })
-        .unwrap();
-    assert!(gate.passed, "expected gate pass: {gate:?}");
-    assert!(gate.reasons.is_empty());
+    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config).unwrap();
+    let gate = agent_gate(&mut agent);
+    assert!(gate.event.passed, "expected gate pass: {gate:?}");
+    assert!(gate.event.reasons.is_empty());
     let statuses: Vec<&str> = gate
         .independence
         .checks
@@ -356,10 +364,10 @@ fn agent_runtime_record_and_gate_passes_every_independence_check() {
 #[test]
 fn agent_runtime_copy_scan_failure_returns_safe_handoff_without_leaking_paths() {
     let (project, _tools, _auth, config) = setup_project();
-    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config).unwrap();
-
-    agent.agent_discover().unwrap();
-    agent.agent_record(RecordRequest { units: None }).unwrap();
+    let mut rt = ata_runtime::open(project.path().to_path_buf(), config.clone()).unwrap();
+    rt.discover().unwrap();
+    rt.record(RecordRequest { units: None }).unwrap();
+    drop(rt);
 
     // Write an identical copy of the original source to trigger copy-scan failure.
     fs::create_dir_all(project.path().join("migrated")).unwrap();
@@ -369,23 +377,24 @@ fn agent_runtime_copy_scan_failure_returns_safe_handoff_without_leaking_paths() 
     )
     .unwrap();
 
-    let gate = agent
-        .agent_gate(UnitRequest { unit: "inc".into() })
+    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config).unwrap();
+    let report = agent
+        .final_check(
+            vec!["inc".into()],
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            false,
+        )
         .unwrap();
-    assert!(!gate.passed);
+    let gate = &report.units[0].gate;
+    assert!(!gate.event.passed);
     // Only the person can allow the match, and the final report names the command.
-    let report = agent.final_check(
-        vec!["inc".into()],
-        GateEnvironment::Local,
-        VerificationMode::Default,
-        false,
-    );
-    let next = report.unwrap().units.remove(0).next.unwrap();
+    let next = report.units[0].next.as_deref().unwrap();
     assert!(
         next.contains("only the person can allow it: ata propose inc --policy <POLICY_FILE>"),
         "{next}"
     );
-    let gate_reasons = gate.reasons.join(" ");
+    let gate_reasons = gate.event.reasons.join(" ");
     assert!(
         gate_reasons.contains("copy scan"),
         "expected copy scan reason: {gate:?}"
@@ -413,9 +422,10 @@ fn agent_runtime_copy_scan_failure_returns_safe_handoff_without_leaking_paths() 
 #[test]
 fn agent_runtime_names_a_changed_original_and_needs_no_person() {
     let (project, _tools, _auth, config) = setup_project();
-    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config.clone()).unwrap();
-    agent.agent_discover().unwrap();
-    agent.agent_record(RecordRequest { units: None }).unwrap();
+    let mut rt = ata_runtime::open(project.path().to_path_buf(), config.clone()).unwrap();
+    rt.discover().unwrap();
+    rt.record(RecordRequest { units: None }).unwrap();
+    drop(rt);
 
     fs::create_dir_all(project.path().join("migrated")).unwrap();
     fs::write(
@@ -430,11 +440,10 @@ fn agent_runtime_names_a_changed_original_and_needs_no_person() {
         format!("{LONG_ORIGINAL_PROGRAM}\n# changed\n"),
     )
     .unwrap();
-    let gate = agent
-        .agent_gate(UnitRequest { unit: "inc".into() })
-        .unwrap();
-    assert!(!gate.passed);
-    assert_eq!(gate.reasons, vec![CHANGED_ORIGINAL_REASON]);
+    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config).unwrap();
+    let gate = agent_gate(&mut agent);
+    assert!(!gate.event.passed);
+    assert_eq!(gate.event.reasons, vec![CHANGED_ORIGINAL_REASON]);
 
     let statuses = agent
         .agent_status(StatusRequest {
@@ -452,10 +461,10 @@ fn agent_runtime_names_a_changed_original_and_needs_no_person() {
 #[test]
 fn agent_runtime_goes_on_with_a_waiting_policy_and_re_record() {
     let (project, _tools, _auth, config) = setup_project();
-    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config.clone()).unwrap();
+    let mut user_rt = ata_runtime::open(project.path().to_path_buf(), config.clone()).unwrap();
 
-    // Auto-discover + record directly after init without prior agent_discover.
-    let rec = agent.agent_record(RecordRequest { units: None }).unwrap();
+    // Auto-discover + record directly after init without prior discover.
+    let rec = user_rt.record(RecordRequest { units: None }).unwrap();
     assert_eq!(rec.recorded[0].unit, "inc");
     assert!(rec.pending.is_empty());
 
@@ -472,26 +481,23 @@ fn agent_runtime_goes_on_with_a_waiting_policy_and_re_record() {
         format!("{LONG_ORIGINAL_PROGRAM}\n# changed\n"),
     )
     .unwrap();
-    let staged = agent.agent_record(RecordRequest { units: None }).unwrap();
+    let staged = user_rt.record(RecordRequest { units: None }).unwrap();
     assert_eq!(staged.pending.len(), 1, "{staged:?}");
-    agent
-        .agent_compare(UnitRequest { unit: "inc".into() })
-        .unwrap();
-    let gate = agent
-        .agent_gate(UnitRequest { unit: "inc".into() })
-        .unwrap();
-    assert!(!gate.passed);
+    drop(user_rt);
+
+    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config.clone()).unwrap();
+    let gate = agent_gate(&mut agent);
+    assert!(!gate.event.passed);
     fs::write(project.path().join("src/subject.py"), LONG_ORIGINAL_PROGRAM).unwrap();
-    let gate = agent
-        .agent_gate(UnitRequest { unit: "inc".into() })
-        .unwrap();
-    assert!(gate.passed, "{gate:?}");
+    let gate = agent_gate(&mut agent);
+    assert!(gate.event.passed, "{gate:?}");
     let passed_at = agent
         .agent_status(StatusRequest {
             unit: Some("inc".into()),
         })
         .unwrap()[0]
         .last_gate;
+    drop(agent);
 
     // An undecided proposal stops no agent work.
     let mut user_rt = ata_runtime::open(project.path().to_path_buf(), config.clone()).unwrap();
@@ -510,16 +516,15 @@ fn agent_runtime_goes_on_with_a_waiting_policy_and_re_record() {
             reason: "ask for a sealed batch".into(),
         })
         .unwrap();
-    drop(user_rt);
-
-    agent
-        .agent_record(RecordRequest {
+    user_rt
+        .record(RecordRequest {
             units: Some(vec!["inc".into()]),
         })
         .unwrap();
-    let gate = agent
-        .agent_gate(UnitRequest { unit: "inc".into() })
-        .unwrap();
+    drop(user_rt);
+
+    let mut agent = ata_runtime::open_agent(project.path().to_path_buf(), config).unwrap();
+    let gate = agent_gate(&mut agent);
     let statuses = agent
         .agent_status(StatusRequest {
             unit: Some("inc".into()),
@@ -528,6 +533,6 @@ fn agent_runtime_goes_on_with_a_waiting_policy_and_re_record() {
     let undecided = &statuses[0].decisions.undecided;
     let actions: Vec<_> = undecided.iter().map(|entry| entry.action).collect();
     assert_eq!(actions, [Action::ReRecord, Action::SetPolicy]);
-    assert_eq!(Some(gate.passed), passed_at);
+    assert_eq!(Some(gate.event.passed), passed_at);
     assert_eq!(statuses[0].last_gate, passed_at);
 }

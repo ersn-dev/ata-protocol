@@ -288,8 +288,6 @@ pub trait TargetSide {
     /// The selected target's identity and required capabilities.
     fn identity(&self) -> SideIdentity;
 
-    /// List the unit's target files, relative to `out`, without creating any.
-    fn files(&mut self, unit: String) -> Result<Vec<String>, SideError>;
     /// The target revision of one unit.
     fn revision(&mut self, unit: String) -> Result<String, SideError>;
     /// The target revision without running a program or writing a file; `None` when only a
