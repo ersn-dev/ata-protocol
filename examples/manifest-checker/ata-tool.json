@@ -1,0 +1,98 @@
+{
+  "schema": "urn:ata-protocol:schema:manifest:0",
+  "name": "manifest-checker",
+  "version": "0.1.0",
+  "operations": {
+    "discover": {
+      "mode": "default",
+      "command": ["ata", "operation", "discover"]
+    }
+  },
+  "sources": {
+    "python": {
+      "driver": {
+        "name": "command",
+        "version": "0.1.0",
+        "execution": "batch",
+        "command": ["ata", "driver", "command"],
+        "files": [],
+        "inputs": {
+          "original_files": ["old"],
+          "shared_files": ["rates"]
+        },
+        "slots": {
+          "program": ["python3", "src/old.py"],
+          "run_files": {
+            "src/old.py": {"original_file": "old"},
+            "data/rates.txt": {"shared_file": "rates"}
+          },
+          "pass_env": ["PATH"],
+          "output_files": ["receipt.txt"],
+          "observations": ["stdout", "stderr", "exit_code", "files"]
+        }
+      }
+    }
+  },
+  "targets": {
+    "rust": {
+      "files": {
+        "checker": "checker.py"
+      },
+      "prepare": {
+        "mode": "default",
+        "command": ["ata", "operation", "prepare"],
+        "slots": {
+          "build": ["rustc", "new.rs", "-o", "app"],
+          "artifacts": {
+            "app": "app",
+            "source": "new.rs"
+          },
+          "target_artifact": "app"
+        }
+      },
+      "driver": {
+        "name": "command",
+        "version": "0.1.0",
+        "execution": "batch",
+        "command": ["ata", "driver", "command"],
+        "files": [],
+        "inputs": {
+          "artifacts": ["app"],
+          "shared_files": ["rates"]
+        },
+        "slots": {
+          "program": [{"run_file": "bin/app"}],
+          "run_files": {
+            "bin/app": {"artifact": "app"},
+            "data/rates.txt": {"shared_file": "rates"}
+          },
+          "pass_env": ["PATH"],
+          "output_files": ["receipt.txt"],
+          "observations": ["stdout", "stderr", "exit_code", "files"]
+        }
+      },
+      "checkers": {
+        "no-unsafe": {
+          "version": "0.1.0",
+          "command": ["python3", {"file": "checker"}],
+          "files": ["checker"],
+          "inputs": {
+            "artifacts": ["source"]
+          }
+        }
+      }
+    }
+  },
+  "files": {
+    "pool": "pools/main.jsonl"
+  },
+  "original_files": {
+    "old": "src/old.py"
+  },
+  "shared_files": {
+    "rates": "data/rates.txt"
+  },
+  "scenario_pools": {
+    "rates": "pool"
+  }
+}

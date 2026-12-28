@@ -391,11 +391,12 @@ fn http_service_example_runs_with_ata_cli() {
     assert_eq!(diffs[0]["example"]["actual"]["text"], "500", "{failed}");
 
     // Matching target k satisfies all 14 behavioral outputs (13 matches + 1 must-change, with 13
-    // excluded x-request-id headers). Copy scan still flags shared stdlib/docstring boilerplate
-    // between original/drafts_app.py and targets/k.py unless ignored by policy.
+    // excluded x-request-id headers) and passes copy_scan cleanly.
     fs::copy(http_service.join("targets/k.py"), target_dir.join("app.py")).unwrap();
-    let checked = ata_json(&["--final", "drafts"], 1);
+    let checked = ata_json(&["--final", "drafts"], 0);
+    assert_eq!(checked["end_state"], "done", "{checked}");
     let unit = &checked["units"][0];
+    assert_eq!(unit["event"]["passed"], true, "{checked}");
     assert_eq!(unit["differences"], json!([]), "{checked}");
     assert_eq!(unit["outputs_matched"], 14, "{checked}");
     assert_eq!(unit["outputs_total"], 14, "{checked}");
@@ -405,7 +406,7 @@ fn http_service_example_runs_with_ata_cli() {
         "{checked}"
     );
     assert_eq!(
-        unit["independence"]["copy_scan"]["status"], "fail",
+        unit["independence"]["copy_scan"]["status"], "pass",
         "{checked}"
     );
 }
