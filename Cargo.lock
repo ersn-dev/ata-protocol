@@ -150,6 +150,7 @@ version = "0.0.0"
 dependencies = [
  "ata-host",
  "ata-kernel",
+ "ata-testkit",
  "ata-types",
  "jiff",
  "jsonschema",
