@@ -1,6 +1,6 @@
 """Run the original drafts service and each frozen target through the http-sequence driver.
 
-    python3 tools/http-service/run_targets.py [k p1 ...]
+    python3 examples/http-service/run_targets.py [k p1 ...]
 
 A tool-side smoke check, not the checker: this script drives the scenario pool step by step
 over `ata-driver-sequence/0` (as the runner does), runs the original twice to show its

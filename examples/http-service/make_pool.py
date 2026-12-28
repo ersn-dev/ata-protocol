@@ -1,7 +1,7 @@
 """Write the http-service scenario pool and its migration contract from the definitions below.
 
-    python3 tools/http-service/make_pool.py          # rewrite pools/drafts.jsonl and contract.json
-    python3 tools/http-service/make_pool.py --check  # exit 1 if either file is stale
+    python3 examples/http-service/make_pool.py          # rewrite pools/drafts.jsonl and contract.json
+    python3 examples/http-service/make_pool.py --check  # exit 1 if either file is stale
 
 Scenario ids hash the canonical body (ADR-016); the contract names the main scenario by id
 (ADR-020), so both files come from here. Bodies hold only strings, integers, lists and

@@ -270,3 +270,142 @@ fn ata_diff_compares_an_http_service_with_the_recording() {
     let status = project.ata(&[], 0);
     assert_eq!(status["units"][0]["last_check"], Value::Null, "{status}");
 }
+
+#[test]
+fn http_service_example_runs_with_ata_cli() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let http_service = examples.join("http-service");
+    let root = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+
+    fs::create_dir_all(root.path().join("drafts")).unwrap();
+    fs::copy(
+        http_service.join("original/drafts_app.py"),
+        root.path().join("drafts/app.py"),
+    )
+    .unwrap();
+
+    let ata_cmd = |args: &[&str]| {
+        let mut cmd = Command::new(ata_testkit::ata_bin());
+        cmd.current_dir(root.path())
+            .env("ATA_TOOL_PATH", &examples)
+            .env("XDG_DATA_HOME", data.path())
+            .env("ATA_AUTHORITY_DIR", data.path().join("authority"))
+            .args(args);
+        cmd
+    };
+    let ata_json = |args: &[&str], exit: i32| -> Value {
+        let output = ata_cmd(args).arg("--json").output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(exit),
+            "{args:?}\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        parse_strict(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
+    };
+
+    // First start initializes the session and refuses recording because `x-request-id` is random
+    // until the contract excluding it is proposed and approved.
+    let first = ata_cmd(&["start", "--tool", "http-service", "--workspace", "migrated"])
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert_eq!(
+        first.status.code(),
+        Some(2),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&first.stdout),
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&first.stderr);
+    assert!(
+        stderr.contains("two runs on the original gave different results"),
+        "{stderr}"
+    );
+
+    // Stage an exclusions-only contract first so `ata start --again` can reproduce the original
+    // despite its random `x-request-id` header; `must-change` rules require recorded scenarios.
+    let contract_path = http_service.join("contract.json");
+    let mut exclusions = parse_strict(&fs::read_to_string(&contract_path).unwrap()).unwrap();
+    exclusions["rules"]
+        .as_object_mut()
+        .unwrap()
+        .retain(|_, rule| rule["category"] == "excluded");
+    let exclusions_path = root.path().join("exclusions.json");
+    fs::write(&exclusions_path, exclusions.to_string()).unwrap();
+    ata_json(
+        &[
+            "propose",
+            "drafts",
+            "--contract",
+            exclusions_path.to_str().unwrap(),
+            "--reason",
+            "exclude per-request correlation ids while recording",
+        ],
+        0,
+    );
+
+    let started = ata_json(&["start", "--again"], 0);
+    assert_eq!(started["units"][0]["unit"], "drafts", "{started}");
+    assert_eq!(started["units"][0]["source"], "http", "{started}");
+
+    // Now that the scenarios are recorded, propose and approve the full contract.
+    let proposed = ata_json(
+        &[
+            "propose",
+            "drafts",
+            "--contract",
+            contract_path.to_str().unwrap(),
+            "--reason",
+            "exclude per-request ids and require 422 on untitled publish",
+        ],
+        0,
+    );
+    let proposal_id = proposed["proposal"]["id"].as_str().unwrap();
+    let approved = ata_testkit::run_in_terminal(
+        &ata_cmd(&["decide", proposal_id, "--approve"]),
+        &format!("{proposal_id}\n"),
+    );
+    assert_eq!(approved.status.code(), Some(0), "{approved:?}");
+
+    let target_dir = root.path().join("migrated/drafts-target");
+    fs::create_dir_all(&target_dir).unwrap();
+    fs::copy(http_service.join("targets/k.py"), target_dir.join("k.py")).unwrap();
+
+    // Defective target p1 keeps returning 500 instead of the contract's 422.
+    fs::copy(
+        http_service.join("targets/p1.py"),
+        target_dir.join("app.py"),
+    )
+    .unwrap();
+    let failed = ata_json(&["--final", "drafts"], 1);
+    assert_eq!(failed["units"][0]["event"]["passed"], false, "{failed}");
+    let diffs = &failed["units"][0]["differences"];
+    assert_eq!(diffs.as_array().map(Vec::len), Some(1), "{failed}");
+    assert_eq!(
+        diffs[0]["example"]["path"], "publish-rejected:$.result.ok{\"status\"}",
+        "{failed}"
+    );
+    assert_eq!(diffs[0]["example"]["actual"]["text"], "500", "{failed}");
+
+    // Matching target k satisfies all 14 behavioral outputs (13 matches + 1 must-change, with 13
+    // excluded x-request-id headers). Copy scan still flags shared stdlib/docstring boilerplate
+    // between original/drafts_app.py and targets/k.py unless ignored by policy.
+    fs::copy(http_service.join("targets/k.py"), target_dir.join("app.py")).unwrap();
+    let checked = ata_json(&["--final", "drafts"], 1);
+    let unit = &checked["units"][0];
+    assert_eq!(unit["differences"], json!([]), "{checked}");
+    assert_eq!(unit["outputs_matched"], 14, "{checked}");
+    assert_eq!(unit["outputs_total"], 14, "{checked}");
+    assert_eq!(
+        unit["event"]["counts"],
+        json!({"excluded": 13, "match": 13, "meets-new-expectation": 1}),
+        "{checked}"
+    );
+    assert_eq!(
+        unit["independence"]["copy_scan"]["status"], "fail",
+        "{checked}"
+    );
+}
