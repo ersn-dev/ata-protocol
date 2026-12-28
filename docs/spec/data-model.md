@@ -93,7 +93,7 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
   - `ok`: a canonical value, or
   - `error`: an object with required `kind` (`"error"` by default, or `x-<name>` when configured by a tool or profile for semantic/trap distinctions) and optional string `message` and `native` fields (`absent` is distinct from empty `""`). `native` holds the readable runtime error type or class name; whether `native` and `message` are compared is controlled by the migration contract (§3.1).
 - `args_after` records post-step argument state; `stdout` records program output (never driver transport output).
-- `stderr` records the program's diagnostic output as `$bytes`, `exit_code` its process exit status as an `int`, and `files` the declared output files it left as a `$map` from each declared relative path (a string) to the file's `$bytes`. `changed_files` holds everything the program added, changed or deleted in its run directory. Their capture rules are defined by the command observation profile (§2.7).
+- `stderr` records the program's diagnostic output as `$bytes`, `exit_code` its process exit status as an `int`, and `files` the declared output files it left as a `$map` from each declared relative path (a string) to the file's `$bytes`. `changed_files` holds everything the program added, changed or deleted in its run directory. Their capture rules are defined by the command observation profile (§2.7). Under the HTTP profile, both can hold a JSON file as a decoded value instead of `$bytes` (§2.8).
 - An empty capture (such as `""` or `[]`) is a valid value; a missing capture is not. A program error can be observed as `result.error`, whereas a capture or execution infrastructure failure is not a program result.
 
 ### 2.4 Scenario Identity & Producer Provenance
@@ -176,6 +176,16 @@ A command driver runs a program once per step and observes it from outside the p
   - **Per-scenario `failures` entry** (`failure` under `ata-driver-sequence/0`): a step or input outside this profile, a component outside this profile, a step that exceeds its timeout, a program that ends without an exit status (for example, terminated by a POSIX signal), a declared output path that exists but is not a regular file, a capture exceeding a documented driver bound (for `changed_files`, the bound is on the content of all changed files together), or a program named by `run_file` that an earlier step of the scenario removed or broke. With `changed_files`, also a change that cannot be reported: a path or the text of a link that is not UTF-8, something new that is neither a file, a folder nor a link, or a file or folder that the driver cannot read.
   - **Call-wide JSON-RPC `error`:** invalid `initialize` parameters or slots (including a program that cannot be resolved), a run directory that cannot be created, or a program that cannot be started.
 
+### 2.8 HTTP Service Files
+
+An HTTP driver (`ata driver http-sequence`) observes the files of a service as the command profile observes those of a program. The slots `run_files` and `output_files`, the components `files` and `changed_files`, their isolation between scenarios and their failures are those of §2.7. Only this differs:
+
+- **Run directory only with `run_files`:** Without it there is none, and the app runs in its own folder. `run_files` may be `{}`. `output_files`, `files` and `changed_files` without `run_files` are refused at `initialize`.
+- **App:** With `run_files`, the app's working directory is the run directory, and the slot `app` may also be `{"run_file": "<path>"}`, an entry file in it.
+- **Capture:** `files` and `changed_files` are captured only at points that declare them, after the whole response has arrived and while the service still runs. The driver does not wait for a write that the service makes later.
+- **Path of the run directory:** With `run_files`, it is also shown as `/run-directory` in the response body and in observed header values.
+- **JSON files:** Content of `files` and `changed_files` that is valid UTF-8 JSON with an object or array at the top level is a structured ADR-015 value, decoded as a JSON response body is. Duplicate keys or too deep nesting count as not JSON. An object of exactly the form `{"link": <string>}` or `{"folder": true}` also stays `$bytes`, so no file can be taken for a link or a folder. All other content, a top-level scalar or `null` included, stays `$bytes`, so no file can be taken for a deletion. Whitespace and the spelling of numbers in a decoded file are therefore not compared. A contract rule can select inside it, for example `done:$.changed_files{"db.json"}{"updated_at"}`.
+
 ## 3. Migration Contracts & Path Selectors (ADR-027, ADR-020)
 
 - **Schema:** `urn:ata-protocol:schema:contract:1` ([contract.schema.json](../../schemas/contract.schema.json))
@@ -199,12 +209,13 @@ When no approved contract is active in trusted history for a unit, the only rule
 
 ### 3.2 Contract Categories
 
-Five categories govern verification outcomes and remain distinct in every evidence report:
+Six categories govern verification outcomes and remain distinct in every evidence report:
 
 | Category | Explicit Rule? | Selector & `expected` Constraints | Mechanism & Report Status |
 | --- | --- | --- | --- |
 | `preserve` | Implicit default | Not written as a rule `category` | Compares the remaining behavior against the baseline. Reports `match` or `mismatch`. |
 | `may-differ` | Yes | `selector.path` must be strictly below point root (cannot be `<point>:$`); `selector.scenario` optional; `expected` forbidden. | Permits differences from the baseline at the selected subtree. Reports `differs-as-allowed`, or `match` under `may-differ` if equal (never counted as verified preservation). |
+| `match-type` | Yes | `selector.path` must select an ADR-015 value: not the point root, not `.result`, not `.result.error` or below; `selector.scenario` optional; `expected` forbidden. | Permits another value of the same type at the selected path ([verification.md](verification.md) §3.4). Reports `differs-as-allowed`, `match` if equal, or `mismatch` if the type differs or only one side has a value. |
 | `excluded` | Yes | `selector.path` may be point root or subtree; `selector.scenario` optional; `expected` forbidden. | Excludes the selected path or observation from the verdict; listed separately as `excluded`, with what differs there, and not counted as verified. |
 | `must-change` | Yes | `selector.scenario` required (exact `sha256:...` ID with a baseline); `expected` observation required. | Compares the target at `selector.path` against `expected` (baseline subtree may be absent). Reports `meets-new-expectation` or `mismatch`. Differing from the baseline alone does not pass; the kernel warns if `expected` compares equal to the baseline. |
 | `new-requirement` | Yes | `selector.scenario` required (exact `sha256:...` ID without a baseline); `selector.path` must be point root (`<point>:$`); `expected` observation required. | Asserts the entire observation for a baseline-free scenario. Reports `meets-requirement` or `mismatch`. A baseline-free scenario needs at least one `new-requirement`, and every one of its points requires a root `new-requirement` or a root `excluded`. |
