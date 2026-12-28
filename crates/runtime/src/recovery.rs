@@ -272,7 +272,10 @@ fn runs(manifest: &Json, target: &str) -> Vec<(String, String)> {
         ("shared_files", "files that both programs get"),
     ] {
         let paths = manifest[name].as_object().into_iter().flatten();
-        let paths: Vec<_> = paths.filter_map(|(_, path)| path.as_str()).collect();
+        // Other members name these files by their keys.
+        let paths: Vec<_> = paths
+            .filter_map(|(key, path)| Some(format!("{key} = {}", path.as_str()?)))
+            .collect();
         if !paths.is_empty() {
             runs.push((label.to_owned(), paths.join(", ")));
             shown.insert(member(name));
@@ -338,19 +341,21 @@ fn find_commands(
     }
 }
 
-/// A command of the manifest on one line. A reference to a bound file stands as its path, another
-/// one as its key.
+/// A command of the manifest on one line. A reference to a bound file stands as its path, any
+/// other one as its JSON, so that it is not taken for a word of the command.
 fn command_line(words: &[Json], manifest: &Json, target: &str) -> String {
     let words = words.iter().map(|word| {
         let file = word["file"].as_str().and_then(|key| {
             let own = &manifest["targets"][target]["files"][key];
             own.as_str().or_else(|| manifest["files"][key].as_str())
         });
-        let other = || word.as_object()?.values().next()?.as_str();
-        let shown = word.as_str().or(file).or_else(other);
-        shown.map_or_else(|| word.to_string(), str::to_owned)
+        match word.as_str().or(file) {
+            Some(text) => join(&[text.to_owned()]),
+            // Unquoted: a word of the same text would be quoted.
+            None => word.to_string(),
+        }
     });
-    join(&words.collect::<Vec<_>>())
+    words.collect::<Vec<_>>().join(" ")
 }
 
 /// Where the pinned copy and the files that are there now differ, one sentence each.
@@ -480,10 +485,10 @@ mod tests {
                     "python3 --version"
                 ),
                 ("targets.rs.checkers.lint.command", "sh lint.sh"),
-                ("targets.rs.driver.command", "bin"),
+                ("targets.rs.driver.command", r#"{"artifact":"bin"}"#),
                 ("targets.rs.prepare.command", "p"),
                 ("targets.rs.prepare.slots.build", "cargo build"),
-                ("files of the old program", "src"),
+                ("files of the old program", "src = src"),
                 ("files", r#"{"op":"op.py"}"#),
                 ("operations.discover.mode", r#""own""#),
                 ("targets.rs.files", r#"{"own":"lint.sh"}"#),
