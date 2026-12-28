@@ -245,6 +245,11 @@ impl Tool {
         self.0.capture_snapshot().map_err(failure)
     }
 
+    /// The manifest as it was loaded: what runs is read from this and from nothing else.
+    pub fn manifest(&self) -> &Json {
+        &self.0.json
+    }
+
     /// Project-relative paths declared under `original_files` in the manifest.
     pub fn original_file_paths(&self) -> Vec<(String, PathBuf)> {
         self.0.originals.clone().into_iter().collect()

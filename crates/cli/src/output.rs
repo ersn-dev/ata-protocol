@@ -29,12 +29,22 @@ pub(crate) fn approved_next_hint(proposal: &Proposal) -> String {
     }
 }
 
-/// `text` with control and text-direction characters escaped, so that text from a proposal
-/// cannot hide or imitate a line.
+/// `text` with every character escaped that a person cannot see or cannot tell from a space,
+/// or that changes the direction of the text, so that it cannot hide or imitate anything.
 pub(crate) fn printable(text: &str) -> Cow<'_, str> {
+    // Default-ignorable and format characters, blank signs, private use and noncharacters.
     let hides = |c: char| {
         c.is_control()
-            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+            || c.is_whitespace() && c != ' '
+            || matches!(c,
+                '\u{ad}' | '\u{34f}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}'
+                | '\u{890}'..='\u{891}' | '\u{8e2}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{e000}'..='\u{f8ff}'
+                | '\u{fdd0}'..='\u{fdef}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}'
+                | '\u{fff0}'..='\u{fffb}' | '\u{fffe}'..='\u{ffff}' | '\u{110bd}' | '\u{110cd}'
+                | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d159}'
+                | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}' | '\u{f0000}'..='\u{10ffff}')
     };
     if !text.contains(hides) {
         return Cow::Borrowed(text);
@@ -524,5 +534,35 @@ mod tests {
         );
         assert!(shown.contains("Next: ata --final calc\n"), "{shown}");
         assert!(!shown.contains("ata decide"), "{shown}");
+    }
+
+    #[test]
+    fn what_cannot_be_seen_is_escaped_and_letters_stay() {
+        for hidden in [
+            '\u{ad}',
+            '\u{34f}',
+            '\u{61c}',
+            '\u{a0}',
+            '\u{115f}',
+            '\u{180e}',
+            '\u{2003}',
+            '\u{2028}',
+            '\u{202e}',
+            '\u{2060}',
+            '\u{2064}',
+            '\u{2800}',
+            '\u{3000}',
+            '\u{3164}',
+            '\u{fe0f}',
+            '\u{ffa0}',
+            '\u{e000}',
+            '\u{1d173}',
+            '\u{e0041}',
+        ] {
+            let text = format!("ol{hidden}d");
+            assert_eq!(printable(&text), format!("ol{}d", hidden.escape_unicode()));
+        }
+        let visible = "eski kod/ğüş çalışır: Ω ж 中 한 ا क्षि e\u{301} 🙂";
+        assert_eq!(printable(visible), visible);
     }
 }

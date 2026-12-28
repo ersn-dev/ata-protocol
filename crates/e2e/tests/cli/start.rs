@@ -1791,13 +1791,15 @@ fn workspace_without_tool_or_manifest_is_refused() {
 }
 
 /// Reads `stock.json` of the project folder when it gets it, and writes a report.
+#[cfg(unix)]
 const STOCK: &str = r#"import json, os, sys
-# Settings are never read from .env.local.
+# Settings are never read from .env.local, stock.py opens neither inputs.jsonl nor more.jsonl.
 stock = json.load(open("stock.json")) if os.path.exists("stock.json") else {}
 print(stock.get(sys.argv[1], 0))
 open("report.txt", "w").write("done\n")
 "#;
 
+#[cfg(unix)]
 const STOCK_PORT: &str = r#"from json import loads
 from pathlib import Path
 from sys import argv
@@ -1807,6 +1809,42 @@ items = loads(data.read_text()) if data.is_file() else {}
 print(items.get(argv[1], 0))
 Path("report.txt").write_text("done\n")
 "#;
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_git_ignores_or_that_may_hold_a_secret_is_not_named() {
+    let project = Project::new();
+    let named = [
+        "local.json",
+        "prod.env",
+        "passwords.json",
+        "db_passwd.txt",
+        "token.json",
+        "apikey.txt",
+        "x.netrc",
+        "a.npmrc",
+        "my.pypirc",
+        "stock.json",
+    ];
+    for name in named {
+        project.write(name, "x");
+    }
+    project.write(
+        "src/old.py",
+        &format!("# {}\nimport sys\nprint(sys.argv[1])\n", named.join(" ")),
+    );
+    project.write("port/new.py", "from sys import argv\nprint(argv[1])\n");
+    project.write(".gitignore", "local.json\n");
+    let git = Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(project.folder.path())
+        .status()
+        .unwrap();
+    assert!(git.success());
+    let answer = project.start(&[], 0);
+    let warning = answer["warnings"][0].as_str().unwrap();
+    assert!(warning.contains("do not get stock.json,"), "{warning}");
+}
 
 #[cfg(unix)]
 #[test]
@@ -1842,6 +1880,11 @@ fn a_file_that_the_old_program_names_and_does_not_get_is_said_until_it_is_shared
     for other in ["notes.txt", "report.txt", ".env", "inputs.jsonl"] {
         assert!(!warning.contains(other), "{warning}");
     }
+
+    project.write("more.jsonl", "{\"args\":[\"pear\"]}\n");
+    project.ata(&["add", "more.jsonl"], 0);
+    let line = project.ata(&[], 0)["not_shared"].clone();
+    assert!(!line.as_str().unwrap().contains("more.jsonl"), "{line}");
 
     // The line stays, also when the check is done and the answer is kept.
     for _ in 0..2 {

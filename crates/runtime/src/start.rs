@@ -31,7 +31,7 @@ use ata_types::{
     policy::ToolCheckerSpec,
     scenario::Scenario,
     sides::OriginalSide,
-    state::{Action, Session, Store},
+    state::{Action, Session},
     value::{Data, Value},
 };
 
@@ -40,7 +40,7 @@ use crate::{
     add::{bodies_only, choose},
     channel::daily,
     diff::{ProgramInput, check_reader, describe, inside, invalid, read_input},
-    open::{open, project_root, resolve_manifest_path, store_for},
+    open::{open, project_root, read_session, resolve_manifest_path, store_for},
     proposals::{
         ExclusionOptions, OptionProposal, changed_files_in, option_exclusions_for_recording,
     },
@@ -223,7 +223,7 @@ pub fn start(
 ) -> Result<StartReport, ApiError> {
     let root = project_root(project)?;
     let store = store_for(root.clone(), &config);
-    let session = store.peek_session()?;
+    let session = read_session(&store)?;
     if session.as_ref().is_some_and(Session::is_snapshotted) {
         require_runnable(&store)?;
     }

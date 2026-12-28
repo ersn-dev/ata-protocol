@@ -18,7 +18,7 @@ use ata_types::{
     json::{digest, parse_strict},
     scenario::{ExecutionReply, Scenario, is_name},
     sides::{DiscoveredUnit, OriginalSide, SideError, SideIdentity, TargetSide},
-    state::{Session, Store},
+    state::{Event, Session, Store},
 };
 
 use crate::{
@@ -227,7 +227,7 @@ impl Runtime {
     ) -> Result<SnapshotResponse, ApiError> {
         let root = project_root(project)?;
         let store = store_for(root.clone(), &config);
-        let session = store.peek_session()?.ok_or_else(|| ApiError {
+        let session = read_session(&store)?.ok_or_else(|| ApiError {
             code: ErrorCode::NoSession,
             message: "nothing is set up here yet; run `ata start` first".into(),
         })?;
@@ -305,7 +305,7 @@ fn open_for(project: PathBuf, config: RuntimeConfig, used: Use) -> Result<Runtim
     let separate = config.separate;
     let root = project_root(project)?;
     let store = store_for(root.clone(), &config);
-    let session = store.peek_session()?.ok_or_else(|| ApiError {
+    let session = read_session(&store)?.ok_or_else(|| ApiError {
         code: ErrorCode::NoSession,
         message: "nothing is set up here yet; run `ata start` first".into(),
     })?;
@@ -347,6 +347,24 @@ fn open_for(project: PathBuf, config: RuntimeConfig, used: Use) -> Result<Runtim
         check_budget,
         _materialized: materialized,
     })
+}
+
+/// The session of the project. Refuses one that denies the pinned copy that its log names, as
+/// live files that nobody was shown would run in its place.
+pub(crate) fn read_session(store: &FsStore) -> Result<Option<Session>, ApiError> {
+    let session = store.peek_session()?;
+    if session.as_ref().is_some_and(|s| !s.is_snapshotted()) {
+        let history = store.lock()?.history()?;
+        let mut events = history.events.iter();
+        if events.any(|line| matches!(line.event, Event::Snapshot(_))) {
+            return Err(ApiError {
+                // Unlike other codes, an agent gets the message of this one, so it reads what to do.
+                code: ErrorCode::UnauthenticatedHistory,
+                message: "nothing runs: .ata/session.json says \"snapshot\": false, but the log names a pinned copy of the tool, so one of the two was changed. Set \"snapshot\" in .ata/session.json back to true and run the command again".into(),
+            });
+        }
+    }
+    Ok(session)
 }
 
 pub(crate) fn store_for(root: PathBuf, config: &RuntimeConfig) -> FsStore {

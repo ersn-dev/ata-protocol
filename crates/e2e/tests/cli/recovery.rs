@@ -59,20 +59,28 @@ fn pinned_digest(project: &Project) -> String {
 }
 
 /// Let the history name a copy with another manifest, as anyone who can write to the project can.
-/// Without the key the lines cannot be signed again.
 fn pin_another_manifest(project: &Project, edit: impl Fn(&mut Value)) {
-    let store = |value: &Value| {
-        let text = canonical_json(value).unwrap();
-        let digest = digest(&text);
-        project.write(&object(&digest), &text);
-        digest
-    };
+    pin_another_copy(project, |copy| {
+        let manifest = project.read(&object(copy["manifest"].as_str().unwrap()));
+        let mut manifest = parse_strict(&manifest).unwrap();
+        edit(&mut manifest);
+        copy["manifest"] = json!(store(project, &manifest));
+    });
+}
+
+/// Store a JSON object, and give its digest.
+fn store(project: &Project, value: &Value) -> String {
+    let text = canonical_json(value).unwrap();
+    let digest = digest(&text);
+    project.write(&object(&digest), &text);
+    digest
+}
+
+/// Let the history name another copy. Without the key the lines cannot be signed again.
+fn pin_another_copy(project: &Project, edit: impl Fn(&mut Value)) {
     let mut copy = parse_strict(&project.read(&object(&pinned_digest(project)))).unwrap();
-    let manifest = project.read(&object(copy["manifest"].as_str().unwrap()));
-    let mut manifest = parse_strict(&manifest).unwrap();
-    edit(&mut manifest);
-    copy["manifest"] = json!(store(&manifest));
-    let other = store(&copy);
+    edit(&mut copy);
+    let other = store(project, &copy);
     let mut lines = String::new();
     let mut previous = Value::Null;
     for mut event in log(project) {
@@ -418,4 +426,105 @@ fn a_lost_recording_without_a_pool_comes_back_in_the_ways_that_the_message_names
     let proposal = waiting(&project.ata(&["start"], 2)).to_owned();
     project.decide(&proposal, true);
     assert_eq!(unit_status(&project.ata(&["start"], 0)), "recorded");
+}
+
+#[test]
+fn a_copy_that_writes_one_place_twice_is_unusable() {
+    let cases: [(&[&str], &str); 2] = [
+        (&["ata-tool.json"], "place of the manifest"),
+        (&["a/../extra", "extra"], "twice"),
+    ];
+    for (paths, said) in cases {
+        let project = Project::new();
+        project.start(&[], 0);
+        // What runs, hidden behind the manifest that the descriptor names.
+        pin_another_copy(&project, |copy| {
+            let manifest = project.read(&object(copy["manifest"].as_str().unwrap()));
+            let mut manifest = parse_strict(&manifest).unwrap();
+            manifest["sources"]["old"]["driver"]["slots"]["program"] =
+                json!(["python3", "src/other.py"]);
+            let digest = store(&project, &manifest);
+            let files = copy["files"].as_array_mut().unwrap();
+            for path in paths {
+                files.push(json!({"path": path, "digest": digest, "executable": false}));
+            }
+            files.sort_by_key(|file| file["path"].as_str().unwrap().to_owned());
+        });
+        let shown = recover(&project);
+        assert!(shown.contains("cannot be used"), "{shown}");
+        assert!(shown.contains(said), "{shown}");
+        nothing_runs(&project, "ata snapshot");
+    }
+}
+
+/// Say in the session that the migration has no pinned copy.
+fn say_no_snapshot(project: &Project) {
+    let mut session = parse_strict(&project.read(".ata/session.json")).unwrap();
+    session["snapshot"] = json!(false);
+    project.write(".ata/session.json", &canonical_json(&session).unwrap());
+}
+
+#[test]
+fn a_session_that_denies_the_pinned_copy_of_its_log_runs_nothing() {
+    for recovered in [false, true] {
+        let project = Project::new();
+        project.start(&[], 0);
+        lose_trust(&project);
+        if recovered {
+            recover(&project);
+        }
+        // As in a checkout that was moved or cloned: no key and no pin of the session.
+        fs::remove_dir_all(project.config.path().join("authority")).unwrap();
+        say_no_snapshot(&project);
+        let before = project.read(".ata/log.jsonl");
+        let shown = answer_recover(&project, "recover\n", 2);
+        assert!(!shown.contains("Type recover"), "{shown}");
+        for args in [
+            &["start"][..],
+            &["diff"],
+            &["--final"],
+            &["add", "inputs.jsonl"],
+            &[],
+        ] {
+            let refused = project.ata(args, 2);
+            let message = refused["message"].as_str().unwrap();
+            assert!(
+                message.contains("\"snapshot\"") && message.contains("true"),
+                "{args:?}: {message}"
+            );
+        }
+        assert_eq!(project.read(".ata/log.jsonl"), before);
+    }
+}
+
+#[test]
+fn a_recovery_without_a_pinned_copy_shows_the_live_commands() {
+    let written = Project::new();
+    written.start(&[], 0);
+    let project = Project::new();
+    for file in ["ata/ata-tool.json", "ata/inputs.jsonl"] {
+        project.write(file, &written.read(file));
+    }
+    project.ata(
+        &[
+            "start",
+            "--manifest",
+            "ata/ata-tool.json",
+            "--workspace",
+            "port",
+            "--no-snapshot",
+        ],
+        // Nothing is recorded without inputs.
+        2,
+    );
+    // As in a checkout that was moved or cloned: no key.
+    fs::remove_dir_all(project.config.path().join("authority")).unwrap();
+    let shown = answer_recover(&project, "no\n", 2);
+    for part in [
+        "live files",
+        "old program: python3 src/old.py\n",
+        "new program: python3 port/new.py\n",
+    ] {
+        assert!(shown.contains(part), "{part} not in {shown}");
+    }
 }

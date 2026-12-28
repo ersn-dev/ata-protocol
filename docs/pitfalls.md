@@ -16,6 +16,10 @@ randomness, and never publish a value from which it can be computed.
 the tool came from the untrusted part of the log, with a warning in the answer of the command that
 had already run it. Take what runs only from the trusted history, and ask the person first.
 
+**The recovery screen showed one file and another one ran.** A pinned copy listed a second
+`ata-tool.json` among its files, which overwrote the manifest that had been read for the screen.
+Show a person what was loaded to run, and write a file of a copy only where nothing is yet.
+
 ## Workspace
 
 **Declaring the planned crate graph up front broke `-D warnings`-clean builds.** Cargo warns on

@@ -36,7 +36,14 @@ fn ask(out: &mut impl Write, recovery: &Recovery) -> io::Result<()> {
     )?;
     let tool = printable(&recovery.tool);
     match &recovery.pinned {
-        Pinned::NotUsed => write!(out, "Type {RECOVER} to continue: ")?,
+        Pinned::Live(runs) => {
+            writeln!(
+                out,
+                "\nThis migration was set up with --no-snapshot, so there is no pinned copy: ATA runs the live files of {tool}, as they are when it runs them. Check what the live files run now:"
+            )?;
+            show_runs(out, runs)?;
+            write!(out, "Type {RECOVER} to continue: ")?;
+        }
         Pinned::Unusable(reason) => {
             writeln!(
                 out,
@@ -63,9 +70,7 @@ fn ask(out: &mut impl Write, recovery: &Recovery) -> io::Result<()> {
 
 /// Everything here comes from files that anyone can have changed, so nothing is cut.
 fn show_copy(out: &mut impl Write, copy: &PinnedCopy) -> io::Result<()> {
-    for (name, line) in &copy.runs {
-        writeln!(out, "  {}: {}", printable(name), printable(line))?;
-    }
+    show_runs(out, &copy.runs)?;
     writeln!(out, "  the whole manifest: {}", copy.manifest)?;
     match &copy.differences {
         Ok(none) if none.is_empty() => {
@@ -87,6 +92,13 @@ fn show_copy(out: &mut impl Write, copy: &PinnedCopy) -> io::Result<()> {
             printable(reason)
         ),
     }
+}
+
+fn show_runs(out: &mut impl Write, runs: &[(String, String)]) -> io::Result<()> {
+    for (name, line) in runs {
+        writeln!(out, "  {}: {}", printable(name), printable(line))?;
+    }
+    Ok(())
 }
 
 /// What the recovery did, and the next step.

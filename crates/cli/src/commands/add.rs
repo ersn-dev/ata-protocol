@@ -2,7 +2,7 @@
 
 use std::{
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use ata_runtime::add::{AddReport, AddRequest, Added};
@@ -39,6 +39,7 @@ enum Kind {
 impl Add {
     /// The request, with the inputs read.
     pub(crate) fn request(self) -> Result<AddRequest, ApiError> {
+        let mut files = Vec::new();
         let what = match self.kind {
             Kind::Inputs if self.remove => {
                 return Err(invalid_request(
@@ -46,7 +47,13 @@ impl Add {
                 ));
             }
             Kind::Generator if self.remove => Added::RemovedGenerator(self.what),
-            Kind::Inputs => Added::Inputs(read_text(Path::new(&self.what))?),
+            Kind::Inputs => {
+                let text = read_text(Path::new(&self.what))?;
+                if self.what != "-" {
+                    files.push(PathBuf::from(&self.what));
+                }
+                Added::Inputs(text)
+            }
             Kind::Generator if self.what == "-" => {
                 return Err(invalid_request(
                     "a generator is a command, such as ata add \"python3 more.py\" --as generator",
@@ -57,6 +64,7 @@ impl Add {
         Ok(AddRequest {
             part: self.part,
             what,
+            files,
         })
     }
 }

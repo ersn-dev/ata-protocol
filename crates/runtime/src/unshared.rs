@@ -137,7 +137,7 @@ impl Runtime {
         left_out.extend(inputs(&store).into_iter().map(PathBuf::from));
 
         let mut candidates = Vec::new();
-        walk(&self.root, &left_out, |path| {
+        walk(&self.root, &left_out, is_secret, |path| {
             let has_name = path
                 .file_name()
                 .and_then(OsStr::to_str)
@@ -163,7 +163,9 @@ impl Runtime {
             if self.root.join(start).is_file() {
                 read(start);
             } else {
-                walk(&self.root.join(start), &[], |path| read(&start.join(path)));
+                // The old program is read whole; a module of it may be called `tokens`.
+                let folder = self.root.join(start);
+                walk(&folder, &[], |_| false, |path| read(&start.join(path)));
             }
         }
         let mut found = named(&texts, candidates);
@@ -178,18 +180,25 @@ impl Runtime {
 
 /// Whether a file or folder with this name can hold a secret.
 fn is_secret(name: &str) -> bool {
+    const STARTS: [&str; 2] = [".env", "id_"];
+    const ENDS: [&str; 6] = [".env", ".pem", ".key", ".netrc", ".npmrc", ".pypirc"];
+    const HOLDS: [&str; 6] = [
+        "password",
+        "passwd",
+        "token",
+        "secret",
+        "credential",
+        "apikey",
+    ];
     let name = name.to_ascii_lowercase();
-    name.starts_with(".env")
-        || name.starts_with("id_")
-        || name.ends_with(".pem")
-        || name.ends_with(".key")
-        || name.contains("credential")
-        || name.contains("secret")
+    STARTS.iter().any(|start| name.starts_with(start))
+        || ENDS.iter().any(|end| name.ends_with(end))
+        || HOLDS.iter().any(|part| name.contains(part))
 }
 
-/// Call `found` with every file below `root`, as a path from there. Links, secrets, caches,
-/// dependencies and `left_out` are passed over.
-fn walk(root: &Path, left_out: &[PathBuf], mut found: impl FnMut(&Path)) {
+/// Call `found` with every file below `root`, as a path from there. Links, names that `skip`
+/// takes, caches, dependencies and `left_out` are passed over.
+fn walk(root: &Path, left_out: &[PathBuf], skip: fn(&str) -> bool, mut found: impl FnMut(&Path)) {
     let mut folders = vec![(PathBuf::new(), 0)];
     let mut seen = 0;
     while let Some((folder, depth)) = folders.pop() {
@@ -208,7 +217,7 @@ fn walk(root: &Path, left_out: &[PathBuf], mut found: impl FnMut(&Path)) {
                 continue;
             };
             let path = folder.join(name);
-            if is_secret(name) || left_out.iter().any(|no| path.starts_with(no)) {
+            if skip(name) || left_out.iter().any(|no| path.starts_with(no)) {
                 continue;
             }
             if kind.is_file() {

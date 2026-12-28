@@ -2,9 +2,11 @@
 //! temporary directory that is removed on drop.
 
 use std::{
+    collections::HashSet,
     env,
     fmt::Write as _,
     fs,
+    io::Write as _,
     path::{Component, Path, PathBuf},
 };
 
@@ -34,10 +36,7 @@ impl MaterializedTool {
         }
         let root = env::temp_dir().join(format!("ata-snapshot-{}-{suffix}", std::process::id()));
         let depth = max_parent_depth(snapshot);
-        let mut manifest_dir = root.clone();
-        for i in 0..depth {
-            manifest_dir.push(format!("d{i}"));
-        }
+        let manifest_dir = manifest_dir(&root, depth);
         fs::create_dir(&root).map_err(|err| storage_error(&root, err))?;
         let guard = Self {
             root: root.clone(),
@@ -52,15 +51,6 @@ impl MaterializedTool {
         if depth > 0 {
             fs::create_dir_all(&manifest_dir).map_err(|err| storage_error(&manifest_dir, err))?;
         }
-
-        let manifest_bytes = tx.object_bytes(snapshot.manifest.clone())?.ok_or_else(|| {
-            invalid_state(format!(
-                "snapshotted manifest object {} is missing",
-                snapshot.manifest
-            ))
-        })?;
-        fs::write(&guard.manifest_path, manifest_bytes)
-            .map_err(|err| storage_error(&guard.manifest_path, err))?;
 
         for entry in &snapshot.files {
             let target = resolve_relative(&manifest_dir, &entry.path);
@@ -79,7 +69,7 @@ impl MaterializedTool {
                     entry.digest, entry.path
                 ))
             })?;
-            fs::write(&target, bytes).map_err(|err| storage_error(&target, err))?;
+            write_new(&target, &bytes)?;
             #[cfg(unix)]
             if entry.executable {
                 use std::os::unix::fs::PermissionsExt;
@@ -87,6 +77,15 @@ impl MaterializedTool {
                     .map_err(|err| storage_error(&target, err))?;
             }
         }
+        // Last, and like every file only where nothing is yet: the manifest that is loaded is the
+        // one that the descriptor names, also where the file system takes two names for one.
+        let manifest_bytes = tx.object_bytes(snapshot.manifest.clone())?.ok_or_else(|| {
+            invalid_state(format!(
+                "snapshotted manifest object {} is missing",
+                snapshot.manifest
+            ))
+        })?;
+        write_new(&guard.manifest_path, &manifest_bytes)?;
 
         Ok(guard)
     }
@@ -164,10 +163,60 @@ fn active_snapshot(
     read_descriptor(tx, digest).map(Some)
 }
 
+/// The one place where a copy is read, whatever it is read for.
 fn read_descriptor(tx: &dyn StoreTransaction, digest: &str) -> Result<ToolSnapshot, ApiError> {
-    tx.object(digest.to_owned())?
+    let descriptor: ToolSnapshot = tx
+        .object(digest.to_owned())?
         .ok_or_else(|| invalid_state(format!("tool snapshot descriptor {digest} is missing")))?
-        .parse()
+        .parse()?;
+    require_own_places(&descriptor)?;
+    Ok(descriptor)
+}
+
+/// Refuse a copy in which a file would take the place of the manifest or of another file: what
+/// is shown of it would not be what runs.
+fn require_own_places(snapshot: &ToolSnapshot) -> Result<(), ApiError> {
+    let manifest_dir = manifest_dir(Path::new(""), max_parent_depth(snapshot));
+    let manifest = manifest_dir.join(MANIFEST_FILE);
+    let mut places = HashSet::new();
+    for entry in &snapshot.files {
+        let mut segments = entry.path.split('/');
+        if segments.any(|segment| matches!(segment, "" | ".") || segment.contains(['\\', ':'])) {
+            return Err(invalid_state(format!(
+                "snapshot file {:?} is not a portable path",
+                entry.path
+            )));
+        }
+        let place = resolve_relative(&manifest_dir, &entry.path);
+        if place == manifest {
+            return Err(invalid_state(format!(
+                "snapshot file {:?} would take the place of the manifest",
+                entry.path
+            )));
+        }
+        if !places.insert(place) {
+            return Err(invalid_state(format!(
+                "snapshot file {:?} would write one place twice",
+                entry.path
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Where the manifest stands below `root`, `depth` folders down for the files beside it.
+fn manifest_dir(root: &Path, depth: usize) -> PathBuf {
+    let mut directory = root.to_path_buf();
+    for i in 0..depth {
+        directory.push(format!("d{i}"));
+    }
+    directory
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
+    fs::File::create_new(path)
+        .and_then(|mut file| file.write_all(bytes))
+        .map_err(|err| storage_error(path, err))
 }
 
 /// Said when the history of the migration is not trusted.
@@ -181,7 +230,6 @@ pub(crate) fn needs_recovery() -> ApiError {
 pub(crate) struct UntrustedCopy {
     pub(crate) digest: String,
     pub(crate) descriptor: ToolSnapshot,
-    pub(crate) manifest: Json,
     pub(crate) files: MaterializedTool,
 }
 
@@ -194,7 +242,6 @@ pub(crate) fn untrusted_copy(store: &FsStore) -> Result<UntrustedCopy, ApiError>
     let descriptor = read_descriptor(tx.as_ref(), digest)?;
     Ok(UntrustedCopy {
         digest: digest.to_owned(),
-        manifest: read_manifest(tx.as_ref(), &descriptor)?,
         files: MaterializedTool::materialize(tx.as_ref(), &descriptor)?,
         descriptor,
     })
