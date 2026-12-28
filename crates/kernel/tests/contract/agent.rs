@@ -208,7 +208,10 @@ fn agent_kernel_api_works_with_waiting_proposals_sanitizes_errors_and_refuses_de
             .code,
         ErrorCode::InvalidRequest
     );
-    assert_eq!(agent.recover().unwrap_err().code, ErrorCode::InvalidRequest);
+    assert_eq!(
+        agent.recover(crate::reviewed(&h.store)).unwrap_err().code,
+        ErrorCode::InvalidRequest
+    );
 
     assert_eq!(
         agent

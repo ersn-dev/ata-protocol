@@ -10,6 +10,7 @@ use ata_types::policy::{CheckScenarios, POLICY_SCHEMA, ToolCheckerSpec};
 use ata_types::sealed::BaselineKind;
 use ata_types::sides::ComponentIdentity;
 
+use crate::reviewed;
 use crate::support::{Calc, UNIT, id, scenario, sealed_entry, unit};
 use crate::*;
 
@@ -511,7 +512,7 @@ fn a_recovery_returns_to_ask_and_the_report_says_that_history_was_lost() {
     });
     assert_eq!(set.unwrap_err().code, ErrorCode::UnauthenticatedHistory);
 
-    h.kernel().recover().unwrap();
+    h.kernel().recover(reviewed(&h.store)).unwrap();
     h.kernel().discover().unwrap();
     let staged = h.record().pending.remove(0);
     assert!(staged.reason.contains("1 known input"), "{}", staged.reason);
@@ -667,7 +668,7 @@ fn a_mode_accepts_nothing_from_before_a_recovery() {
         seq: 99,
         digest: digest("lost"),
     });
-    h.kernel().recover().unwrap();
+    h.kernel().recover(reviewed(&h.store)).unwrap();
     assert!(set_mode(&h, DecisionMode::Skip).accepted.is_empty());
     h.forge(
         Event::Approve(Decision {
@@ -1431,7 +1432,7 @@ fn a_rejection_from_before_a_recovery_does_not_count() {
         seq: 99,
         digest: digest("lost"),
     });
-    h.kernel().recover().unwrap();
+    h.kernel().recover(reviewed(&h.store)).unwrap();
     h.kernel().discover().unwrap();
     let staged = h.record().pending.remove(0).proposal;
     h.decide(&staged, true).unwrap();

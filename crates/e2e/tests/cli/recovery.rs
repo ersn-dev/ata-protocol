@@ -330,24 +330,133 @@ fn another_manifest_in_the_untrusted_history_never_runs_unseen() {
     assert!(!ran.exists());
 }
 
-#[test]
-fn a_confirmed_copy_is_the_one_that_was_shown() {
-    let project = Project::new();
-    project.start(&[], 0);
-    lose_trust(&project);
+/// What the person has reviewed, before they confirm it.
+fn review(project: &Project) -> ata_runtime::recovery::Recovery {
     let config = ata_runtime::RuntimeConfig {
         authority_dir: Some(project.config.path().join("authority")),
         ..ata_runtime::RuntimeConfig::default()
     };
-    let shown = pinned_digest(&project);
-    let recovery = ata_runtime::recovery::review(project.folder.path().into(), config).unwrap();
-    // The log changes while the person reads.
+    ata_runtime::recovery::review(project.folder.path().into(), config).unwrap()
+}
+
+/// The confirmation is refused, and nothing is recorded.
+fn refuses(project: &Project, recovery: ata_runtime::recovery::Recovery) {
+    let before = project.read(".ata/log.jsonl");
+    let refused = recovery.confirm(true).unwrap_err();
+    assert!(refused.message.contains("changed"), "{refused}");
+    assert_eq!(project.read(".ata/log.jsonl"), before);
+}
+
+/// As in a checkout that was moved or cloned: no key and no pin of the session.
+fn move_checkout(project: &Project) {
+    fs::remove_dir_all(project.config.path().join("authority")).unwrap();
+}
+
+fn edit_session(project: &Project, member: &str, value: &str) {
+    let mut session = parse_strict(&project.read(".ata/session.json")).unwrap();
+    session[member] = json!(value);
+    project.write(".ata/session.json", &canonical_json(&session).unwrap());
+}
+
+#[test]
+fn another_copy_in_the_log_after_the_review_is_refused() {
+    let project = Project::new();
+    project.start(&[], 0);
+    lose_trust(&project);
+    let recovery = review(&project);
     pin_another_manifest(&project, |manifest| {
         manifest["original_files"]["old"] = json!("other");
     });
-    assert_ne!(pinned_digest(&project), shown);
-    recovery.confirm(true).unwrap();
-    assert_eq!(pinned_digest(&project), shown);
+    refuses(&project, recovery);
+}
+
+#[test]
+fn another_session_after_the_review_is_refused() {
+    for (member, value) in [("target", "other"), ("workspace", "evil")] {
+        let project = Project::new();
+        project.start(&[], 0);
+        project.write("evil/new.py", RIGHT);
+        move_checkout(&project);
+        let recovery = review(&project);
+        edit_session(&project, member, value);
+        refuses(&project, recovery);
+    }
+}
+
+#[test]
+fn another_live_manifest_after_the_review_is_refused() {
+    let project = live_migration();
+    let recovery = review(&project);
+    let mut manifest = parse_strict(&project.read("ata/ata-tool.json")).unwrap();
+    manifest["sources"]["old"]["driver"]["env"] = json!({"PYTHONPATH": "lib"});
+    project.write("ata/ata-tool.json", &manifest.to_string());
+    refuses(&project, recovery);
+}
+
+#[test]
+fn the_folder_target_and_source_are_named() {
+    let project = Project::new();
+    project.start(&[], 0);
+    project.write("evil/new.py", RIGHT);
+    move_checkout(&project);
+    edit_session(&project, "workspace", "evil");
+    let shown = answer_recover(&project, "no\n", 2);
+    for part in [
+        "folder of the new program: evil\n",
+        "target: new\n",
+        "source: none fixed\n",
+    ] {
+        assert!(shown.contains(part), "{part} not in {shown}");
+    }
+}
+
+/// The screen for a copy whose manifest `edit` changed.
+fn shown_for(edit: impl Fn(&mut Value)) -> String {
+    let project = Project::new();
+    project.start(&[], 0);
+    pin_another_manifest(&project, edit);
+    move_checkout(&project);
+    answer_recover(&project, "no\n", 2)
+}
+
+#[test]
+fn files_that_stand_in_for_others_are_shown() {
+    let shown = shown_for(|manifest| {
+        manifest["sources"]["old"]["driver"]["slots"]["run_files"] =
+            json!({"src/old.py": "lib/x.py"});
+    });
+    let part = r#"sources.old.driver.slots.run_files: {"src/old.py":"lib/x.py"}"#;
+    assert!(shown.contains(part), "{shown}");
+}
+
+#[test]
+fn variables_of_a_driver_and_of_the_build_are_shown() {
+    let shown = shown_for(|manifest| {
+        manifest["sources"]["old"]["driver"]["env"] = json!({"PYTHONPATH": "lib"});
+        manifest["targets"]["new"]["prepare"]["slots"]["env"] = json!({"CC": "lib/cc"});
+    });
+    for part in [
+        r#"sources.old.driver.env: {"PYTHONPATH":"lib"}"#,
+        r#"targets.new.prepare.slots.env: {"CC":"lib/cc"}"#,
+    ] {
+        assert!(shown.contains(part), "{part} not in {shown}");
+    }
+}
+
+#[test]
+fn a_member_that_ata_does_not_know_is_shown_and_sameness_is_no_proof() {
+    let shown = shown_for(|manifest| {
+        manifest["sources"]["old"]["driver"]["x-later"] = json!("a\u{2060}b");
+    });
+    let part = r#"sources.old.driver.x-later: "a\u{2060}b""#;
+    assert!(shown.contains(part), "{shown}");
+
+    let project = Project::new();
+    project.start(&[], 0);
+    lose_trust(&project);
+    let shown = answer_recover(&project, "no\n", 2);
+    assert!(shown.contains("Both may have been changed"), "{shown}");
+    assert!(shown.contains("know these commands"), "{shown}");
 }
 
 #[test]
@@ -497,8 +606,8 @@ fn a_session_that_denies_the_pinned_copy_of_its_log_runs_nothing() {
     }
 }
 
-#[test]
-fn a_recovery_without_a_pinned_copy_shows_the_live_commands() {
+/// A migration without a pinned copy, in a checkout that was moved.
+fn live_migration() -> Project {
     let written = Project::new();
     written.start(&[], 0);
     let project = Project::new();
@@ -517,8 +626,13 @@ fn a_recovery_without_a_pinned_copy_shows_the_live_commands() {
         // Nothing is recorded without inputs.
         2,
     );
-    // As in a checkout that was moved or cloned: no key.
-    fs::remove_dir_all(project.config.path().join("authority")).unwrap();
+    move_checkout(&project);
+    project
+}
+
+#[test]
+fn a_recovery_without_a_pinned_copy_shows_the_live_commands() {
+    let project = live_migration();
     let shown = answer_recover(&project, "no\n", 2);
     for part in [
         "live files",

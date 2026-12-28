@@ -625,6 +625,16 @@ pub struct GateResponse {
     pub hidden_differences: Option<BTreeMap<AcceptedBy, u64>>,
 }
 
+/// What a person reviewed before they confirmed a recovery. It takes effect only while this is
+/// still what is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoverRequest {
+    /// Digest of the canonical session document.
+    pub session: String,
+    /// Digest of the tool snapshot that the log names last; `None` when it names none.
+    pub snapshot: Option<String>,
+}
+
 /// Result of a user-authorized recovery.
 #[derive(Debug, Clone)]
 pub struct RecoverResponse {
@@ -883,7 +893,7 @@ pub trait UserDecisionApi: KernelApi {
     /// interactive user confirmation.
     fn set_mode(&mut self, request: SetModeRequest) -> Result<SetModeResponse, ApiError>;
     /// Start a new trusted suffix after authority was lost.
-    fn recover(&mut self) -> Result<RecoverResponse, ApiError>;
+    fn recover(&mut self, request: RecoverRequest) -> Result<RecoverResponse, ApiError>;
     /// Replace the session's pinned tool snapshot (local user channel only).
     fn replace_snapshot(&mut self, request: SnapshotRequest) -> Result<SnapshotResponse, ApiError>;
 }

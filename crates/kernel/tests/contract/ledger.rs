@@ -61,12 +61,24 @@ fn unauthenticated_history_refuses_writes_and_recovery_needs_baseline_approval()
     let status = h.status();
     assert_eq!(status.status, UnitStatus::Discovered);
     assert!(status.reasons.iter().any(|r| r.contains("rolled back")));
+    // Nothing is recorded when what was reviewed is no longer what is there.
+    let lines = h.store.0.borrow().log.len();
+    for change in [
+        |request: &mut RecoverRequest| request.session = digest("another"),
+        |request: &mut RecoverRequest| request.snapshot = Some(digest("another")),
+    ] {
+        let mut request = reviewed(&h.store);
+        change(&mut request);
+        let refused = h.kernel.recover(request).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::InvalidRequest);
+        assert_eq!(h.store.0.borrow().log.len(), lines);
+    }
     assert_eq!(
-        h.kernel.recover().unwrap().recovered,
+        h.kernel.recover(reviewed(&h.store)).unwrap().recovered,
         RecoveryReason::Rollback
     );
     assert_eq!(
-        h.kernel.recover().unwrap_err().code,
+        h.kernel.recover(reviewed(&h.store)).unwrap_err().code,
         ErrorCode::InvalidRequest
     );
     // Recovery neither keeps the unit list, nor elects a baseline, nor activates a contract.
@@ -301,7 +313,7 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
 
     // Pinned again after a recovery, the same copy is no replacement; another one is.
     store.0.borrow_mut().log.pop();
-    kernel.recover().unwrap();
+    kernel.recover(reviewed(&store)).unwrap();
     let pin = |kernel: &mut Kernel, digest: &String| {
         let commit = SnapshotCommit {
             snapshot_digest: digest.clone(),
