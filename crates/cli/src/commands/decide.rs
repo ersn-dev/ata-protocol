@@ -11,6 +11,7 @@ use std::{
 use ata_runtime::{
     Runtime,
     example::{CoveredDifferences, CoveredExample, SeenBy},
+    final_report::ValuePreview,
     inputs::InputBody,
 };
 use ata_types::{
@@ -32,6 +33,8 @@ use crate::{
 /// How many inputs a short view lists, and how long one of their values may be.
 const SHOWN_INPUTS: usize = 5;
 const SHOWN_CHARS: usize = 200;
+/// How many lines of one output an example shows.
+const SHOWN_LINES: usize = 5;
 
 /// A proposal as the prompts show it: the full review, and what the status says about it while
 /// it waits.
@@ -397,7 +400,7 @@ fn write_expected(
 }
 
 /// The input of an example, then what was there before and what the new program gave.
-fn write_example(out: &mut impl Write, example: &CoveredExample) -> io::Result<()> {
+fn write_example<'a>(out: &mut impl Write, example: &'a CoveredExample) -> io::Result<()> {
     match &example.input {
         InputBody::Program(input) => {
             writeln!(out, "    Input: {}", printable(&describe(input)))?;
@@ -413,16 +416,48 @@ fn write_example(out: &mut impl Write, example: &CoveredExample) -> io::Result<(
     } else {
         "Old"
     };
-    for (name, value) in [(old, &difference.expected), ("New", &difference.actual)] {
-        let text = value.as_ref().map_or("(nothing)", |value| &value.text);
-        writeln!(
-            out,
-            "    {name} {}: {}",
-            printable(&difference.location),
-            printable(text)
-        )?;
+    let text = |value: &'a Option<ValuePreview>| {
+        let value = value.as_ref();
+        value.map_or("(nothing)", |value| value.text.as_str())
+    };
+    let (was, is) = (text(&difference.expected), text(&difference.actual));
+    for (name, own, other) in [(old, was, is), ("New", is, was)] {
+        write!(out, "    {name} {}:", printable(&difference.location))?;
+        write_value(out, own, other)?;
     }
     Ok(())
+}
+
+/// The value after its label: in the same line, or as indented lines when it has several. Of many
+/// lines a few are shown, from where they first differ from those of `other`.
+fn write_value(out: &mut impl Write, text: &str, other: &str) -> io::Result<()> {
+    let body = text.strip_suffix('\n').unwrap_or(text);
+    if !body.contains('\n') {
+        return writeln!(out, " {}", printable(text));
+    }
+    writeln!(out)?;
+    let others = other.strip_suffix('\n').unwrap_or(other).split('\n');
+    let lines = body.split('\n').count();
+    let equal = body.split('\n').zip(others).take_while(|(a, b)| a == b);
+    let equal = equal.count();
+    // One equal line before the first different one.
+    let first = match equal < SHOWN_LINES {
+        true => 0,
+        false => equal.min(lines - 1) - 1,
+    };
+    if first > 0 {
+        writeln!(out, "      … {first} lines before")?;
+    }
+    for line in body.split('\n').skip(first).take(SHOWN_LINES) {
+        writeln!(out, "      | {}", printable(&cut(line)))?;
+    }
+    match lines.saturating_sub(first + SHOWN_LINES) {
+        0 if body == text && other.ends_with('\n') => {
+            writeln!(out, "      (no line break at the end)")
+        }
+        0 => Ok(()),
+        more => writeln!(out, "      … {more} more lines"),
+    }
 }
 
 /// What the latest check saw of the differences that the proposal would accept, so that the

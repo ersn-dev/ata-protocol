@@ -609,6 +609,9 @@ fn configured_checks_verification_and_negative_controls() {
         "{:?}",
         swapped_gate.event.reasons
     );
+    let report = report_object(&h, &swapped_gate.event);
+    assert_eq!(report["items"][0]["check"], "diff-check", "{report}");
+    assert_eq!(report["items"][0]["status"], "not-run", "{report}");
     assert!(h.check_requests.borrow().is_empty());
 }
 

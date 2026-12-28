@@ -14,6 +14,7 @@ use ata_types::{
         parse_strict,
         serde_json::{Value, json},
     },
+    scenario::Scenario,
 };
 
 use crate::{
@@ -169,6 +170,103 @@ fn a_changed_original_is_named_before_and_after_a_check() {
 }
 
 #[test]
+fn a_changed_original_after_a_check_without_it_is_not_done() {
+    let project = started();
+    project.ata(&["reproduce"], 0);
+    let away = project.config.path().join("original");
+    fs::rename(project.path("src"), &away).unwrap();
+    project.ata(&["--final", "main", "--env", "separate"], 0);
+    fs::rename(&away, project.path("src")).unwrap();
+    assert_eq!(status(&project)["state"], "done");
+
+    project.write("src/helper.py", "def rate():\n    return 4\n");
+    let answer = status(&project);
+    assert_eq!(answer["state"], "not-checked", "{answer}");
+    let problems = answer["units"][0]["problems"].to_string();
+    assert!(problems.contains("the original changed"), "{answer}");
+    assert!(
+        answer["next"]
+            .as_str()
+            .unwrap()
+            .contains("ata start --again"),
+        "{answer}"
+    );
+}
+
+#[test]
+fn a_unit_with_only_new_requirements_is_not_told_to_record() {
+    let model = started();
+    let project = Project::new();
+    project.write("ata/ata-tool.json", &model.read("ata/ata-tool.json"));
+    project.write("ata/inputs.jsonl", "");
+    let start = [
+        "start",
+        "--manifest",
+        "ata/ata-tool.json",
+        "--workspace",
+        "port",
+    ];
+    run(&project, &start);
+    assert!(
+        status(&project)["next"]
+            .as_str()
+            .unwrap()
+            .starts_with("ata start")
+    );
+
+    let scenario = Scenario::from_body(json!({
+        "steps": [{"action": "run", "input": {"$map": [["args", ["9"]]]}}],
+        "points": {"end": {"after_step": 0, "components": ["stdout"]}},
+    }))
+    .unwrap();
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "main",
+        "revision": 1,
+        "compare": {"key_order": true, "messages": true},
+        "rules": {"new": {
+            "category": "new-requirement",
+            "selector": {"scenario": scenario.scenario_id, "path": "end:$"},
+            "expected": {"stdout": "nine"},
+        }},
+        "new_requirement_scenarios": [scenario.to_json()],
+    });
+    project.write("contract.json", &contract.to_string());
+    project.ata(
+        &[
+            "propose",
+            "main",
+            "--contract",
+            "contract.json",
+            "--reason",
+            "new",
+        ],
+        0,
+    );
+    project.decide("p-1", true);
+    let answer = status(&project);
+    let next = answer["next"].as_str().unwrap();
+    assert!(next.contains("ata --final main"), "{answer}");
+}
+
+#[test]
+fn a_last_diff_that_could_not_check_is_not_shown_as_all_the_same() {
+    let project = started();
+    let made = project.path("made.txt");
+    project.write(
+        "port/new.py",
+        &format!("open({made:?}, \"w\").write(\"x\")\n{RIGHT}"),
+    );
+    run(&project, &["diff"]);
+    let answer = status(&project);
+    let diff = &answer["units"][0]["last_diff"];
+    assert_eq!(diff["different"], 0, "{answer}");
+    assert_eq!(diff["verdict"], "not-checked", "{answer}");
+    let shown = text(&project);
+    assert!(shown.contains("result not checked"), "{shown}");
+}
+
+#[test]
 fn a_waiting_proposal_and_what_a_mode_accepted_are_named() {
     let project = started();
     project.write(
@@ -195,6 +293,17 @@ fn a_waiting_proposal_and_what_a_mode_accepted_are_named() {
     assert_eq!(answer["state"], "not-checked", "{answer}");
     let shown = text(&project);
     assert!(shown.contains("Accepted without the user"), "{shown}");
+
+    project.ata(&["--final"], 0);
+    let shown = text(&project);
+    let line = shown
+        .lines()
+        .find(|line| line.contains("Last final check"))
+        .unwrap();
+    assert!(
+        line.contains("accepted by the agent's decision (mode auto)"),
+        "{shown}"
+    );
 }
 
 #[test]

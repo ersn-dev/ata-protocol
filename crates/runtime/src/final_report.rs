@@ -761,7 +761,7 @@ fn classify_end_state_and_next(
 
     let next = if only_crash_stderr {
         format!(
-            "ata propose {unit} --ignore-stderr --reason \"crash stderr differs between languages\", then run ata --final {unit}"
+            "propose it yourself, without asking: ata propose {unit} --ignore-stderr --reason \"crash stderr differs between languages\", then go on and run ata --final {unit}; only the decision is the person's"
         )
     } else if raw_reasons.iter().any(|r| {
         r.starts_with("unauthenticated history:")
@@ -838,7 +838,14 @@ fn classify_end_state_and_next(
     } else if differences.is_empty() && raw_reasons.iter().any(|r| r.starts_with("check \"")) {
         format!("fix what the configured check reports, then run ata --final {unit}")
     } else {
-        format!("fix the target (use ata diff {unit} to inspect), then run ata --final {unit}")
+        let mut next =
+            format!("fix the target (use ata diff {unit} to inspect), then run ata --final {unit}");
+        if has_non_waiting_diff {
+            next.push_str(&format!(
+                ". Where a difference is meant, propose it yourself, without asking: ata propose {unit} --contract FILE --reason \"...\", and go on; only the decision is the person's"
+            ));
+        }
+        next
     };
 
     (EndState::Fix, Some(next))

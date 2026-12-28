@@ -8,7 +8,7 @@ use std::{
 };
 
 use ata_runtime::{
-    InitOptions, RuntimeConfig, ToolSource,
+    InitOptions, Runtime, RuntimeConfig, ToolSource,
     add::{AddRequest, Added},
     diff::{SessionDiffRequest, Verdict, read_samples},
     final_report::EndState,
@@ -294,6 +294,7 @@ fn logged(
 impl Request {
     fn run(self, project: &Path) -> Result<Json, ApiError> {
         let config = RuntimeConfig::from_env();
+        Runtime::check_authority(project, &config)?;
         let root = project.to_path_buf();
         match self {
             Self::Status => logged(LoggedCommand::Status, project, &config, || {

@@ -314,7 +314,7 @@ fn write_differences(
                 writeln!(out, "  stderr differed on {counts} crashing runs")?;
                 writeln!(
                     out,
-                    "    To ignore crash stderr: ata propose {unit} --ignore-stderr --reason \"...\""
+                    "    If that is meant, propose it yourself, without asking, and go on; only the decision is the person's: ata propose {unit} --ignore-stderr --reason \"...\""
                 )?;
             }
             DifferenceCause::WaitingDecision { proposal, location } => {

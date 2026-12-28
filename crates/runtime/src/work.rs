@@ -18,7 +18,7 @@ use ata_types::{
 };
 
 use crate::{
-    diff::{ProgramInput, invalid, join, value_start},
+    diff::{ProgramInput, Verdict, invalid, join, value_start},
     start::MANIFEST,
 };
 
@@ -206,6 +206,18 @@ impl SavedDiff {
     }
 }
 
+const VERDICTS: [(Verdict, &str); 3] = [
+    (Verdict::NoDifference, "no-difference"),
+    (Verdict::Difference, "difference"),
+    (Verdict::NotChecked, "not-checked"),
+];
+
+/// The name of a verdict in the note of the last `ata diff`.
+pub(crate) fn verdict_name(verdict: Verdict) -> &'static str {
+    let named = VERDICTS.iter().find(|(known, _)| *known == verdict);
+    named.map_or("not-checked", |(_, name)| name)
+}
+
 /// Keep the last answer of `ata diff`, for the commands that show how the work stands.
 pub fn write_last(store: &FsStore, answer: &Json) -> Result<(), ApiError> {
     write(store, LAST, answer)
@@ -228,6 +240,9 @@ pub struct LastDiff {
 pub enum LastResult {
     /// The programs were compared.
     Compared {
+        /// What the answer said as a whole. The counts alone do not say it: nothing is proven
+        /// when, for example, the programs changed files of the project.
+        verdict: Verdict,
         /// How many inputs ran, made and generated ones included.
         inputs: u64,
         /// On how many of them both programs did the same.
@@ -273,7 +288,12 @@ impl LastDiff {
                         input: group["example"]["input"].clone(),
                     })
                 });
+                let verdict = VERDICTS
+                    .iter()
+                    .find(|(_, name)| json["verdict"] == *name)?
+                    .0;
                 LastResult::Compared {
+                    verdict,
                     inputs: result["inputs"].as_u64()?,
                     same: result["same"].as_u64()?,
                     different: result["different"].as_u64()?,
@@ -299,12 +319,14 @@ impl LastDiff {
         let mut value = json!({ "at": self.at, "protected": false });
         match &self.result {
             LastResult::Compared {
+                verdict,
                 inputs,
                 same,
                 different,
                 not_checked,
                 first,
             } => {
+                value["verdict"] = json!(verdict_name(*verdict));
                 value["inputs"] = json!(inputs);
                 value["same"] = json!(same);
                 value["different"] = json!(different);
@@ -350,7 +372,7 @@ mod tests {
         let store = FsStore::with_key_dir(root.path().to_owned(), root.path().join("keys"));
         assert_eq!(LastDiff::read(&store), None);
         let input = json!({"args": ["secret"]});
-        let answer = json!({"at": "t", "part": "main", "result": {
+        let answer = json!({"at": "t", "part": "main", "verdict": "difference", "result": {
             "inputs": 5, "same": 3, "different": 1, "not_checked": [{"reason": "late"}],
             "groups": [{"count": 1, "differs": ["stdout"], "example": {"input": input}}],
         }});

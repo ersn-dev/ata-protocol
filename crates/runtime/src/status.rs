@@ -18,6 +18,7 @@ use crate::{
     final_report::{EndState, RECOVER, aggregate_end_state},
     independence::one_line,
     open::{open, project_root, store_for},
+    response,
     work::{LastDiff, SavedDiff},
 };
 
@@ -112,6 +113,8 @@ pub struct LastCheck {
     pub at: String,
     /// Whether it passed.
     pub passed: bool,
+    /// The verdict as one sentence, which names the differences that were accepted.
+    pub verdict: String,
     /// How many final checks there were.
     pub runs: u64,
     /// How many of them were forced.
@@ -240,6 +243,11 @@ impl Runtime {
             true => Some(self.input_coverage(&unit)?),
             false => None,
         };
+        // A check without the original looks neither at it nor at the pool again, but the
+        // recording does. Only the environment of such a check has no original to read.
+        let is_recording_current = problems
+            .iter()
+            .all(|problem| problem == "original revision could not be verified");
         // Kernel reasons: the one of the recording, and the one of the gate.
         let original_changed = problems
             .iter()
@@ -267,10 +275,10 @@ impl Runtime {
                             problems.push(reason.clone());
                         }
                     }
-                    if is_current {
+                    if is_current && is_recording_current {
                         state = CheckState::Checked(report.end_state);
                         fix = report.next;
-                    } else {
+                    } else if is_recording_current {
                         unknown_after_pass = passed;
                         failed_and_unknown = !passed;
                     }
@@ -284,6 +292,7 @@ impl Runtime {
                 }
                 Some(LastCheck {
                     independence: one_line(&response),
+                    verdict: response::verdict(passed, &response.decisions, hidden_count > 0),
                     at: response.event.at,
                     passed,
                     runs: response.runs,
@@ -309,9 +318,10 @@ impl Runtime {
             Some(format!(
                 "restore the original files or run ata start --again --part {unit}"
             ))
-        } else if !recorded {
+        } else if !recorded && self.kernel.active_contract(&unit)?.scenarios.is_empty() {
             Some(start_command(project.is_generated).into())
-        } else if unknown_after_pass {
+        } else if unknown_after_pass || !recorded {
+            // New requirements alone are checked without a recording.
             Some(format!("ata --final {unit}"))
         } else if failed_and_unknown {
             Some(format!(
@@ -405,6 +415,7 @@ fn unit_json(unit: &UnitOverview) -> Json {
     value["last_check"] = json!(unit.last_check.as_ref().map(|check| json!({
         "at": check.at,
         "passed": check.passed,
+        "verdict": check.verdict,
         "runs": check.runs,
         "forced_runs": check.forced_runs,
         "stale_reasons": check.stale_reasons,

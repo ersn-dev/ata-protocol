@@ -13,7 +13,7 @@ use ata_kernel::{Kernel, sanitize_agent_error};
 use ata_types::{
     api::{
         ApiError, ErrorCode, InitRequest, KernelApi, SnapshotCommit, SnapshotRequest,
-        SnapshotResponse,
+        SnapshotResponse, UserDecisionApi,
     },
     json::{digest, parse_strict},
     scenario::{ExecutionReply, Scenario, is_name},
@@ -216,7 +216,7 @@ impl Runtime {
         project: PathBuf,
         config: RuntimeConfig,
     ) -> Result<SnapshotResponse, ApiError> {
-        let root = project_root(project.clone())?;
+        let root = project_root(project)?;
         let store = store_for(root.clone(), &config);
         let session = store.peek_session()?.ok_or_else(|| ApiError {
             code: ErrorCode::NoSession,
@@ -262,14 +262,16 @@ impl Runtime {
             .capture_snapshot()
             .map_err(|err| side_error(session.tool_reference(), Some(&session.target), err))?;
         let snapshot_digest = digest(snap.to_canonical());
-        let mut runtime = open(
-            project,
-            RuntimeConfig {
-                separate: false,
-                ..config
-            },
-        )?;
-        runtime.api().replace_snapshot(SnapshotRequest {
+        // Not `open`: that loads the pinned tool, which may be the one that has to go.
+        let mut kernel = kernel_for_tool(
+            store,
+            &root,
+            &workspace,
+            &live_tool,
+            session.source.as_deref(),
+            &CheckBudget::new(config.check_budget),
+        );
+        kernel.replace_snapshot(SnapshotRequest {
             commit: SnapshotCommit {
                 snapshot_digest,
                 objects,

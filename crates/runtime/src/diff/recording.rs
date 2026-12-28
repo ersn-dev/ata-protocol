@@ -132,6 +132,23 @@ impl Runtime {
             });
         }
         let (mut not_checked, unasked) = without_result(&report, &index);
+        // An exclusion is never a verified match, so an input with nothing else was not checked.
+        let compared: BTreeSet<&str> = report
+            .points
+            .iter()
+            .filter(|point| {
+                let mut outcomes = point.outcomes.iter();
+                outcomes.any(|outcome| outcome.status != Status::Excluded)
+            })
+            .map(|point| point.scenario_id.as_str())
+            .collect();
+        for (id, &input) in &index {
+            if !compared.contains(id) {
+                not_checked.entry(input).or_insert_with(|| {
+                    "the rules in force exclude everything of it from the comparison".into()
+                });
+            }
+        }
         not_checked.retain(|input, _| !different.contains(input));
 
         let original_changed = unit

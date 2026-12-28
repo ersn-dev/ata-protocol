@@ -415,6 +415,26 @@ fn there_are_seven_tools_and_none_does_what_only_the_person_may() {
 }
 
 #[test]
+fn the_default_key_place_is_refused_as_an_authority_directory() {
+    let project = Project::new();
+    project.write("inputs.jsonl", "{\"args\":[\"a\"]}\n");
+    // Set up with the key in its default place, under XDG_DATA_HOME.
+    let output = project
+        .command(ata_bin(), &project.authority())
+        .env_remove("ATA_AUTHORITY_DIR")
+        .args(["start", "--old", "python3 src/old.py"])
+        .args(["--new", "python3 port/new.py", "--inputs", "inputs.jsonl"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let mut client = project.client_with_authority(&project.config.path().join("ata"));
+    let refused = client.tool("ata_status", json!({}), true);
+    assert_eq!(refused["code"], "invalid_request", "{refused}");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("ATA_AUTHORITY_DIR unset"), "{refused}");
+}
+
+#[test]
 fn start_status_diff_inputs_and_final_answer_like_the_command_line() {
     let cli = Project::new();
     let mcp = Project::new();
