@@ -20,6 +20,17 @@ had already run it. Take what runs only from the trusted history, and ask the pe
 `ata-tool.json` among its files, which overwrote the manifest that had been read for the screen.
 Show a person what was loaded to run, and write a file of a copy only where nothing is yet.
 
+**An automatic type-only rule would have checked nothing.** A rule that compares only the type was
+to be proposed for any value that changes on every run, a whole output included, where every value
+of the type passes. A decision mode can accept a proposal at once, so no person would have seen it
+first. Never propose a rule that leaves no check behind.
+
+## Drivers
+
+**Deep JSON killed a driver and left its service running.** A recursive parser overflowed the stack
+on deeply nested JSON. The driver aborted, so nothing stopped the service it had started. Never
+recurse without a bound on data from a program under test; nothing cleans up after an abort.
+
 ## Workspace
 
 **Declaring the planned crate graph up front broke `-D warnings`-clean builds.** Cargo warns on

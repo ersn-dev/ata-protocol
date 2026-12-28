@@ -84,7 +84,7 @@ Pick the shipped driver whose observations cover the behavior that must stay the
 | Driver | Runs | Observations | Execution |
 | --- | --- | --- | --- |
 | `["ata", "driver", "command"]` | A program per step, any language, no shell, cleared environment | `stdout`, `stderr`, `exit_code`, `files`, `changed_files` | `batch` or `sequence` |
-| `["ata", "driver", "http-sequence"]` | Stateful HTTP services | `result` (status, headers, body) | `sequence` |
+| `["ata", "driver", "http-sequence"]` | Stateful HTTP services | `result` (status, headers, body); with `run_files` also `files`, `changed_files` | `sequence` |
 
 Both are part of `ata` ([examples/README](../examples/README.md#drivers)). If none fits, write a
 custom JSON-RPC driver for that runtime per the
@@ -92,7 +92,9 @@ custom JSON-RPC driver for that runtime per the
 
 For programs that read project files or need environment variables, the `command` driver takes
 `run_files` and `pass_env` ([examples/README](../examples/README.md#the-command-driver)). Only the names
-of `pass_env` variables are bound, not their values ([ADR-033](decisions.md#adr-033)).
+of `pass_env` variables are bound, not their values ([ADR-033](decisions.md#adr-033)). For a service
+that reads or writes files, the `http-sequence` driver takes `run_files` too
+([examples/README](../examples/README.md#the-http-sequence-driver)).
 
 ### Comparison and error kinds
 
@@ -102,6 +104,21 @@ example `messages: false` and `error_native: false`) and map runtime errors to s
 kinds on both sides, so that a wrong error category still fails
 ([examples/README](../examples/README.md#the-manifest)). `ata start` prints the comparison in force. A
 looser rule for one unit goes through `ata_propose` or `ata propose`.
+
+### Values that change on every run
+
+For random ids, timestamps or a `Date` header you do nothing. When a recording or `ata add` is
+refused because such a value differs between two runs of the original, ATA runs the original twice
+more, proposes a `match-type` rule for each value that changes but keeps its type, and records again
+([state-and-trust §5.1](spec/state-and-trust.md#51-baseline-publication-rules)). The answer names
+them. The final check compares only their type once the proposal is accepted, which under `auto` or
+`skip` is at once; do not wait for it.
+
+ATA proposes this only for a value inside a list or map. For a whole output or for bytes, the type
+alone would check nothing, and when a type, a length or presence differs, the refusal stands too.
+Then make the run repeatable without changing the old program (for example, a fixed seed or clock
+through the environment), or propose a rule by hand: `excluded` also applies to the original's own
+runs, `may-differ` does not. A rule names one path, without wildcards.
 
 ### Inputs
 
