@@ -43,44 +43,22 @@ fn textkit_tool_refuses_go_and_gates_python_target() {
     python.run();
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn textkit_tool_binds_an_available_native_target() {
-    use std::env;
+fn textkit_tool_updates_target_revision_when_bound_artifact_changes() {
+    use std::io::Write as _;
 
     use ata_types::compare::Status;
 
-    use crate::copy_files;
-
-    const NATIVE_FILES: [&str; 2] = ["__init__.py", "_native.abi3.so"];
-
-    // A locally built PyO3 `textkit_rs` package (rust-anything 47d5302's target implementation); CI has none.
-    let package = env::var_os("ATA_TEXTKIT_NATIVE").map(PathBuf::from);
-    let Some(package) =
-        package.filter(|path| NATIVE_FILES.iter().all(|name| path.join(name).is_file()))
-    else {
-        eprintln!(
-            "skipping native textkit target: set ATA_TEXTKIT_NATIVE to a built textkit_rs package"
-        );
-        return;
-    };
-    let native = Fixture::new();
-    native.install_tool(false);
-    copy_files(
-        &package,
-        &native.workspace.join("python/textkit_rs"),
-        &NATIVE_FILES,
-    );
-    let original_revision = native.run();
-    // Modify only the copy; an ELF shared object tolerates trailing bytes.
-    use std::io::Write as _;
+    let python = Fixture::new();
+    python.install_tool(true);
+    let original_revision = python.run();
     fs::OpenOptions::new()
         .append(true)
-        .open(native.workspace.join("python/textkit_rs/_native.abi3.so"))
+        .open(python.workspace.join("python/textkit/words.py"))
         .unwrap()
-        .write_all(b"\n")
+        .write_all(b"\n# harmless trailing comment\n")
         .unwrap();
-    let changed = native.open().api().compare(unit("textkit")).unwrap();
+    let changed = python.open().api().compare(unit("textkit")).unwrap();
     assert_ne!(changed.target_revision, original_revision);
     assert!(
         changed
