@@ -760,3 +760,40 @@ fn a_named_folder_is_not_set_up_or_repeated_and_a_pinned_project_stays() {
     );
     assert!(!message.contains("uninit-secret-name"), "{message}");
 }
+
+#[test]
+fn samples_given_through_mcp_are_left_out_of_the_unshared_files_hint() {
+    let project = Project::new();
+    let program = "\
+import sys
+# names both a sample file (samples/first.txt) and a data file (stock.json)
+print(sys.stdin.read().strip())
+";
+    project.write("src/old.py", program);
+    project.write("port/new.py", program);
+    project.write("samples/first.txt", "hello\n");
+    project.write("stock.json", "{\"apple\": 1}\n");
+
+    let mut client = project.client();
+    let started = client.tool(
+        "ata_start",
+        json!({
+            "old": "python3 src/old.py",
+            "new": "python3 port/new.py",
+            "samples": "samples",
+        }),
+        false,
+    );
+    let warnings = started["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{started}");
+    let warning = warnings[0].as_str().unwrap();
+    assert!(warning.contains("do not get stock.json,"), "{warning}");
+    assert!(!warning.contains("first.txt"), "{warning}");
+    assert!(!warning.contains("samples"), "{warning}");
+
+    let status = client.tool("ata_status", json!({}), false);
+    let line = status["not_shared"].as_str().unwrap();
+    assert!(line.contains("stock.json"), "{line}");
+    assert!(!line.contains("first.txt"), "{line}");
+    assert!(!line.contains("samples"), "{line}");
+}

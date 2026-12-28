@@ -102,7 +102,9 @@ These are gaps in the reference runtime, not changes to the accepted standard.
   moves to another group or session escapes. On Windows commands run in a Job Object that is
   terminated the same way. Reply bounds, non-normative and failing the operation with the child
   killed: 1 MiB per tool operation reply, 16 MiB per driver JSON-RPC line. Tool
-  and driver stderr stays inherited. The command driver fails a scenario whose captured stream
+  operation and driver stderr is piped and only its tail is kept on error (never
+  inherited, so hidden inputs cannot leak through it), and checker stderr is
+  discarded. The command driver fails a scenario whose captured stream
   or output file exceeds 4 MiB, and bounds each step to 10 seconds unless `timeout_seconds`
   sets another limit; the host sends one scenario per `execute` call on a long-lived driver
   process and bounds each driver call (`execute`, `begin`, `step`) to 30 seconds, treating a
