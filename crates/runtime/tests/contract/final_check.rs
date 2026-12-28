@@ -7,8 +7,8 @@ use ata_host::MANIFEST_FILE;
 use ata_runtime::{Runtime, open, open_agent, response};
 use ata_types::{
     api::{
-        AddInputsRequest, AgentKernelApi as _, GateEnvironment, GateResponse,
-        ProposeRemovalRequest, RecordRequest, UnitInputs,
+        AddInputsRequest, AgentKernelApi as _, DecideRequest, GateEnvironment, GateResponse,
+        ProposalRequest, ProposeContractRequest, ProposeRemovalRequest, RecordRequest, UnitInputs,
     },
     json::{canonical_json, parse_strict, serde_json::json},
     policy::VerificationMode,
@@ -162,6 +162,73 @@ fn a_gate_makes_runs_and_reveals_sealed_inputs_on_both_channels() {
     let agent_gate = &report.units[0].gate;
     assert!(agent_gate.event.passed, "{:?}", agent_gate.event.reasons);
     assert!(sealed_run(agent_gate) >= 30);
+}
+
+#[test]
+fn final_check_lists_fields_checked_by_type_when_every_value_is_equal() {
+    let fixture = Fixture::new();
+    fixture.install_tool(true);
+    let path = fixture.tools.join(TOOL).join(MANIFEST_FILE);
+    let mut manifest = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
+    manifest["targets"][TARGET]["policy"] = json!({"copy_scan": {"enabled": false}});
+    fs::write(path, canonical_json(&manifest).unwrap()).unwrap();
+    let mut config = fixture.config();
+    config.check_budget = Duration::ZERO;
+    fixture.runtime().record(record()).unwrap();
+    let mut runtime = open(fixture.root.clone(), config).unwrap();
+    let check = |runtime: &mut Runtime| {
+        let report = runtime.final_check(
+            vec!["textkit".into()],
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            false,
+        );
+        response::final_report(&report.unwrap())["units"][0].take()
+    };
+    let unit_json = check(&mut runtime);
+    assert!(unit_json.get("checked_by_type").is_none(), "{unit_json}");
+
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "textkit",
+        "revision": 1,
+        "compare": {"key_order": true, "messages": true},
+        "rules": {"slug": {
+            "category": "match-type",
+            "selector": {"path": "after-call:$.result.ok"}
+        }}
+    });
+    let proposed = runtime.api().propose_contract(ProposeContractRequest {
+        unit: "textkit".into(),
+        contract: contract.to_string(),
+        reason: "the slug may change".into(),
+    });
+    let proposal = proposed.unwrap().proposal.id;
+    let reviewed = runtime.api().proposal(ProposalRequest {
+        proposal: proposal.clone(),
+    });
+    runtime
+        .api()
+        .decide(DecideRequest {
+            proposal,
+            proposal_digest: reviewed.unwrap().proposal_digest,
+            approve: true,
+        })
+        .unwrap();
+
+    let unit_json = check(&mut runtime);
+    assert_eq!(unit_json["passed"], true, "{unit_json}");
+    assert_eq!(unit_json["accepted_differences"], json!([]));
+    let fields = unit_json["checked_by_type"].as_array().unwrap();
+    assert_eq!(fields.len(), 1, "{unit_json}");
+    assert_eq!(fields[0]["path"], "after-call:$.result.ok");
+    assert_eq!(fields[0]["rule_id"], "slug");
+    let count = |name: &str| fields[0][name].as_u64().unwrap();
+    assert!(count("visible_count") > 0 && count("sealed_count") > 0);
+    assert_eq!(
+        count("count"),
+        count("visible_count") + count("sealed_count")
+    );
 }
 
 #[test]

@@ -17,7 +17,7 @@ use crate::{
     diff::{Content, DiffReport, End, FileChange, ProgramOutput, RecordingDiff, text_or_bytes},
     final_report::{
         AcceptedGroup, DiffExample, DifferenceCause, DifferenceGroup, FinalReport, FinalUnitReport,
-        ValuePreview,
+        TypeOnlyField, ValuePreview,
     },
     independence,
     proposals::OptionProposal,
@@ -438,6 +438,16 @@ fn accepted_group_json(group: &AcceptedGroup) -> Value {
     obj
 }
 
+fn type_only_json(field: &TypeOnlyField) -> Value {
+    json!({
+        "path": field.path,
+        "rule_id": field.rule_id,
+        "count": field.count,
+        "visible_count": field.visible_count,
+        "sealed_count": field.sealed_count,
+    })
+}
+
 /// Encode one unit's final verification report. Never includes hidden points or unused sealed
 /// inputs.
 fn final_unit(unit: &FinalUnitReport) -> Value {
@@ -470,6 +480,10 @@ fn final_unit(unit: &FinalUnitReport) -> Value {
         "event": gate.event,
         "tool": gate.tool,
     });
+    if !unit.checked_by_type.is_empty() {
+        let fields = unit.checked_by_type.iter().map(type_only_json);
+        obj["checked_by_type"] = fields.collect();
+    }
     if let Some(next) = &unit.next {
         obj["next"] = json!(next);
     }

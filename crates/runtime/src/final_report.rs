@@ -87,6 +87,8 @@ pub struct FinalUnitReport {
     pub differences: Vec<DifferenceGroup>,
     /// Grouped accepted differences from visible and revealed sealed arms.
     pub accepted_differences: Vec<AcceptedGroup>,
+    /// Fields that visible and revealed sealed arms checked by type only, equal values included.
+    pub checked_by_type: Vec<TypeOnlyField>,
     /// Whether `ata propose <unit> --ignore-stderr` is suggested for crash stderr differences.
     pub suggest_ignore_stderr: bool,
     /// Summary of checked inputs and untested dimensions from visible ATA data.
@@ -179,6 +181,21 @@ pub struct AcceptedGroup {
     pub sealed_count: u64,
     /// One representative diff example, when available.
     pub example: Option<DiffExample>,
+}
+
+/// One field that a `match-type` rule checked by type only, never by value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeOnlyField {
+    /// The full selector path of the rule.
+    pub path: String,
+    /// Contract rule id.
+    pub rule_id: String,
+    /// Total points where the type matched (`visible_count + sealed_count`).
+    pub count: u64,
+    /// Points in the visible arm.
+    pub visible_count: u64,
+    /// Points in the revealed sealed arm.
+    pub sealed_count: u64,
 }
 
 /// Summary of what inputs were checked and what dimensions were never tried.
@@ -343,9 +360,19 @@ const fn plain_category(category: Category) -> &'static str {
     }
 }
 
-fn diff_example(diff: &Diff) -> DiffExample {
+/// Where a difference of a rule of `category` is. A type check names one field, which the plain
+/// words ("return value", "file db.json") would not tell apart from another, so it keeps the path.
+fn location_of(category: Category, path: &str) -> String {
+    if category == Category::MatchType {
+        path.to_owned()
+    } else {
+        plain_location(path)
+    }
+}
+
+fn diff_example(category: Category, diff: &Diff) -> DiffExample {
     DiffExample {
-        location: plain_location(&diff.path),
+        location: location_of(category, &diff.path),
         path: diff.path.clone(),
         kind: plain_diff_kind(diff.kind).to_owned(),
         expected: diff.expected.as_deref().map(preview_value),
@@ -372,12 +399,11 @@ fn covering_pending_proposal(
     pending: &[(Proposal, Contract)],
     scenario_id: &str,
     diff_path: &SelectorPath,
-) -> Option<String> {
+) -> Option<(String, Category)> {
     for (proposal, contract) in pending.iter().rev() {
         let mut rules = contract.rules.iter();
-        let covered = rules.any(|rule| rule.covers(scenario_id, diff_path));
-        if covered {
-            return Some(proposal.id.clone());
+        if let Some(rule) = rules.find(|rule| rule.covers(scenario_id, diff_path)) {
+            return Some((proposal.id.clone(), rule.category));
         }
     }
     None
@@ -488,7 +514,7 @@ pub(crate) fn group_differences(
                             let location = outcome
                                 .path
                                 .as_deref()
-                                .map(plain_location)
+                                .map(|path| location_of(outcome.category, path))
                                 .unwrap_or_else(|| point.point.clone());
                             record(
                                 DifferenceCause::Mismatch {
@@ -503,20 +529,25 @@ pub(crate) fn group_differences(
                         for diff in &outcome.differences {
                             let parsed = SelectorPath::parse(&diff.path).ok();
                             let cause = if let Some(ref diff_path) = parsed
-                                && let Some(proposal) = covering_pending_proposal(
+                                && let Some((proposal, waiting)) = covering_pending_proposal(
                                     pending,
                                     &point.scenario_id,
                                     diff_path,
                                 ) {
+                                let category = if waiting == Category::MatchType {
+                                    waiting
+                                } else {
+                                    outcome.category
+                                };
                                 DifferenceCause::WaitingDecision {
                                     proposal,
-                                    location: plain_location(&diff.path),
+                                    location: location_of(category, &diff.path),
                                 }
                             } else if both_crashed && parsed.as_ref().is_some_and(is_stderr_path) {
                                 DifferenceCause::CrashStderr
                             } else {
                                 DifferenceCause::Mismatch {
-                                    location: plain_location(&diff.path),
+                                    location: location_of(outcome.category, &diff.path),
                                     kind: plain_diff_kind(diff.kind).to_owned(),
                                 }
                             };
@@ -524,7 +555,7 @@ pub(crate) fn group_differences(
                                 cause,
                                 is_sealed,
                                 &point.scenario_id,
-                                Some(diff_example(diff)),
+                                Some(diff_example(outcome.category, diff)),
                             );
                         }
                     }
@@ -566,11 +597,10 @@ pub(crate) fn collect_accepted_differences(
                 if !outcome.accepts_difference() {
                     continue;
                 }
-                let location = outcome
-                    .path
-                    .as_deref()
-                    .map(plain_location)
-                    .or_else(|| outcome.differences.first().map(|d| plain_location(&d.path)))
+                let path = outcome.path.as_deref();
+                let path = path.or_else(|| outcome.differences.first().map(|d| d.path.as_str()));
+                let location = path
+                    .map(|path| location_of(outcome.category, path))
                     .unwrap_or_else(|| point.point.clone());
                 let category = plain_category(outcome.category).to_owned();
                 let rule_id = outcome.rule_id.clone();
@@ -583,7 +613,8 @@ pub(crate) fn collect_accepted_differences(
                     entry.0 += 1;
                 }
                 if entry.2.is_none() {
-                    entry.2 = outcome.differences.first().map(diff_example);
+                    let first = outcome.differences.first();
+                    entry.2 = first.map(|diff| diff_example(outcome.category, diff));
                 }
             }
         }
@@ -618,6 +649,46 @@ pub(crate) fn collect_accepted_differences(
             .then_with(|| a.accepted_by.cmp(&b.accepted_by))
     });
     result
+}
+
+/// The fields that `match-type` rules checked in visible and revealed sealed arms (never hidden),
+/// by path and rule. A point whose type differs is a difference and is not counted here.
+fn collect_checked_by_type(
+    visible: Option<&CompareReport>,
+    sealed: Option<&CompareReport>,
+) -> Vec<TypeOnlyField> {
+    let mut fields: BTreeMap<(&str, &str), (u64, u64)> = BTreeMap::new();
+    for (report, is_sealed) in [(visible, false), (sealed, true)] {
+        let Some(report) = report else { continue };
+        for outcome in report.points.iter().flat_map(|point| &point.outcomes) {
+            if outcome.category != Category::MatchType
+                || !matches!(outcome.status, Status::Match | Status::DiffersAsAllowed)
+            {
+                continue;
+            }
+            let (Some(path), Some(rule_id)) = (&outcome.path, &outcome.rule_id) else {
+                continue;
+            };
+            let counts = fields.entry((path, rule_id)).or_default();
+            if is_sealed {
+                counts.1 += 1;
+            } else {
+                counts.0 += 1;
+            }
+        }
+    }
+    fields
+        .into_iter()
+        .map(
+            |((path, rule_id), (visible_count, sealed_count))| TypeOnlyField {
+                path: path.to_owned(),
+                rule_id: rule_id.to_owned(),
+                count: visible_count + sealed_count,
+                visible_count,
+                sealed_count,
+            },
+        )
+        .collect()
 }
 
 fn build_coverage(gate: &GateResponse, inputs: InputCoverage) -> CoverageSummary {
@@ -916,6 +987,8 @@ impl Runtime {
         );
         let accepted_differences =
             collect_accepted_differences(gate.comparison.as_ref(), gate.sealed_comparison.as_ref());
+        let checked_by_type =
+            collect_checked_by_type(gate.comparison.as_ref(), gate.sealed_comparison.as_ref());
         let (end_state, next) = classify_end_state_and_next(
             &gate,
             &gate.event.reasons,
@@ -942,6 +1015,7 @@ impl Runtime {
             pass_env,
             differences,
             accepted_differences,
+            checked_by_type,
             suggest_ignore_stderr,
             hidden_not_counted,
         })
@@ -1034,13 +1108,18 @@ impl crate::AgentRuntime {
 
 #[cfg(test)]
 mod tests {
+    use ata_kernel::compare::BuiltinComparator;
     use ata_types::{
         api::{ExecutionIsolation, ToolOrigin, ToolProvenance},
-        compare::{ComparisonInForce, Outcome as CompareOutcome},
+        compare::{
+            Comparator as _, CompareRequest, ComparisonInForce, Outcome as CompareOutcome,
+            PlannedPoint,
+        },
         decisions::{Decisions, UndecidedProposal},
         independence::{ArmAgreement, CopyScanSummary, InputOrigins, SealedSummary},
+        json::serde_json::{Value as Json, json},
         policy::DefaultsProvenance,
-        scenario::Observation,
+        scenario::{ExecutionReply, Observation, PointObservation},
         state::GateEvent,
         value::Int,
     };
@@ -1461,6 +1540,94 @@ mod tests {
         assert_eq!(accepted[0].count, 2);
         assert_eq!(accepted[0].visible_count, 1);
         assert_eq!(accepted[0].sealed_count, 1);
+    }
+
+    /// The report of one arm on a scenario whose `db.json` has an id and a time, with `match-type`
+    /// rules on both.
+    fn type_checked(arm: &str, id: Json, at: Json) -> CompareReport {
+        let contract = json!({
+            "schema": "urn:ata-protocol:schema:contract:1",
+            "unit": "app",
+            "revision": 1,
+            "compare": {"key_order": true, "messages": true},
+            "rules": {
+                "at": {"category": "match-type", "selector": {"path": "end:$.files{\"db.json\"}{\"at\"}"}},
+                "id": {"category": "match-type", "selector": {"path": "end:$.files{\"db.json\"}{\"id\"}"}},
+            }
+        });
+        let observation = |id: Json, at: Json| {
+            let db = json!({"$map": [["id", id], ["at", at]]});
+            let files = Value::from_json(&json!({"$map": [["db.json", db]]})).unwrap();
+            Observation {
+                result: None,
+                values: BTreeMap::from([("files".to_owned(), files)]),
+            }
+        };
+        let mut report = BuiltinComparator.compare(CompareRequest {
+            plan: vec![PlannedPoint {
+                scenario_id: "sha256:1".into(),
+                point: "end".into(),
+                components: vec!["files".into()],
+                baseline: Some(observation(json!("a"), json!(1))),
+            }],
+            contract: Contract::from_json(&contract).unwrap(),
+            reply: Some(ExecutionReply {
+                observations: vec![PointObservation::new(
+                    "sha256:1".into(),
+                    "end".into(),
+                    observation(id, at),
+                )],
+                failures: Vec::new(),
+            }),
+        });
+        report.arm_kind = arm.into();
+        report
+    }
+
+    const AT: &str = "end:$.files{\"db.json\"}{\"at\"}";
+    const ID: &str = "end:$.files{\"db.json\"}{\"id\"}";
+
+    fn counted(fields: &[TypeOnlyField]) -> Vec<(&str, u64, u64)> {
+        let counts = |field: &TypeOnlyField| (field.visible_count, field.sealed_count);
+        fields
+            .iter()
+            .map(|field| (field.path.as_str(), counts(field).0, counts(field).1))
+            .collect()
+    }
+
+    #[test]
+    fn fields_checked_by_type_are_listed_when_equal_and_when_accepted() {
+        let visible = type_checked("visible", json!("a"), json!(1));
+        let equal = collect_checked_by_type(Some(&visible), None);
+        assert_eq!(counted(&equal), [(AT, 1, 0), (ID, 1, 0)]);
+        assert!(collect_accepted_differences(Some(&visible), None).is_empty());
+
+        let sealed = type_checked("sealed", json!("b"), json!(2));
+        let both = collect_checked_by_type(Some(&visible), Some(&sealed));
+        assert_eq!(counted(&both), [(AT, 1, 1), (ID, 1, 1)]);
+        assert_eq!(both[0].rule_id, "at");
+        assert_eq!(both[0].count, 2);
+        let accepted = collect_accepted_differences(Some(&visible), Some(&sealed));
+        let locations: Vec<&str> = accepted
+            .iter()
+            .map(|group| group.location.as_str())
+            .collect();
+        assert_eq!(locations, [AT, ID]);
+    }
+
+    #[test]
+    fn another_type_is_a_difference_at_its_path_and_not_listed_as_checked() {
+        let visible = type_checked("visible", json!(7), json!("noon"));
+        assert!(collect_checked_by_type(Some(&visible), None).is_empty());
+        let (groups, _) = collect_differences(Some(&visible), None, &[], false);
+        let locations: Vec<&str> = groups
+            .iter()
+            .map(|group| match &group.cause {
+                DifferenceCause::Mismatch { location, .. } => location.as_str(),
+                other => panic!("unexpected cause {other:?}"),
+            })
+            .collect();
+        assert_eq!(locations, [AT, ID]);
     }
 
     #[test]
