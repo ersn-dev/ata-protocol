@@ -628,20 +628,28 @@ mod tests {
 
     #[test]
     fn real_driver_executes_a_batch_after_an_rpc_error() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
-        let mut client = Client::start(&mut python(&root.join("driver.py"))).unwrap();
+        let workspace = tempfile::tempdir().unwrap();
+        let root = workspace.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join("src/subject.py"),
+            "def slugify(text, sep='-', *, max_length=None):\n    slug = sep.join(text.lower().split())\n    return slug[:max_length].rstrip(sep) if max_length is not None else slug\n",
+        )
+        .unwrap();
+        let driver = ata_testkit::python_driver_dir();
+        let mut client = Client::start(&mut python(&driver.join("driver.py"))).unwrap();
         client
             .initialize(
                 "original",
-                &root,
+                root,
                 json!({
-                    "module":"textkit.words", "import_root":"tests/fixtures/textkit/src",
+                    "module":"subject", "import_root":"src",
                     "value_codec":"default-codec"
                 }),
                 json!({
                     "files": {
-                        "python-function": root.join("driver.py"),
-                        "default-codec": root.join("codecs/default.py")
+                        "python-function": driver.join("driver.py"),
+                        "default-codec": driver.join("codecs/default.py")
                     },
                     "lock_files": {}, "artifacts": {}
                 }),
@@ -787,8 +795,7 @@ if mode not in ('eof', 'partial-eof'):
             "def echo(value):\n    return value\n",
         )
         .unwrap();
-        let driver =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function/driver.py");
+        let driver = ata_testkit::python_driver_dir().join("driver.py");
         let mut client = Client::start(&mut python(&driver)).unwrap();
         client
             .initialize(

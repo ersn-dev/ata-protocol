@@ -1,7 +1,7 @@
 //! Command references (tool protocol §2.2, §2.4, §5.3): `{"file": key}` names a bound file
 //! and `{"artifact": key}` a prepared artifact that the target driver launches directly.
 
-use std::{fs, os::unix::fs::PermissionsExt as _, path::Path};
+use std::{fs, os::unix::fs::PermissionsExt as _};
 
 use ata_types::{json::serde_json::json, scenario::Scenario, sides::TargetSide as _};
 
@@ -39,7 +39,6 @@ fn only_the_target_driver_references_prepared_artifacts() {
 
 #[test]
 fn an_artifact_driver_is_launched_directly_and_bound_around_the_run() {
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
     let (temp, tool) = inc_fixture(|manifest| {
         manifest["files"]["prepare"] = json!("prepare.py");
         manifest["targets"]["target"]["prepare"]["command"] =
@@ -50,9 +49,7 @@ fn an_artifact_driver_is_launched_directly_and_bound_around_the_run() {
     });
     let tool = tool.unwrap();
     let root = temp.path().canonicalize().unwrap();
-    for file in ["driver.py", "codecs/default.py"] {
-        fs::copy(source.join(file), root.join(file)).unwrap();
-    }
+    ata_testkit::install_python_driver(&root);
     // Every bound file enters the target revision; the operations run here need no body.
     fs::write(root.join("operation.py"), "").unwrap();
     fs::write(

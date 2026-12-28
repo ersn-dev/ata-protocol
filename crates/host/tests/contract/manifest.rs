@@ -43,9 +43,125 @@ fn inc_fixture_for(
     (temp, tool)
 }
 
+const CALC_MANIFEST: &str = r#"{
+  "schema": "urn:ata-protocol:schema:manifest:0",
+  "name": "calc",
+  "version": "0.1.0",
+  "operations": {
+    "discover": {"mode": "own", "command": ["python3", "discover.py"]}
+  },
+  "sources": {
+    "python": {
+      "driver": {
+        "name": "python-function",
+        "version": "0.1.0",
+        "execution": "batch",
+        "command": ["python3", {"file": "python-function"}],
+        "files": ["python-function", "default-codec"],
+        "slots": {
+          "module": "calc",
+          "import_root": "src",
+          "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
+        },
+        "env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+      }
+    }
+  },
+  "targets": {
+    "python": {
+      "prepare": {"mode": "own", "command": ["python3", "prepare.py"]},
+      "driver": {
+        "name": "python-function",
+        "version": "0.1.0",
+        "execution": "batch",
+        "command": ["python3", {"file": "python-function"}],
+        "files": ["python-function", "default-codec"],
+        "slots": {
+          "module": "calc",
+          "import_root": "calc",
+          "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
+        },
+        "env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+      },
+      "files": {"prepare": "prepare.py"}
+    }
+  },
+  "files": {
+    "discover": "discover.py",
+    "python-function": "vendor/python-function/driver.py",
+    "default-codec": "vendor/python-function/codecs/default.py",
+    "calc-pool": "pools/calc.jsonl",
+    "calc-extra-pool": "pools/calc-extra.jsonl"
+  },
+  "original_files": {"calc": "src/calc.py"},
+  "scenario_pools": {"calc": "calc-pool", "calc-extra": "calc-extra-pool"}
+}"#;
+
+const TEXTKIT_PYO3_MANIFEST: &str = r#"{
+  "schema": "urn:ata-protocol:schema:manifest:0",
+  "name": "textkit-pyo3",
+  "version": "0.1.0",
+  "operations": {
+    "discover": {"mode": "own", "command": ["python3", "discover.py"]}
+  },
+  "sources": {
+    "python": {
+      "driver": {
+        "name": "python-function",
+        "version": "0.1.0",
+        "execution": "batch",
+        "command": ["python3", {"file": "python-function"}],
+        "files": ["python-function", "default-codec", "rust-anything-codec"],
+        "slots": {
+          "module": "textkit.words",
+          "import_root": "src",
+          "value_codec": "rust-anything-codec",
+          "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
+        },
+        "env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+      },
+      "required_commands": {
+        "python": {"check": ["python3", "--version"], "version": ">=3.11"}
+      }
+    }
+  },
+  "targets": {
+    "rust-pyo3": {
+      "prepare": {"mode": "own", "command": ["python3", "prepare.py"]},
+      "driver": {
+        "name": "python-function",
+        "version": "0.1.0",
+        "execution": "batch",
+        "command": ["python3", {"file": "python-function"}],
+        "files": ["python-function", "default-codec", "rust-anything-codec"],
+        "slots": {
+          "module": "textkit_rs",
+          "import_root": "python",
+          "value_codec": "rust-anything-codec",
+          "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
+        },
+        "env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+      },
+      "files": {"prepare": "prepare.py"},
+      "required_commands": {
+        "python": {"check": ["python3", "--version"], "version": ">=3.11"}
+      }
+    }
+  },
+  "files": {
+    "discover": "discover.py",
+    "python-function": "vendor/python-function/driver.py",
+    "default-codec": "vendor/python-function/codecs/default.py",
+    "rust-anything-codec": "vendor/python-function/codecs/rust_anything.py",
+    "textkit-pool": "pools/textkit.jsonl"
+  },
+  "original_files": {"textkit-words": "src/textkit/words.py"},
+  "scenario_pools": {"textkit": "textkit-pool"}
+}"#;
+
 #[test]
 fn draft_manifests_reject_invalid_commands_names_and_observations() {
-    let prototype = include_str!("../../../../tools/textkit-pyo3/ata-tool.json");
+    let prototype = TEXTKIT_PYO3_MANIFEST;
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(MANIFEST_FILE);
     let manifest = json::parse(prototype.as_bytes()).unwrap();
@@ -109,10 +225,7 @@ fn draft_manifests_reject_invalid_commands_names_and_observations() {
 fn driver_env_refuses_invalid_reserved_and_case_duplicate_names_on_every_platform() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(MANIFEST_FILE);
-    let prototype = json::parse(include_bytes!(
-        "../../../../tools/textkit-pyo3/ata-tool.json"
-    ))
-    .unwrap();
+    let prototype = json::parse(TEXTKIT_PYO3_MANIFEST.as_bytes()).unwrap();
     let load = |pointer: &str, env: Value| {
         let mut manifest = prototype.clone();
         manifest.pointer_mut(pointer).unwrap()["env"] = env;
@@ -439,7 +552,7 @@ fn oversized_operation_reply_terminates_the_command() {
 
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join(MANIFEST_FILE);
-    fs::write(&path, include_str!("../../../../tools/calc/ata-tool.json")).unwrap();
+    fs::write(&path, CALC_MANIFEST).unwrap();
     let tool = Tool::load(path, "calc".into(), None).unwrap();
     let discover = temp.path().join("discover.py");
     let limit = crate::MAX_REPLY_BYTES;
@@ -503,7 +616,7 @@ fn lexical_command_file_is_the_one_bound_and_executed() {
     )
     .unwrap();
 
-    let mut manifest = json::parse(include_bytes!("../../../../tools/calc/ata-tool.json")).unwrap();
+    let mut manifest = json::parse(CALC_MANIFEST.as_bytes()).unwrap();
     manifest["operations"]["discover"]["command"][1] = json!("link/../discover.py");
     fs::write(&path, manifest.to_string()).unwrap();
     let tool = Tool::load(path, "calc".into(), None).unwrap();

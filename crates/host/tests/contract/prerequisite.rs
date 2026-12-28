@@ -440,16 +440,13 @@ mod unix {
         let python =
             ata_host::search_path("python3", &std::env::var_os("PATH").unwrap_or_default())
                 .unwrap();
-        let drivers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
         let scenario = Scenario::from_body(json!({
             "steps": [{"action": "call", "input": {"$map": [["fn", "inc"], ["args", [1]]]}}],
             "points": {"after-call": {"after_step": 0, "components": ["result"]}},
         }))
         .unwrap();
         let (temp, tool) = fixture(|manifest, root| {
-            for file in ["driver.py", "codecs/default.py"] {
-                fs::copy(drivers.join(file), root.join(file)).unwrap();
-            }
+            ata_testkit::install_python_driver(root);
             fs::write(
                 root.join("src/subject.py"),
                 "def inc(n):\n    return n + 1\n",
