@@ -82,6 +82,11 @@
       },
       "files": {
         "prepare": "prepare.py"
+      },
+      "policy": {
+        "sealed": {
+          "batch_size": 0
+        }
       }
     }
   },

@@ -162,36 +162,138 @@ fn ad_hoc_tool_with_default_operations_and_a_build_step_gates() {
 }
 
 #[test]
-fn repository_tool_without_operation_scripts_gates() {
-    let calendar = repository().join("examples/calendar");
+fn manifest_checker_example_gates_with_default_operations_and_checker() {
+    let example = repository().join("examples/manifest-checker");
     for script in ["discover.py", "prepare.py"] {
-        assert!(!calendar.join(script).exists(), "{script}");
+        assert!(!example.join(script).exists(), "{script}");
     }
     let project = tempfile::tempdir().unwrap();
-    fs::create_dir_all(project.path().join("src")).unwrap();
+    for dir in ["src", "data", "target", "tool/pools"] {
+        fs::create_dir_all(project.path().join(dir)).unwrap();
+    }
     fs::copy(
-        calendar.join("project/src/workdays.py"),
-        project.path().join("src/workdays.py"),
+        example.join("ata-tool.json"),
+        project.path().join("tool/ata-tool.json"),
     )
     .unwrap();
-    let session = Session::new(project, repository().join("examples"));
-    let started = session.start("calendar");
-    assert_eq!(started["units"][0]["unit"], "calendar");
-    assert_eq!(started["units"][0]["source"], "python");
-    assert_eq!(started["recording"]["recorded"][0]["unit"], "calendar");
+    fs::copy(
+        example.join("checker.py"),
+        project.path().join("tool/checker.py"),
+    )
+    .unwrap();
+    fs::copy(
+        example.join("pools/main.jsonl"),
+        project.path().join("tool/pools/main.jsonl"),
+    )
+    .unwrap();
+    fs::copy(
+        example.join("project/src/old.py"),
+        project.path().join("src/old.py"),
+    )
+    .unwrap();
+    fs::copy(
+        example.join("project/data/rates.txt"),
+        project.path().join("data/rates.txt"),
+    )
+    .unwrap();
+    let clean_target = fs::read_to_string(example.join("project/target/new.rs")).unwrap();
+    fs::write(project.path().join("target/new.rs"), &clean_target).unwrap();
 
-    // An unstaged target module cannot be bound.
-    let refused = session.json(&["--final", "calendar"], 1);
-    assert_eq!(refused["units"][0]["event"]["passed"], false, "{refused}");
-    let checks = refused["units"][0]["independence"]["checks"].to_string();
-    assert!(checks.contains("workdays.py"), "{refused}");
-    let target = session.workspace().join("python");
-    fs::create_dir_all(&target).unwrap();
+    let session = Session::new(project, repository().join("examples"));
+    let started = session.json(
+        &[
+            "start",
+            "--manifest",
+            "tool/ata-tool.json",
+            "--workspace",
+            "target",
+        ],
+        0,
+    );
+    assert_eq!(started["units"][0]["unit"], "rates", "{started}");
+    assert_eq!(started["units"][0]["source"], "python", "{started}");
+    assert_eq!(started["recording"]["recorded"][0]["unit"], "rates");
+
+    let diff = session.json(&["diff"], 0);
+    assert_eq!(diff["different"], 0, "{diff}");
+
+    // The custom `no-unsafe` checker catches forbidden `unsafe` in the target source.
+    let with_unsafe = clean_target.replacen(
+        "let total = amount * rate;",
+        "let total = unsafe { amount * rate };",
+        1,
+    );
+    fs::write(session.project.path().join("target/new.rs"), with_unsafe).unwrap();
+    let rejected = session.json(&["--final", "rates"], 1);
+    assert_eq!(rejected["units"][0]["event"]["passed"], false, "{rejected}");
+    assert_eq!(
+        rejected["units"][0]["independence"]["checkers"][0]["kind"], "x-no-unsafe",
+        "{rejected}"
+    );
+    assert_eq!(
+        rejected["units"][0]["independence"]["checkers"][0]["failed"], 1,
+        "{rejected}"
+    );
+
+    // Restoring the clean target passes both behavioral checks and the custom checker.
+    fs::write(session.project.path().join("target/new.rs"), &clean_target).unwrap();
+    let done = session.json(&["--final", "rates"], 0);
+    assert_eq!(done["end_state"], "done", "{done}");
+    assert_eq!(done["units"][0]["event"]["passed"], true, "{done}");
+    assert_eq!(
+        done["units"][0]["independence"]["checkers"][0]["kind"], "x-no-unsafe",
+        "{done}"
+    );
+    assert_eq!(
+        done["units"][0]["independence"]["checkers"][0]["passed"], 1,
+        "{done}"
+    );
+}
+
+#[test]
+fn cli_quickstart_example_runs_zero_manifest_workflow() {
+    let example = repository().join("examples/cli-quickstart");
+    let project = tempfile::tempdir().unwrap();
+    for dir in ["src", "port"] {
+        fs::create_dir_all(project.path().join(dir)).unwrap();
+    }
     fs::copy(
-        calendar.join("project/target/workdays.py"),
-        target.join("workdays.py"),
+        example.join("src/old.py"),
+        project.path().join("src/old.py"),
     )
     .unwrap();
-    let done = session.json(&["--final", "calendar"], 0);
+    fs::copy(
+        example.join("port/new.rs"),
+        project.path().join("port/new.rs"),
+    )
+    .unwrap();
+    fs::copy(
+        example.join("inputs.jsonl"),
+        project.path().join("inputs.jsonl"),
+    )
+    .unwrap();
+
+    let session = Session::new(project, repository().join("examples"));
+    let started = session.json(
+        &[
+            "start",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "port/app",
+            "--build",
+            "rustc new.rs -o app",
+            "--inputs",
+            "inputs.jsonl",
+        ],
+        0,
+    );
+    assert_eq!(started["units"][0]["unit"], "main", "{started}");
+
+    let diff = session.json(&["diff"], 0);
+    assert_eq!(diff["different"], 0, "{diff}");
+
+    let done = session.json(&["--final", "main"], 0);
+    assert_eq!(done["end_state"], "done", "{done}");
     assert_eq!(done["units"][0]["event"]["passed"], true, "{done}");
 }

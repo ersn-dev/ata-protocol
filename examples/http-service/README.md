@@ -1,5 +1,11 @@
 # HTTP Service Example
 
+> [!NOTE]
+> - **HTTP final checks are experimental** and do not yet count as independent evidence until [#127](https://github.com/ersn-dev/ata-protocol/issues/127) lands (`ata-tool.json` sets `policy.sealed.batch_size: 0` until HTTP sealed fuzzing is implemented).
+> - **Two-step `x-request-id` exclusion flow** (proposing exclusions before `ata start --again`) is a known friction tracked in [#161](https://github.com/ersn-dev/ata-protocol/issues/161).
+> - `targets/p1.py`–`p6.py`, `stage.py`, and `run_targets.py` are **evaluation harnesses** used to test ATA's detection of specific defects; a real migration only needs `ata-tool.json`, its scenario pool, and the target service.
+> - `targets/k.py` passes `ata --final drafts` cleanly (exit `0`, including `copy_scan`).
+
 A multi-step, multi-point HTTP service migration example using the shipped `ata driver http-sequence` subcommand.
 
 The original service (`original/drafts_app.py`) returns `500` when publishing an untitled draft and emits a random `x-request-id` header. The migration contract (`contract.json`) excludes `x-request-id` and requires `422` for untitled publish requests.
@@ -11,15 +17,14 @@ The original service (`original/drafts_app.py`) returns `500` when publishing an
 - `contract.json` — migration contract (`must-change` on status `500 -> 422`, `excluded` on `x-request-id`)
 - `pools/drafts.jsonl` — generated scenario pool (keep in sync with `make_pool.py`)
 - `make_pool.py` — regenerates or checks `pools/drafts.jsonl` and `contract.json`
-- `stage.py` — stages the original service or one target (`k`, `p1`–`p6`)
-- `run_targets.py` — smoke-checks all targets directly against `ata driver http-sequence`
 - `original/drafts_app.py` — original service
-- `targets/k.py` — matching target; `targets/p1.py`–`p6.py` — defective/variant targets
+- `targets/k.py` — matching target (passes `ata --final drafts` with exit `0`)
+- `targets/p1.py`–`p6.py`, `stage.py`, `run_targets.py` — evaluation harnesses for defective/variant targets
 
 ## Run with `ata`
 
 Because the original emits a random `x-request-id` header, the first `ata start` initializes the
-session and refuses to record until the `x-request-id` exclusions are proposed:
+session and refuses to record until the `x-request-id` exclusions are proposed ([#161](https://github.com/ersn-dev/ata-protocol/issues/161)):
 
 ```sh
 python3 examples/http-service/stage.py original /tmp/http-demo
@@ -45,7 +50,7 @@ ata propose drafts --contract "$ATA_TOOL_PATH/http-service/contract.json" \
 ata decide
 
 # 3. Stage a target and run the final check (p1 fails on status 500 vs 422;
-#    k matches all 14 behavioral outputs; copy_scan flags shared stdlib boilerplate unless ignored by policy)
+#    k passes cleanly with exit 0)
 python3 "$ATA_TOOL_PATH/http-service/stage.py" target p1 migrated
 ata --final drafts
 
