@@ -136,6 +136,7 @@ History trust is lost when any of the following occurs:
 
 - In a fresh enrollment, a unit's first baseline may be recorded without a separate approval.
 - **Stable results only:** An input is recorded for the first time only when two runs on the original agree (Section 5.3). `record` refuses a unit with an unstable input: it would fail every later baseline reproduction. The reply names an input that is new in this request. For recorded inputs an agent-facing reply gives only their number, since some of them may be hidden.
+- **Values that change on every run:** When a recording, or an addition of inputs (Section 5.3), is refused because two runs differ, ATA runs the original twice more and looks for paths whose leaf values differ but keep their type. It proposes one contract with `match-type` rules ([Verification](verification.md) §3.6) for them, which keeps the active and pending rules, and records again. The proposal is an ordinary `set-contract` proposal (Section 6). ATA proposes only values inside a list or map, and never `$bytes`, an extension value, or the whole `status` or `body` of an HTTP answer: their type says next to nothing about them, so such a rule would check nothing. When anything else differs, in type, length or presence for example, the refusal stands and nothing is proposed. The same holds where an approved rule already decides about the path or a value around it. A path that the user rejected is never proposed again. A pending rule that cannot be in the same contract is left out, and the proposal names it.
 - After recovery, **the first baseline publication in each unit requires approval** (Section 6.3), even if the damaged or truncated log shows no earlier baseline.
 - For any approval-required recording:
   1. The kernel stages the exact candidate baseline object without activating it.
@@ -145,7 +146,7 @@ History trust is lost when any of the following occurs:
 - **First recording after a recovery from given inputs:** The pool file of a migration that `ata start` generated is empty, so after a recovery there is nothing to record. `ata start --inputs FILE` (or `--samples DIR`) then gives the inputs, and the replies to `ata recover` and `ata start` name this command. The kernel runs the inputs on the original as in any first recording and stages the result as a `re-record` proposal under the steps above. The unit has no baseline until the user approves it. The pool file stays empty, and the tool snapshot does not change. The `record` event that publishes it has `extends: null` and `added` beside `approval`, so none of these inputs is ever eligible for the hidden partition: whoever gave them knows them. The kernel writes this form for every first baseline after a recovery whose inputs are not exactly those of the pool, inputs left out of the pool (Section 5.3) included. An `approval` alone, as in older logs, stays valid and leaves the inputs eligible.
 - **Recording a unit that already has a baseline:** `record` runs every scenario of the unit's active trusted baseline `A`, whether or not the pool still lists it, and every new input of the pool (Section 5.3). The recording *keeps* `A` when both of the following hold:
   1. It has the same `source` and the same original `revision`, which does not cover the scenario pool ([Tool Protocol](tool-protocol.md) §5.3), and its `required_commands` results reproduce those of `A` ([Verification](verification.md) §4.3).
-  2. Its observations for the scenarios of `A` reproduce the records of `A` under the reproduction comparison rules of [Verification](verification.md) §4.3, including the active contract's `excluded` rules and `excluded` rules from current undecided `set-contract` proposals for that unit. No comparison, `reproduce`, or `gate` uses undecided exclusions — the gate still counts those locations until the user approves the proposal.
+  2. Its observations for the scenarios of `A` reproduce the records of `A` under the reproduction comparison rules of [Verification](verification.md) §4.3, including the active contract's `excluded` and `match-type` rules and those from current undecided `set-contract` proposals for that unit. No comparison, `reproduce`, or `gate` uses undecided rules — the gate still counts those locations until the user approves the proposal.
 
   | Recording | Condition | Effect |
   | --- | --- | --- |
@@ -164,7 +165,7 @@ History trust is lost when any of the following occurs:
   - An input of the pool that is neither recorded, revealed, removed, nor listed in `new_requirement_scenarios` of the active contract makes the baseline stale: it cannot verify the unit until an addition records that input. When an undecided `set-contract` proposal lists the input as a new requirement, the reason names that proposal.
   - Pool order does not matter.
 - **Per-unit source staleness:** A baseline records the unit's `source` runtime. If rediscovery changes a unit's `source` from the `source` recorded in its active baseline, that baseline is stale and cannot verify the unit until a replacement baseline is recorded and approved.
-- Reproduced baselines still require exact reproduction at gate time; passive observed baselines are identified as `observed` ([Verification](verification.md)).
+- Reproduced baselines still require exact reproduction at gate time, except where an approved rule relaxes it ([Verification](verification.md) §4.3); passive observed baselines are identified as `observed` ([Verification](verification.md)).
 
 ### 5.2 Baseline-Free Eligibility
 
@@ -173,7 +174,7 @@ History trust is lost when any of the following occurs:
   - That exact scenario must have a `new-requirement` rule in the candidate migration contract.
   - When approving that exact contract, the user must explicitly confirm treating the named scenario as baseline-free despite incomplete history.
 - If a historical baseline for the scenario is known to exist but is unavailable or unauthenticated, restore or adopt it instead; never reclassify it as absent.
-- Contract exclusions (`excluded`) never authorize baseline-free eligibility.
+- Contract exclusions (`excluded`) and `match-type` rules never authorize baseline-free eligibility.
 
 ### 5.3 Adding Inputs
 
@@ -187,7 +188,7 @@ Any client, including an agent, may add inputs to a unit at any time without app
   - the unit's `source` is that of the active baseline;
   - the original `revision` equals that of the active baseline before and after each run, and the `required_commands` results reproduce the recorded ones;
   - both runs return exactly one usable record per declared `(scenario_id, point)`; a `result.error` is an ordinary result;
-  - the second run reproduces the first under the comparison rules of [Verification](verification.md) §4.3, including the active contract's `excluded` rules and `excluded` rules from current undecided `set-contract` proposals for that unit (no comparison, `reproduce`, or `gate` uses undecided exclusions; the gate still counts those locations until the user approves the proposal). The records of the first run are published.
+  - the second run reproduces the first under the comparison rules of [Verification](verification.md) §4.3, including the active contract's `excluded` and `match-type` rules and those from current undecided `set-contract` proposals for that unit (no comparison, `reproduce`, or `gate` uses undecided rules; the gate still counts those locations until the user approves the proposal). The records of the first run are published.
 - **Refusals:** `add_inputs` refuses the whole request, publishes nothing, and names the units, inputs or proposal concerned when:
   - a condition above fails. When the original changed, the reply says to restore it: a new input must not take its expected result from another original than the recorded ones did;
   - a new input declares an observation component the target does not support;
@@ -241,9 +242,9 @@ Only an approval removes a recorded input, because a removal can hide a differen
 
 The local review presentation must show:
 - The unit, old and new contract digests, proposal digest, and field/rule diff.
-- Flagged relaxations: relaxed comparison settings, added or widened `may-differ` permissions and `excluded` exclusions, and removals or replacements that weaken assertions where detectable; show all assertion changes.
+- Flagged relaxations: relaxed comparison settings, added or widened `may-differ` and `match-type` permissions and `excluded` exclusions, and removals or replacements that weaken assertions where detectable; show all assertion changes.
 - Warnings for: selectors covering every scenario at a point (omitting `scenario`), whole-point exclusions, permissions or exclusions covering a whole component or whole `result` branch, and selectors widened to an ancestor path.
-- Explicit notice that an `excluded` exclusion also exempts its locations from baseline reproduction at the gate.
+- Explicit notice that an `excluded` exclusion also exempts its locations from baseline reproduction at the gate, and that a `match-type` rule reduces reproduction there to the type.
 - For initial adoption: the full contract document, all exceptions, and any disabled comparisons.
 - For every contract or policy proposal: the rules, relaxed settings and weakened policy that are still in force and were accepted under a decision mode. The user's approval covers the whole document, so the user has to see them.
 - The reason, labelled "Reason given by the proposer, not checked". A reason that the kernel wrote (Section 5.1) does not get this label.
@@ -309,7 +310,7 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 | `not-supported` | Known unit whose declared `source` is not accepted by `session.target` (`not supported by this target`) or does not match the session's `--source` pin (`not supported in this session`). Visible in `ata`; never recorded or gated. |
 
 - **Non-vacuity:** A gate whose report evaluates no behavioral assertion (a `preserve` comparison against a baseline, a `must-change` expectation, or a `new-requirement` on a selected observation point) cannot pass.
-- An eligible baseline-free unit can transition directly from `discovered` to `verified` upon a passing gate with a satisfied approved requirement; `may-differ` permissions and `excluded` exclusions alone do not qualify.
+- An eligible baseline-free unit can transition directly from `discovered` to `verified` upon a passing gate with a satisfied approved requirement; `may-differ` and `match-type` permissions and `excluded` exclusions alone do not qualify.
 - An approval under a decision mode counts like the user's own, so a unit can become `verified` under a contract that the user has never seen. Status therefore names the mode and lists every accepted and every undecided proposal of the unit ([Verification](verification.md) §4.5). Setting a mode makes no gate stale; an approval under it does, like every approval.
 - Unauthenticated history, loss of trust in the contract a gate bound, a later failed gate, a replaced or extended baseline, a replaced tool snapshot, or any changed input binding prevents a unit from remaining `verified`.
 - Status outputs must report reasons, including when historical baselines or contracts exist on disk but are untrusted.
@@ -354,7 +355,7 @@ Unit status is always derived from `.ata/log.jsonl` and current bindings, never 
 
 | Attempt | What the reader of the report still sees |
 | --- | --- |
-| Accept a difference with a `may-differ`, `excluded` or `must-change` rule, or by relaxing a comparison setting | The difference itself, with `accepted_by`, and the number of such differences before the verdict. The change of the contract says that a rule covers one input, not which, since that input may be hidden; the review for the user names it. |
+| Accept a difference with a `may-differ`, `match-type`, `excluded` or `must-change` rule, or by relaxing a comparison setting | The difference itself, with `accepted_by`, and the number of such differences before the verdict. The change of the contract says that a rule covers one input, not which, since that input may be hidden; the review for the user names it. |
 | Declare an input a new requirement, so that the original's result for it is never recorded | The new requirement, with its `scenario_id`, among the changes of the contract. Its outcome is `meets-requirement`, never `match`. |
 | Weaken the policy, pass the gate, and restore the policy | Both approvals, with what each changed. The report of each gate also binds the policy it ran under. |
 | Remove a failing input | The removal with the `scenario_id`, even if the input is added again later. A removal that waits says only how many inputs. |
