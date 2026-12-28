@@ -209,8 +209,13 @@ fn events(project: &Project) -> String {
 
 /// A migration of the Python function `inc` with a manifest that ATA did not write.
 fn functions(inputs: &[i64], change: impl FnOnce(&mut Value)) -> Project {
+    functions_of(INC_PROGRAM, inputs, change)
+}
+
+/// As [`functions`], with another original.
+fn functions_of(original: &str, inputs: &[i64], change: impl FnOnce(&mut Value)) -> Project {
     let project = Project::new();
-    project.write("src/subject.py", INC_PROGRAM);
+    project.write("src/subject.py", original);
     install_test_tool(project.path("tool"), inputs, &["result"]);
     let mut manifest = parse_strict(&project.read("tool/ata-tool.json")).unwrap();
     change(&mut manifest);
@@ -326,9 +331,8 @@ fn a_new_program_that_gives_no_result_is_not_called_the_same() {
     let output = project.command(&["diff", "--json"]).output().unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     let last = project.last();
-    let is_said = last.get("error").is_some()
-        || !last["result"]["not_checked"].as_array().unwrap().is_empty();
-    assert!(is_said, "{last}");
+    let message = last["error"]["message"].as_str().unwrap();
+    assert!(message.contains("nothing was compared"), "{last}");
 
     fs::remove_file(project.path("src/subject.py")).unwrap();
     project.write("src/subject.py", &format!("{INC_PROGRAM}# changed\n"));
@@ -342,6 +346,62 @@ fn a_new_program_that_gives_no_result_is_not_called_the_same() {
             .unwrap()
             .contains("ata start --again"),
         "{changed}"
+    );
+}
+
+#[test]
+fn one_input_without_a_result_is_named_and_the_others_are_compared() {
+    let original = format!("{INC_PROGRAM}def twice(n):\n    return n * 2\n");
+    let project = functions_of(&original, &[1, 5], |_| {});
+    project.add(&call(7).replace("\"inc\"", "\"twice\""));
+    // The new program has no `twice`.
+    project.write("port/subject.py", INC_PROGRAM);
+    let report = project.ata(&["diff"], 2);
+    assert_eq!(
+        (&report["given"], &report["same"], &report["different"]),
+        (&json!(3), &json!(2), &json!(0)),
+        "{report}"
+    );
+    let [missing] = report["not_checked"].as_array().unwrap().as_slice() else {
+        panic!("{report}");
+    };
+    assert!(missing.to_string().contains("twice"), "{report}");
+}
+
+#[test]
+fn an_input_that_the_rules_leave_out_entirely_is_not_called_the_same() {
+    let project = functions(&[1, 5], |_| {});
+    let contract = json!({
+        "schema": "urn:ata-protocol:schema:contract:1",
+        "unit": "inc",
+        "revision": 1,
+        "compare": {"key_order": true, "messages": true},
+        "rules": {"all": {"category": "excluded", "selector": {"path": "after-call:$"}}},
+    });
+    project.write("contract.json", &contract.to_string());
+    let args = [
+        "propose",
+        "inc",
+        "--contract",
+        "contract.json",
+        "--reason",
+        "all",
+    ];
+    let proposed = project.ata(&args, 0);
+    project.decide(proposed["proposal"]["id"].as_str().unwrap(), true);
+    project.write("port/subject.py", &INC_PROGRAM.replace("n + 1", "'wrong'"));
+    let report = project.ata(&["diff"], 2);
+    assert_eq!(
+        (
+            &report["same"],
+            report["not_checked"].as_array().unwrap().len()
+        ),
+        (&json!(0), 2),
+        "{report}"
+    );
+    assert!(
+        report["not_checked"].to_string().contains("exclude"),
+        "{report}"
     );
 }
 

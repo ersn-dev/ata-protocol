@@ -199,6 +199,7 @@ impl StartReport {
             guide.extend([
                 "After each part, compare both programs on the recorded inputs: ata diff".into(),
                 "Add more inputs at any time: ata add FILE. Each line of FILE is one input: {\"args\": [\"round\", \"2.5\"], \"stdin\": \"text\"}. Give inputs at every limit in the old program.".into(),
+                "For many inputs, give a script that prints them: ata add \"python3 more.py\" --as generator. Only ata diff uses them, so record the ones that matter with ata add FILE.".into(),
                 "Write {\"vary\": \"2.5\"} instead of \"2.5\", and ata diff tries other values there as well.".into(),
                 "Mark only what can do no harm whatever stands there: no file name, no record number, no limit for deleting.".into(),
             ]);

@@ -7,12 +7,13 @@ use std::{fmt::Write as _, fs, path::Path, process::Command};
 
 use ata_runtime::{Runtime, RuntimeConfig};
 use ata_types::{
-    api::{ApiError, ErrorCode, SnapshotResponse},
+    api::{ApiError, ErrorCode, SnapshotCommit, SnapshotRequest, SnapshotResponse},
     json::{
-        canonical_json, parse_strict,
+        canonical_json, digest, parse_strict,
         serde_json::{Value, json},
     },
     scenario::Scenario,
+    state::StagedObject,
 };
 use tempfile::TempDir;
 
@@ -506,4 +507,85 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
     assert_eq!(live_gate["units"][0]["tool"]["origin"], "manifest");
     assert_eq!(live_gate["units"][0]["tool"]["snapshotted"], false);
     assert_eq!(live_gate["units"][0]["tool"]["snapshot_replaced"], false);
+}
+
+/// Every file under `directory` named by the hex of `digest`.
+fn stored_object(directory: &Path, digest: &str) -> String {
+    let hex = &digest["sha256:".len()..];
+    let mut folders = vec![directory.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.to_str().unwrap().ends_with(hex) {
+                return fs::read_to_string(path).unwrap();
+            }
+        }
+    }
+    panic!("no object {digest}");
+}
+
+#[test]
+fn a_pinned_manifest_that_is_refused_now_can_be_replaced() {
+    let project = TempDir::new().unwrap();
+    let data_home = TempDir::new().unwrap();
+    write_multi_source_project(project.path());
+    let start = [
+        "start",
+        "--manifest",
+        "tools/multi/ata-tool.json",
+        "--target",
+        "only-a",
+        "--workspace",
+        "migrated",
+    ];
+    run_ata(project.path(), data_home.path(), None, &start, 0);
+
+    // Pin what an older ATA accepted: a manifest with the operation `context`.
+    let log = fs::read_to_string(project.path().join(".ata/log.jsonl")).unwrap();
+    let pinned = log
+        .split("\"snapshot_digest\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap();
+    let objects = project.path().join(".ata/objects");
+    let mut descriptor = parse_strict(&stored_object(&objects, pinned)).unwrap();
+    let former = descriptor["manifest"].as_str().unwrap().to_owned();
+    let mut manifest = parse_strict(&stored_object(&objects, &former)).unwrap();
+    manifest["operations"]["context"] = json!({"mode": "own", "command": ["true"]});
+    let manifest = canonical_json(&manifest).unwrap();
+    descriptor["manifest"] = json!(digest(&manifest));
+    let descriptor = canonical_json(&descriptor).unwrap();
+    let config = RuntimeConfig {
+        authority_dir: Some(data_home.path().to_owned()),
+        ..RuntimeConfig::default()
+    };
+    let mut runtime = ata_runtime::open(project.path().to_owned(), config).unwrap();
+    runtime
+        .api()
+        .replace_snapshot(SnapshotRequest {
+            commit: SnapshotCommit {
+                snapshot_digest: digest(&descriptor),
+                objects: vec![
+                    StagedObject::text(digest(&manifest), manifest),
+                    StagedObject::text(digest(&descriptor), descriptor),
+                ],
+            },
+        })
+        .unwrap();
+    drop(runtime);
+    let refused = run_ata(project.path(), data_home.path(), None, &[], 2);
+    assert_eq!(refused["code"], "side_failure", "{refused}");
+
+    // The live manifest has no `context`, so it can be pinned.
+    replace_snapshot(project.path(), data_home.path()).unwrap();
+    let gate = run_ata(
+        project.path(),
+        data_home.path(),
+        None,
+        &["--final", "unit-a"],
+        0,
+    );
+    assert_eq!(gate["units"][0]["event"]["passed"], true);
 }

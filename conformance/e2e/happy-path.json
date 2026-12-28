@@ -284,7 +284,8 @@
               "passed": true,
               "runs": 1,
               "stale_reasons": [],
-              "target_unknown": true
+              "target_unknown": true,
+              "verdict": "Passed."
             },
             "last_diff": {
               "at": "$timestamp",
@@ -292,7 +293,8 @@
               "inputs": 3,
               "not_checked": 0,
               "protected": false,
-              "same": 3
+              "same": 3,
+              "verdict": "no-difference"
             },
             "never_tried": [],
             "next": "$message",
@@ -340,7 +342,8 @@
               "passed": true,
               "runs": 1,
               "stale_reasons": [],
-              "target_unknown": true
+              "target_unknown": true,
+              "verdict": "Passed."
             },
             "last_diff": {
               "at": "$timestamp",
@@ -348,7 +351,8 @@
               "inputs": 3,
               "not_checked": 0,
               "protected": false,
-              "same": 3
+              "same": 3,
+              "verdict": "no-difference"
             },
             "never_tried": [],
             "next": "$message",

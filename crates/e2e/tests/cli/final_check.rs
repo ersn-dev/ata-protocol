@@ -425,7 +425,18 @@ handle_request()
         fail_text.contains("ata propose main --ignore-stderr --reason"),
         "{fail_text}"
     );
+    // It reads as the agent's own step: only the decision is the person's.
+    assert!(
+        fail_text.contains("propose it yourself, without asking")
+            && fail_text.contains("only the decision is the person's"),
+        "{fail_text}"
+    );
     let fail_json = project.run_json(&["--final"], &[], 1);
+    let next = fail_json["units"][0]["next"].as_str().unwrap();
+    assert!(
+        next.contains("propose it yourself, without asking") && next.contains("go on"),
+        "{fail_json}"
+    );
     assert_eq!(fail_json["end_state"], "fix", "{fail_json}");
     assert_eq!(
         fail_json["units"][0]["suggest_ignore_stderr"], true,

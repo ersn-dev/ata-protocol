@@ -1080,7 +1080,8 @@
               "passed": true,
               "runs": 2,
               "stale_reasons": [],
-              "target_unknown": true
+              "target_unknown": true,
+              "verdict": "Passed. 1 difference was accepted by the user."
             },
             "last_diff": {
               "at": "$timestamp",
@@ -1123,7 +1124,8 @@
               "inputs": 1,
               "not_checked": 0,
               "protected": false,
-              "same": 0
+              "same": 0,
+              "verdict": "difference"
             },
             "never_tried": [],
             "next": "$message",

@@ -682,6 +682,11 @@ fn a_manifest_that_exists_is_started_as_it_is() {
         "{answer}"
     );
     assert_eq!(answer["folders"], Value::Null);
+    // Generators are refused for a manifest that ATA did not write.
+    assert!(
+        !answer["guide"].to_string().contains("generator"),
+        "{answer}"
+    );
     assert!(!project.path("ata").exists());
     ata(&start, 0);
     let other = ata(&[&START[..], &[]].concat(), 2);
@@ -709,6 +714,7 @@ fn the_answer_for_a_person_shows_the_way_on() {
         "Kept for ata diff: --ignore-stderr. The final check still counts these bytes until you accept proposal p-1",
         "on the recorded inputs: ata diff\n",
         "ata add FILE",
+        "ata add \"python3 more.py\" --as generator",
         "{\"vary\": \"2.5\"}",
         "\nNext: write the new program in port",
     ] {

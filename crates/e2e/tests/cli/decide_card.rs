@@ -118,6 +118,33 @@ fn each_rule_has_a_count_and_an_example_from_the_last_check() {
 }
 
 #[test]
+fn text_with_line_breaks_is_shown_as_lines_and_cut() {
+    let project = Project::new();
+    let program = |word: &str, last: &str| {
+        format!(
+            "import sys\nprint(\"total\\n{word}\\x1b[31m\\nend\")\nfor n in range(1, 13):\n    print(\"row\", n if n < 10 else \"{last}\" + str(n), file=sys.stderr)\n"
+        )
+    };
+    project.write("src/old.py", &program("six", ""));
+    project.write("port/new.py", &program("seven", "x"));
+    project.write("inputs.jsonl", "{\"args\":[\"2\"]}\n");
+    project.start(&[], 0);
+    project.ata(&["--final"], 1);
+    propose(&project, true, rules());
+    let shown = card(&project);
+    has(
+        &shown,
+        &[
+            "    Old stdout:\n      | total\n      | six\\u{1b}[31m\n      | end\n    New stdout:\n      | total\n      | seven\\u{1b}[31m\n",
+            // The first difference is far down: the lines around it are shown, the rest counted.
+            "    Old stderr:\n      … 8 lines before\n      | row 9\n      | row 10\n",
+            "      | row x10\n",
+        ],
+    );
+    has_not(&shown, &["\x1b", "row 1\n"]);
+}
+
+#[test]
 fn an_example_from_before_a_change_says_so_and_nothing_runs() {
     let project = differing();
     project.ata(&["--final"], 1);

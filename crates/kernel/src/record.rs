@@ -712,7 +712,7 @@ impl Kernel {
                 return Err(refuse(if has_pool {
                     POOL_FIRST_AFTER_RECOVERY
                 } else {
-                    "the first baseline after a recovery needs the user's approval, and the scenario pool has no inputs. In a migration set up with --old and --new, run `ata start --inputs FILE`, which asks the user. With a manifest of your own, put the inputs in the pool file, then run `ata start`"
+                    "the first baseline after a recovery needs the user's approval, and the scenario pool has no inputs. Run `ata start --inputs FILE`, which asks the user"
                 }));
             }
             if has_pool {

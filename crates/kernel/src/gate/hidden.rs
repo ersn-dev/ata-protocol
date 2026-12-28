@@ -136,11 +136,19 @@ fn read_partition(
     if bound.get("unit") != binding.get("unit") {
         return Err(malformed());
     }
-    let current = bound == binding;
     let ids = record
         .get("hidden_ids")
         .and_then(Json::as_array)
         .ok_or_else(malformed)?;
+    // A record from before the binding held the count is this partition if it has that many.
+    let current = bound == binding
+        || ids.len() as u64 == k && {
+            let mut uncounted = binding.clone();
+            if let Some(members) = uncounted.as_object_mut() {
+                members.remove("count");
+            }
+            *bound == uncounted
+        };
     let mut hidden = BTreeSet::new();
     for id in ids {
         let id = id.as_str().ok_or_else(malformed)?;

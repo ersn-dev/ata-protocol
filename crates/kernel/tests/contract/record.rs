@@ -6,7 +6,10 @@ use std::collections::BTreeSet;
 use ata_types::api::*;
 use ata_types::baseline::BaselineSet;
 use ata_types::independence::GateSummaryRequest;
-use ata_types::json::{digest, serde_json::json};
+use ata_types::json::{
+    canonical_json, digest, parse_strict,
+    serde_json::{Value as Json, json},
+};
 use ata_types::sealed::BaselineKind;
 use ata_types::sides::MadeBatch;
 use ata_types::state::*;
@@ -211,6 +214,36 @@ fn adding_neither_redraws_the_hidden_partition_nor_shows_a_hidden_input() {
     assert!(h.gate().passed);
     // Six added inputs, and one of the three that are still eligible.
     assert_eq!(h.agent_sees().len(), 7);
+}
+
+#[test]
+fn a_partition_recorded_without_a_count_stays_hidden() {
+    let h = Calc::new(&[1, 2, 3]);
+    h.policy(1, json!({"hidden_count": 1}));
+    let commitment = hidden_commitment(&h, &h.gate());
+    let visible = h.agent_sees();
+    assert_eq!(visible.len(), 2);
+    // The record as an older kernel wrote it.
+    let rewrite = |change: &dyn Fn(&mut Json)| {
+        for (key, text) in &mut h.store.0.borrow_mut().private {
+            if key.starts_with("hidden-") {
+                let mut record = parse_strict(text).unwrap();
+                change(&mut record);
+                *text = canonical_json(&record).unwrap();
+            }
+        }
+    };
+    rewrite(&|record| {
+        record["binding"].as_object_mut().unwrap().remove("count");
+    });
+    assert_eq!(h.agent_sees(), visible);
+    assert_eq!(hidden_commitment(&h, &h.gate_again()), commitment);
+
+    // With another number of ids than the policy asks for, it is not this partition.
+    rewrite(&|record| record["hidden_ids"] = json!([]));
+    assert!(h.agent_sees().is_empty());
+    assert!(h.gate_again().passed);
+    assert_eq!(h.agent_sees().len(), 2);
 }
 
 #[test]
@@ -1511,7 +1544,7 @@ fn recovery_needs_an_approved_first_baseline_before_inputs_can_be_added() {
 }
 
 #[test]
-fn a_recovered_unit_with_an_empty_pool_is_told_to_fill_the_pool_file() {
+fn a_recovered_unit_with_an_empty_pool_is_told_to_give_inputs() {
     let h = Calc::discovered(&[]);
     h.add(&[1]).unwrap();
     h.gate();
@@ -1519,13 +1552,13 @@ fn a_recovered_unit_with_an_empty_pool_is_told_to_fill_the_pool_file() {
     h.kernel().recover().unwrap();
     h.kernel().discover().unwrap();
     assert_eq!(h.record().without_inputs, [UNIT]);
-    refused(
-        h.add(&[1]),
-        &[
-            "`ata start --inputs FILE`",
-            "put the inputs in the pool file, then run `ata start`",
-        ],
+    let error = h.add(&[1]).unwrap_err();
+    assert!(
+        error.message.contains("`ata start --inputs FILE`"),
+        "{error:?}"
     );
+    // The pinned copy of the pool stays empty, so a filled file records nothing.
+    assert!(!error.message.contains("pool file"), "{error:?}");
     h.pool.borrow_mut().push(scenario(1));
     replace(&h);
     assert_eq!(h.add(&[2]).unwrap().added, 1);

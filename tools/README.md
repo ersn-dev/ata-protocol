@@ -224,7 +224,7 @@ Values use the [canonical value encoding](../docs/spec/data-model.md#1-canonical
 
 `ata add` needs no approval. It runs only the new inputs on the original, twice each. Added inputs are part of the recording, not of the pool file. Do not split inputs into visible and hidden; the kernel does that under the gate policy ([verification §6.2](../docs/spec/verification.md#62-hidden-partition-and-independence-reporting)). Cover errors and edge cases.
 
-Deleting a recorded input from a pool has no effect. `ata remove-inputs <UNIT> <SCENARIO_ID>... --reason <TEXT>` proposes the removal; the input counts until you approve it with `ata decide`. `ata inputs` lists the ids. After `ata recover`, the first inputs of a unit with an empty pool go into its pool file, because you must approve that recording.
+Deleting a recorded input from a pool has no effect. `ata remove-inputs <UNIT> <SCENARIO_ID>... --reason <TEXT>` proposes the removal; the input counts until you approve it with `ata decide`. `ata inputs` lists the ids. After `ata recover`, give the first inputs of a unit with an empty pool with `ata start --inputs FILE`, because you must approve that recording.
 
 ## Checkers
 

@@ -617,37 +617,35 @@ impl Kernel {
                 }
                 continue;
             };
-            // Never run a checker the approved policy does not pin: an edited command could pass.
-            if expected_identity.digest != spec.checker.digest {
-                if prepared {
-                    attempt.reason(format!(
-                        "check {check_id:?} pins checker {:?} at {}, but the target declares {}",
-                        spec.checker.name, spec.checker.digest, expected_identity.digest
-                    ));
-                }
-                continue;
-            }
-            let not_run_bound = || -> BTreeMap<String, String> {
-                kernel_bound
+            let not_run = |claim: String| EvidenceItem {
+                schema: EVIDENCE_SCHEMA.to_owned(),
+                check: Some(check_id.clone()),
+                kind: spec.kind.clone(),
+                claim,
+                scenarios_digest: expected_scenarios_digest.clone(),
+                checker: expected_identity.clone(),
+                bound: kernel_bound
                     .iter()
                     .filter(|(k, _)| spec.bound.contains(k))
                     .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect()
+                    .collect(),
+                status: EvidenceStatus::NotRun,
             };
-            if !prepared {
-                let full_item = EvidenceItem {
-                    schema: EVIDENCE_SCHEMA.to_owned(),
-                    check: Some(check_id.clone()),
-                    kind: spec.kind.clone(),
-                    claim: format!("the gate stopped before check {check_id:?} ran"),
-                    scenarios_digest: expected_scenarios_digest,
-                    checker: expected_identity.clone(),
-                    bound: not_run_bound(),
-                    status: EvidenceStatus::NotRun,
+            // Never run a checker the approved policy does not pin: an edited command could pass.
+            let unpinned = expected_identity.digest != spec.checker.digest;
+            if unpinned && prepared {
+                attempt.reason(format!(
+                    "check {check_id:?} pins checker {:?} at {}, but the target declares {}",
+                    spec.checker.name, spec.checker.digest, expected_identity.digest
+                ));
+            }
+            if unpinned || !prepared {
+                let claim = if prepared {
+                    format!("check {check_id:?} did not run: the target declares another checker")
+                } else {
+                    format!("the gate stopped before check {check_id:?} ran")
                 };
-                let public_item = redact_evidence_item(&full_item, overlaps_hidden);
-                attempt.full_items.push(full_item);
-                attempt.public_items.push(public_item);
+                add_item(attempt, not_run(claim), overlaps_hidden);
                 continue;
             }
             let request = CheckerRequest {
@@ -669,19 +667,8 @@ impl Kernel {
                     } else {
                         attempt.reason(full_reason);
                     }
-                    let full_item = EvidenceItem {
-                        schema: EVIDENCE_SCHEMA.to_owned(),
-                        check: Some(check_id.clone()),
-                        kind: spec.kind.clone(),
-                        claim: format!("check {check_id:?} did not complete: {}", err.message),
-                        scenarios_digest: expected_scenarios_digest,
-                        checker: expected_identity.clone(),
-                        bound: not_run_bound(),
-                        status: EvidenceStatus::NotRun,
-                    };
-                    let public_item = redact_evidence_item(&full_item, overlaps_hidden);
-                    attempt.full_items.push(full_item);
-                    attempt.public_items.push(public_item);
+                    let claim = format!("check {check_id:?} did not complete: {}", err.message);
+                    add_item(attempt, not_run(claim), overlaps_hidden);
                 }
                 Ok(item) => {
                     let expected_keys: BTreeSet<&str> =
@@ -745,6 +732,13 @@ fn copy_scan_failure_reason(scan: &CopyScanReport) -> Option<String> {
     } else {
         Some("copy scan failed".to_owned())
     }
+}
+
+fn add_item(attempt: &mut Attempt, item: EvidenceItem, redact: bool) {
+    attempt
+        .public_items
+        .push(redact_evidence_item(&item, redact));
+    attempt.full_items.push(item);
 }
 
 fn redact_evidence_item(item: &EvidenceItem, redact: bool) -> EvidenceItem {

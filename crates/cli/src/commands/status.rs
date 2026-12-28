@@ -4,6 +4,7 @@
 use std::io::{self, Write};
 
 use ata_runtime::{
+    diff::Verdict,
     final_report::EndState,
     status::{CheckState, LastCheck, MigrationStatus, ProjectStatus, UnitOverview},
     work::{LastDiff, LastResult},
@@ -132,7 +133,13 @@ fn write_check(out: &mut impl Write, check: &LastCheck) -> io::Result<()> {
         true => "",
         false => ", before the latest changes",
     };
-    writeln!(out, "  Last final check: {outcome} at {at}{stale}")?;
+    // The sentences after "Passed." or "Failed." name the accepted differences.
+    let accepted = check.verdict.split_once('.').map_or("", |(_, rest)| rest);
+    let stop = if accepted.is_empty() { "" } else { "." };
+    writeln!(
+        out,
+        "  Last final check: {outcome} at {at}{stale}{stop}{accepted}"
+    )?;
     if check.target_unknown && check.stale_reasons.is_empty() {
         writeln!(
             out,
@@ -147,15 +154,21 @@ fn write_last_diff(out: &mut impl Write, diff: &LastDiff, counts_only: bool) -> 
     write!(out, "  Last ata diff (a working result, not evidence): ")?;
     match &diff.result {
         LastResult::Compared {
+            verdict,
             inputs,
             same,
             different,
             not_checked,
             first,
         } => {
+            let result = match verdict {
+                Verdict::NoDifference => "no difference",
+                Verdict::Difference => "differences",
+                Verdict::NotChecked => "result not checked, because not everything was compared",
+            };
             writeln!(
                 out,
-                "{inputs} inputs: {same} the same, {different} different, {not_checked} not checked"
+                "{result}; {inputs} inputs: {same} the same, {different} different, {not_checked} not checked"
             )?;
             let Some(first) = first.as_ref().filter(|_| !counts_only) else {
                 return Ok(());

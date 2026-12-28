@@ -21,7 +21,7 @@ use crate::{
     response,
     start::{UNIT, nothing_set_up},
     tool_session,
-    work::{NOT_SAVED, SavedDiff, write_last},
+    work::{NOT_SAVED, SavedDiff, verdict_name, write_last},
 };
 
 /// What this run adds to the commands and options that are saved, or uses instead of them. With a
@@ -105,7 +105,10 @@ fn keep(
 ) -> Result<DiffReport, ApiError> {
     let mut kept = json!({ "at": jiff::Timestamp::now().to_string(), "part": part });
     match &answer {
-        Ok(report) => kept["result"] = response::diff(report),
+        Ok(report) => {
+            kept["verdict"] = json!(verdict_name(report.verdict()));
+            kept["result"] = response::diff(report);
+        }
         // An older answer would say something about programs that were not compared now.
         Err(err) => kept["error"] = response::error(err),
     }
