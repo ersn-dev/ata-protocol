@@ -173,7 +173,7 @@ Revised 2026-12-13 ([#99](https://github.com/ersn-dev/ata-protocol/issues/99)): 
 Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180), [#177](https://github.com/ersn-dev/ata-protocol/issues/177)): the `context` operation is removed. What a tool wants the agent to know goes into the manifest's `note`, and a manifest that still declares `context` is refused with a message that says so. `ata` lists each checker of the target with name, version and digest, which a gate policy needs. The default `discover` reads the session's manifest under any file name. The manifest schema takes `x-` members wherever the reader does and refuses an empty `sources` of a target. A checker's default `target-artifact` binding is left out when `prepare` names no target artifact.
 
 ### <a id="adr-019"></a>ADR-019: Repository state and decision trust
-- **Status:** Accepted (revised 2026-12-07, 2026-12-11, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-25, 2026-12-26, 2026-12-27)
+- **Status:** Accepted (revised 2026-12-07, 2026-12-11, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-25, 2026-12-26, 2026-12-27, 2026-12-28)
 - **Spec:** [state-and-trust.md](spec/state-and-trust.md), [tool-protocol.md](spec/tool-protocol.md)
 
 Stores immutable canonical objects in `.ata/objects/` and a single HMAC-chained `.ata/log.jsonl` bound to an external local key, session digest, and durable head, requiring explicit user authorization for recovery and fresh baseline approval afterward. Rejects separate logs, in-place baseline replacement, treating recovery as approval, and committed keys; assumes local key/pin isolation when threat guarantees matter.
@@ -214,6 +214,13 @@ Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180))
 Rejects a signed log event for each use of a tool: it would take the lock and grow the committed history with every call, and would only prove that ATA was called. Also rejects the terminal check on every replacement of a snapshot, because an agent may run `ata start --again` for a generated manifest; and filling the pool file after a recovery, because that changes the tool snapshot.
 
 Revised 2026-12-27 ([#177](https://github.com/ersn-dev/ata-protocol/issues/177)): the `hidden_count` in effect is part of what the hidden partition is bound to. Before, a tool default that changed with a new snapshot left a stored partition of the wrong size, and the gate stopped with a state error.
+
+Revised 2026-12-28 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180)):
+
+- **No unseen tool after a recovery:** nothing runs from a pinned copy that the trusted history does not name. Before, a rewritten `snapshot` event in the untrusted part of the log decided what ran, with only a warning. `ata recover` already needs a terminal and a typed word, so it now shows the copy and where it differs from the files in the project, and the confirmation pins it again. A copy that is not confirmed, missing or damaged is replaced with `ata snapshot`.
+- **Given inputs after a recovery stay visible:** a `record` entry may have `approval` together with `extends: null` and `added`, so that the log says that somebody gave the inputs. Before, they counted as eligible for the hidden partition. Older logs stay valid.
+
+Rejects a warning alone, because the other program has run by the time a person reads it; pinning the live files on every recovery, because an agent can have changed them and they can differ from what the person pinned; and marking the proposal instead of the `record` entry, because readers take what is eligible from the `record` entries only.
 
 ### <a id="adr-020"></a>ADR-020: Compare observations under a migration contract
 - **Status:** Accepted (revised 2026-12-07, 2026-12-11, 2026-12-15, 2026-12-16, 2026-12-26, 2026-12-27)
