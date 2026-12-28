@@ -1,5 +1,5 @@
 {
-  "$comment": "An unterminated final line is ignored. A log rolled back behind its pin has no authority: writes and final checks are refused until the user authorizes recovery, and the first baseline after recovery needs approval even with identical bytes.",
+  "$comment": "An unterminated final line is ignored. A log rolled back behind its pin has no authority: writes and final checks are refused until the user authorizes recovery, and the first baseline after recovery needs approval even with identical bytes. The confirmed recovery pins the tool again, so a later start has no warning.",
   "source": {
     "inputs": [
       1
@@ -433,9 +433,7 @@
           }
         ],
         "variables": [],
-        "warnings": [
-          "$message"
-        ]
+        "warnings": []
       }
     },
     {
@@ -518,9 +516,7 @@
           }
         ],
         "variables": [],
-        "warnings": [
-          "$message"
-        ]
+        "warnings": []
       }
     },
     {
@@ -731,11 +727,6 @@
               "stale_reasons": [],
               "target_unknown": true,
               "verdict": "Passed."
-            },
-            "last_diff": {
-              "at": "$timestamp",
-              "protected": false,
-              "stopped": "The migration history cannot be authenticated."
             },
             "never_tried": [],
             "next": "$message",

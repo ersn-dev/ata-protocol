@@ -87,7 +87,11 @@
               }
             },
             "dependentRequired": { "extends": ["added"], "added": ["extends"] },
-            "not": { "required": ["approval", "extends"] },
+            "not": {
+              "$comment": "An approved entry never extends a baseline; with a null extends it holds the first inputs of a unit after a recovery.",
+              "required": ["approval", "extends"],
+              "properties": { "extends": { "type": "string" } }
+            },
             "additionalProperties": false
           }
         }

@@ -258,6 +258,16 @@ It needs an interactive terminal, because only a person may do this. To change
 the commands or options of a migration set up with --old and --new, use
 ata start --again instead.";
 
+pub(crate) const RECOVER_HELP: &str = "\
+Needed after the project was moved or cloned, or when its log was changed. The
+command shows what the pinned copy of the manifest runs and where it differs from
+the files that are there now, because the log that names this copy is not trusted.
+
+Type recover to start the new history and to pin the copy again. If it is not
+yours, type recover-only: then nothing of it runs, and you pin the files that are
+there now with ata snapshot. It needs an interactive terminal, because only a
+person may do this.";
+
 pub(crate) const DISCOVER_HELP: &str = "\
 Manifest usage:
   \"discover\": {\"mode\": \"default\", \"command\": [\"ata\", \"operation\", \"discover\"]}
@@ -525,6 +535,7 @@ pub(crate) enum Command {
         mode: Option<ModeArg>,
     },
     /// Interactively authorize a new trusted history suffix after authority was lost.
+    #[command(after_long_help = RECOVER_HELP)]
     Recover,
     /// Reproduce baselines on the original side and sign the reproduction events.
     Reproduce { units: Vec<String> },

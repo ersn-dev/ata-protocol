@@ -48,7 +48,7 @@ use std::{
 use ata_host::{ProgramRun, exit_code, run_program};
 use ata_types::api::{ApiError, ErrorCode};
 
-use crate::proposals::OptionProposal;
+use crate::{final_report::propose_ignoring_stderr, proposals::OptionProposal};
 use copies::{Copies, ProjectCopy};
 use group::{Groups, Names, differing};
 use input::Program;
@@ -459,7 +459,12 @@ impl DiffReport {
             {
                 "make the old program give the same output every time, for example with a fixed date or seed"
             }
-            Verdict::Difference => "fix the new program, then run the same command again",
+            Verdict::Difference => match &self.part {
+                Some(part) if self.groups.iter().all(Group::is_crash_stderr) => {
+                    return stderr_next(part);
+                }
+                _ => "fix the new program, then run the same command again",
+            },
             Verdict::NotChecked if !self.changed_in_project.is_empty() => {
                 "if you or another tool changed these files, run the same command again; if the programs did, make them use paths from the project folder"
             }
@@ -476,6 +481,14 @@ impl DiffReport {
         }
         .to_owned()
     }
+}
+
+/// The next step when only stderr of runs that both failed differs.
+fn stderr_next(part: &str) -> String {
+    format!(
+        "if the two programs must fail with the same text, fix the new one; otherwise {}",
+        propose_ignoring_stderr(part)
+    )
 }
 
 /// The option that helps when the first differing file of `group` need not be the same in every

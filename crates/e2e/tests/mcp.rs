@@ -597,6 +597,8 @@ fn under_ask_the_agent_cannot_force_a_second_run_and_cannot_recover() {
     );
     for (name, arguments) in [
         ("ata_final", json!({})),
+        ("ata_start", json!({})),
+        ("ata_diff", json!({})),
         (
             "ata_propose",
             json!({"unit":"main", "remove":["x"], "reason":"try it"}),

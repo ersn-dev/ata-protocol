@@ -446,23 +446,20 @@ impl UserDecisionApi for Kernel {
                 "session was initialized with --no-snapshot; snapshot replacement is not applicable",
             ));
         }
-        let Some(prior) = ctx.ledger.current_snapshot().map(str::to_owned) else {
-            return Err(invalid(
-                "snapshotted session has no active snapshot in history",
-            ));
-        };
-        let replacement_count = ctx.ledger.snapshot_replacements() + 1;
+        // A history cut before its first snapshot names none.
+        let prior = ctx.ledger.current_snapshot().map(str::to_owned);
         let event = SnapshotEvent {
             at: self.clock.now(),
             snapshot_digest: request.commit.snapshot_digest.clone(),
-            replaces: Some(prior.clone()),
+            replaces: prior.clone(),
         };
         ctx.tx
             .commit(Event::Snapshot(event), request.commit.objects)?;
+        ctx.refresh()?;
         Ok(SnapshotResponse {
             snapshot_digest: request.commit.snapshot_digest,
             replaces: prior,
-            replacement_count,
+            replacement_count: ctx.ledger.snapshot_replacements(),
         })
     }
 }

@@ -10,6 +10,12 @@ provenance, and all of them came from one number stream started from the clock. 
 ones were enough to compute the rest. Take anything an agent must not know from operating-system
 randomness, and never publish a value from which it can be computed.
 
+## Trust
+
+**An event that nobody could trust decided which programs ran.** After a recovery the pinned copy of
+the tool came from the untrusted part of the log, with a warning in the answer of the command that
+had already run it. Take what runs only from the trusted history, and ask the person first.
+
 ## Workspace
 
 **Declaring the planned crate graph up front broke `-D warnings`-clean builds.** Cargo warns on
@@ -44,6 +50,10 @@ closed pipe or a refused signal does not prove an exit: wait for the exit withou
 (`NOWAIT`), and only then decide what the refusal means.
 
 ## Tests
+
+**A test of the history read one that was not trusted.** It named the default data folder as an
+authority directory, found no key there, and still passed, because an untrusted history holds no
+decisions to complain about. When a test says that a history is fine, check that it is trusted.
 
 **A test for leaks failed by chance.** It looked for the digits of a hidden result anywhere in an
 answer. A time (`…927099916Z` holds `999`) and another output (`2100007` holds `100007`) had them

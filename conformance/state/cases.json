@@ -416,9 +416,16 @@
       "rejected_by": "schema"
     },
     {
-      "name": "record with approval and null extends",
+      "name": "approved record of the first inputs given after a recovery",
       "format": "log",
       "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"approval\":\"p-2\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":null,\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:66eed7d9cf6646a284445cf7b8700ba8ebf58f2ea05565db7a8fdf797ca0eb79\"}",
+      "valid": true,
+      "canonical": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"approval\":\"p-2\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":null,\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:66eed7d9cf6646a284445cf7b8700ba8ebf58f2ea05565db7a8fdf797ca0eb79\"}"
+    },
+    {
+      "name": "approved record with null extends and without added",
+      "format": "log",
+      "input": "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"approval\":\"p-2\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":null,\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:9999999999999999999999999999999999999999999999999999999999999999\",\"seq\":2,\"sig\":\"hmac-sha256:652e3c54680d85fc472b95e9fd21b35e907c8a465e1f36e4d215f441ccccc8d0\"}",
       "valid": false,
       "rejected_by": "schema"
     },
@@ -1069,6 +1076,49 @@
       "expected": {
         "trusted_from": 3,
         "recovery": "unknown-key",
+        "mode": "ask"
+      }
+    },
+    {
+      "name": "the copy pinned again and given inputs published after a recovery",
+      "lines": [
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"snapshot\",\"prev_digest\":null,\"replaces\":null,\"seq\":1,\"sig\":\"hmac-sha256:427bfe623f9c66117f60ff1032e9cda6958e698b238f8b86e59ddfee560a2b31\",\"snapshot_digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev_digest\":\"sha256:e8e5592a68302e0ec85d3baa2d8ca688c34f685aecde70f7db62b3a83f1ecd47\",\"reason\":\"rollback\",\"replaces\":{\"digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"seq\":9},\"seq\":2,\"sig\":\"hmac-sha256:bf481fd9e046926013b7a468046156a8eca8db0a13df871ddb582c2357bec780\"}",
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"snapshot\",\"prev_digest\":\"sha256:e5c53b7d7a3f7248f024eb8e55dc2f5f4d3f05d058ad6c243c23414ac95e53ac\",\"replaces\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"seq\":3,\"sig\":\"hmac-sha256:2ae030b5e90f5babc26f8c4e2383e5080d4497b1cf958cb485d3ac69184333f9\",\"snapshot_digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"prev_digest\":\"sha256:8e5e6b33e1026a5a6400b516fb811cf479651a054207c4a749eb320e818065b1\",\"seq\":4,\"sig\":\"hmac-sha256:ef70781936b746cdc62a95f5b669507b55d543402e6ad052cb0a555dd713564c\",\"units\":[{\"id\":\"a\",\"source\":\"old\"}]}",
+        "{\"action\":\"re-record\",\"at\":\"2026-12-04T10:11:12Z\",\"candidate_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"propose\",\"id\":\"p-1\",\"prev_digest\":\"sha256:027e6b3beb902f80c907e4a1b900b6d4e21876dc0e5be45133aa2b0cba534825\",\"reason\":\"first baseline publication in this unit after recovery, from 2 given inputs\",\"replaces\":null,\"seq\":5,\"sig\":\"hmac-sha256:fbcd9a9344b42d155d4d1ca3b47cc9829e146133454cf7d2c9754989f65becb4\",\"unit\":\"a\"}",
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"approve\",\"prev_digest\":\"sha256:c685499081f1acc52740f1192139a4ce9b597287e7a95831e721eab774f44b19\",\"proposal\":\"p-1\",\"proposal_digest\":\"sha256:98d126f7e2783c61fc2a08e5c4c0b0f073c5adf707c5554f4b27a4b4e45e6a60\",\"seq\":6,\"sig\":\"hmac-sha256:dbda6cb91c36d373dcb5463def2daafff491c2b19a210baae18bf4fd5b82ef92\"}",
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"added\":[\"sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"approval\":\"p-1\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"extends\":null,\"source\":\"old\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:ae0bce1783fdcbaf0c2f0c1de85d79599e37a9af6fa09cc2d6948083bf989866\",\"seq\":7,\"sig\":\"hmac-sha256:b01dcc24f1bae0c5635333013eda63b19ad8e687a5e53a87a51a5132af684dc1\"}"
+      ],
+      "pin": {
+        "seq": 7,
+        "digest": "sha256:957df519e4e377e682475c9b61cebaacb97e8ba35166e6adfbef8216dd3e219c"
+      },
+      "key": true,
+      "expected": {
+        "trusted_from": 2,
+        "recovery": "rollback",
+        "mode": "ask"
+      }
+    },
+    {
+      "name": "an older log: no copy pinned again, and given inputs published without added",
+      "lines": [
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"snapshot\",\"prev_digest\":null,\"replaces\":null,\"seq\":1,\"sig\":\"hmac-sha256:427bfe623f9c66117f60ff1032e9cda6958e698b238f8b86e59ddfee560a2b31\",\"snapshot_digest\":\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"recover\",\"prev_digest\":\"sha256:e8e5592a68302e0ec85d3baa2d8ca688c34f685aecde70f7db62b3a83f1ecd47\",\"reason\":\"rollback\",\"replaces\":{\"digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"seq\":9},\"seq\":2,\"sig\":\"hmac-sha256:bf481fd9e046926013b7a468046156a8eca8db0a13df871ddb582c2357bec780\"}",
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"discover\",\"prev_digest\":\"sha256:e5c53b7d7a3f7248f024eb8e55dc2f5f4d3f05d058ad6c243c23414ac95e53ac\",\"seq\":3,\"sig\":\"hmac-sha256:9e6f71b3b1811c630e84d221eb80e7fa8a73d639b86b20f9f6e45e41c58d70de\",\"units\":[{\"id\":\"a\",\"source\":\"old\"}]}",
+        "{\"action\":\"re-record\",\"at\":\"2026-12-04T10:11:12Z\",\"candidate_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"event\":\"propose\",\"id\":\"p-1\",\"prev_digest\":\"sha256:88a680f803a7bd8acad005a40813695aeadaee46523ed91ee26a3941ef070298\",\"reason\":\"first baseline publication in this unit after recovery, from 2 given inputs\",\"replaces\":null,\"seq\":4,\"sig\":\"hmac-sha256:007075b70d1363fca96464196e7ad3e903ee15831188dccb0bde31e09e7312f5\",\"unit\":\"a\"}",
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"event\":\"approve\",\"prev_digest\":\"sha256:fbb11b4c4f44c59af00ed52fd9e5a1dd8c872d3c5645db94928614efafe3cbc6\",\"proposal\":\"p-1\",\"proposal_digest\":\"sha256:98d126f7e2783c61fc2a08e5c4c0b0f073c5adf707c5554f4b27a4b4e45e6a60\",\"seq\":5,\"sig\":\"hmac-sha256:383e648094feb42029066543877e86e4e0facea621807cc2a5d871ef9d884961\"}",
+        "{\"at\":\"2026-12-04T10:11:12Z\",\"baselines\":[{\"approval\":\"p-1\",\"baseline_digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"source\":\"old\",\"unit\":\"a\"}],\"event\":\"record\",\"prev_digest\":\"sha256:dc5abe93b3de0a7a81236d22d9a5c42c3a22826038e78015d9f4fa3cf22ff867\",\"seq\":6,\"sig\":\"hmac-sha256:fe2e6bb832aff4f66cdd36f0f808d3eae184cab01d90cef523f379272d3a86a4\"}"
+      ],
+      "pin": {
+        "seq": 6,
+        "digest": "sha256:4b95efd1bf6abcdf5aa461f66197b4bc9887b653fb04ccf3b0936534d9fe7daa"
+      },
+      "key": true,
+      "expected": {
+        "trusted_from": 2,
+        "recovery": "rollback",
         "mode": "ask"
       }
     },

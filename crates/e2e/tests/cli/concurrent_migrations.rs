@@ -330,7 +330,7 @@ fn concurrent_two_folder_migrations_stay_isolated_under_one_authority() {
     state(&wrong_root, "fix");
     for root in [&right_root, &wrong_root] {
         let config = RuntimeConfig {
-            authority_dir: Some(data_home.join("ata")),
+            key_dir: Some(data_home.join("ata/keys")),
             ..RuntimeConfig::default()
         };
         let status = ata_runtime::open(root.clone(), config)

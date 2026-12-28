@@ -89,9 +89,8 @@ impl Kernel {
                 continue;
             }
             if let Some(approved) = self.approved_candidate(&ctx, unit)? {
-                let entry = approved_entry(unit.id.clone(), unit.source.clone(), approved);
                 let recording = Recorded::Publish {
-                    entry,
+                    entry: self.approved_entry(&ctx, unit, approved)?,
                     object: None,
                     added: None,
                 };
@@ -120,7 +119,7 @@ impl Kernel {
 
     /// Stage what needs a decision, publish the rest in one event, and add both to `response`.
     fn settle(
-        &self,
+        &mut self,
         ctx: &mut Context,
         units: Vec<DiscoveredUnit>,
         recordings: Vec<Recorded>,
@@ -152,7 +151,7 @@ impl Kernel {
                     objects.extend(object);
                 }
                 Recorded::Stage(replacement) => {
-                    let mut pending = self.stage_replacement(ctx, unit.id, replacement)?;
+                    let mut pending = self.stage_replacement(ctx, unit.id.clone(), replacement)?;
                     let staged = ctx.ledger.proposal(&pending.proposal)?.proposal().clone();
                     let answer = self.accept_new(ctx, staged)?;
                     if answer.decision.is_none() {
@@ -161,13 +160,13 @@ impl Kernel {
                         continue;
                     }
                     let staged = answer.proposal;
+                    entries.push(self.approved_entry(ctx, &unit, &staged)?);
                     response.recorded.push(RecordedUnit {
-                        unit: pending.unit.clone(),
-                        baseline_digest: pending.candidate_digest.clone(),
+                        unit: pending.unit,
+                        baseline_digest: pending.candidate_digest,
                         added: None,
-                        proposal: Some(staged.id.clone()),
+                        proposal: Some(staged.id),
                     });
-                    entries.push(approved_entry(pending.unit, unit.source, &staged));
                 }
             }
         }
@@ -422,7 +421,7 @@ impl Kernel {
     ) -> Result<Recorded, ApiError> {
         if let Some(approved) = self.approved_candidate(ctx, unit)? {
             return Ok(Recorded::Publish {
-                entry: approved_entry(unit.id.clone(), unit.source.clone(), approved),
+                entry: self.approved_entry(ctx, unit, approved)?,
                 object: None,
                 added: None,
             });
@@ -587,9 +586,15 @@ impl Kernel {
         };
         scenarios.append(&mut new);
         if scenarios.is_empty() {
+            let pin = match ctx.session.is_snapshotted() {
+                true => ", let a person run `ata snapshot` in a terminal, which pins that file,",
+                false => "",
+            };
             return Err(refusal(
                 &unit.id,
-                "its recorded baseline cannot be read and its scenario pool has no inputs; put the inputs in the pool file, then run `ata start`",
+                format!(
+                    "its recorded baseline cannot be read and its scenario pool has no inputs. Restore the lost files in `.ata/objects/`, for example from Git, then run `ata start`. If they are gone, put scenario records in the pool file of the manifest{pin} and run `ata start` then, which asks for a new baseline"
+                ),
             ));
         }
         self.require_supported_inputs(unit, &scenarios, &named)?;
@@ -643,7 +648,7 @@ impl Kernel {
         }
         let set = self.record_new(unit, new, &contract)?.set;
         let reason = format!(
-            "{FIRST_AFTER_RECOVERY}, from {} given inputs. Whoever gave these inputs knows them, so a later hidden part drawn from them hides nothing from them",
+            "{FIRST_AFTER_RECOVERY}, from {} given inputs",
             set.scenarios.len()
         );
         Ok(Replacement {
@@ -781,6 +786,37 @@ impl Kernel {
             }
         }
         Ok(None)
+    }
+
+    /// The entry that publishes the candidate of an approved replacement. The first baseline of a
+    /// unit after a recovery counts as added unless it holds exactly the inputs of the pool:
+    /// whoever gave or chose its inputs knows them, so none may count as one that can be hidden.
+    fn approved_entry(
+        &mut self,
+        ctx: &Context,
+        unit: &DiscoveredUnit,
+        approved: &Proposal,
+    ) -> Result<RecordEntry, ApiError> {
+        let mut entry = RecordEntry {
+            unit: unit.id.clone(),
+            source: Some(unit.source.clone()),
+            baseline_digest: staged_object(approved).to_owned(),
+            approval: Some(approved.id.clone()),
+            extends: None,
+            added: None,
+        };
+        if approved.replaces == Some(None) {
+            let pool = self
+                .original
+                .pool(unit.id.clone())
+                .map_err(|err| side_failure("original.pool", err))?;
+            let candidate = ctx.baseline_set(&entry.baseline_digest)?;
+            if scenario_ids(&candidate.scenarios) != scenario_ids(&pool) {
+                entry.extends = Some(None);
+                entry.added = Some(recording_order(&candidate.scenarios));
+            }
+        }
+        Ok(entry)
     }
 
     fn original_revision(&mut self, unit: &DiscoveredUnit) -> Result<String, ApiError> {
@@ -1012,18 +1048,6 @@ fn with_dropped(mut reason: String, known: &BTreeSet<String>, candidate: &Baseli
         n => reason.push_str(&format!("; {n} known inputs would no longer be compared")),
     }
     reason
-}
-
-/// Publish the candidate of an approved replacement.
-fn approved_entry(unit: String, source: String, approved: &Proposal) -> RecordEntry {
-    RecordEntry {
-        unit,
-        source: Some(source),
-        baseline_digest: staged_object(approved).to_owned(),
-        approval: Some(approved.id.clone()),
-        extends: None,
-        added: None,
-    }
 }
 
 fn publication(set: &BaselineSet, approval: Option<String>) -> (RecordEntry, StagedObject) {

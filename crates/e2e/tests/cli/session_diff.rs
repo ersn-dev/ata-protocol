@@ -320,6 +320,42 @@ fn only_two_commands_take_the_options_of_ata_diff() {
 }
 
 #[test]
+fn for_other_error_texts_the_agent_proposes_and_goes_on() {
+    let bad = RIGHT.replace("negative amount", "bad amount");
+    let commands = Project::new();
+    commands.start(&[], 0);
+    // The same programs with a manifest that ATA did not write, compared with the recording.
+    let recording = Project::new();
+    recording.write("tool/ata-tool.json", &commands.read("ata/ata-tool.json"));
+    let pool = ["2", "-1"].map(|argument| {
+        let input = parse_strict(body(argument, "").trim()).unwrap();
+        canonical_json(&Scenario::from_body(input).unwrap().to_json()).unwrap() + "\n"
+    });
+    recording.write("tool/inputs.jsonl", &pool.concat());
+    let manifest = ["--manifest", "tool/ata-tool.json", "--workspace", "port"];
+    recording.ata(&[&["start"], &manifest[..]].concat(), 0);
+
+    for project in [commands, recording] {
+        project.write("port/new.py", &bad);
+        let answer = project.ata(&["diff"], 1);
+        let next = answer["next"].as_str().unwrap();
+        for part in [
+            "propose it yourself, without asking: ata propose main --ignore-stderr --reason",
+            "go on and run ata --final main",
+            "only the decision is the person's",
+        ] {
+            assert!(next.contains(part), "{part} not in {next}");
+        }
+        // Another difference beside it has to be fixed first.
+        project.write("port/new.py", &bad.replace("* value", "+ value"));
+        let answer = project.ata(&["diff"], 1);
+        let next = answer["next"].as_str().unwrap();
+        assert!(next.starts_with("fix the new program"), "{next}");
+        assert!(!next.contains("--ignore-stderr"), "{next}");
+    }
+}
+
+#[test]
 fn a_new_program_that_gives_no_result_is_not_called_the_same() {
     let project = functions(&[1, 5], |_| {});
     // It stops the driver on one input.

@@ -264,7 +264,7 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
         })
         .unwrap();
     assert_eq!(replaced.snapshot_digest, snap2_digest);
-    assert_eq!(replaced.replaces, snap1_digest);
+    assert_eq!(replaced.replaces, Some(snap1_digest.clone()));
     assert_eq!(replaced.replacement_count, 1);
 
     // Replacing the snapshot makes the earlier passing gate stale immediately.
@@ -298,6 +298,21 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
     assert_eq!(gate2.tool.replacement_count, 1);
     let status_after = kernel.status(StatusRequest { unit: None }).unwrap();
     assert_eq!(status_after.units[0].status, UnitStatus::Verified);
+
+    // Pinned again after a recovery, the same copy is no replacement; another one is.
+    store.0.borrow_mut().log.pop();
+    kernel.recover().unwrap();
+    let pin = |kernel: &mut Kernel, digest: &String| {
+        let commit = SnapshotCommit {
+            snapshot_digest: digest.clone(),
+            objects: Vec::new(),
+        };
+        kernel.replace_snapshot(SnapshotRequest { commit }).unwrap()
+    };
+    let again = pin(&mut kernel, &snap2_digest);
+    assert_eq!(again.replaces, Some(snap2_digest.clone()));
+    assert_eq!(again.replacement_count, 1);
+    assert_eq!(pin(&mut kernel, &snap1_digest).replacement_count, 2);
 
     // Agent channel must NEVER be allowed to replace snapshots.
     kernel.restrict_to_agent();

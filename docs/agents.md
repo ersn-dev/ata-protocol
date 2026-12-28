@@ -71,6 +71,8 @@ section is the order of work and the traps.
 
 After `ata start`, ATA runs the manifest, operations, drivers and checkers from a pinned copy in
 `.ata/objects`. Editing a file changes nothing until the person runs `ata snapshot` in a terminal.
+When the history is no longer trusted, nothing runs from the copy until the person has confirmed it
+with `ata recover`, or pinned the present files with `ata snapshot`.
 With `ata start --no-snapshot` the live files run: the recording still binds the original side, but
 the target side (`prepare`, target driver) is only recorded, so editing it can change how the new
 program is measured and still pass.

@@ -72,8 +72,11 @@ impl Event {
                                 && entry.source.as_deref().is_none_or(is_name)
                                 && entry.approval.as_deref().is_none_or(proposal_id)
                                 && entry.extends.as_ref().is_none_or(|extends| {
-                                    entry.approval.is_none()
-                                        && extends.as_deref().is_none_or(is_digest)
+                                    // An approved entry can be a unit's first inputs, but it
+                                    // never extends a baseline.
+                                    extends.as_deref().is_none_or(|digest| {
+                                        entry.approval.is_none() && is_digest(digest)
+                                    })
                                 })
                                 && entry.extends.is_some() == entry.added.is_some()
                                 && entry.added.as_ref().is_none_or(|ids| {

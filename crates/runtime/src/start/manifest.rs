@@ -222,7 +222,7 @@ impl Plan {
 /// Whether `manifest` strictly matches the exact grammar that `ata start --old ... --new ...`
 /// generates, with or without a note: no checkers, target policies, source overrides, custom
 /// drivers/operations, other extra members, or `x-` extensions.
-pub(super) fn is_generated_manifest(manifest: &Json) -> bool {
+pub(crate) fn is_generated_manifest(manifest: &Json) -> bool {
     let exact_keys = |obj: &Map<String, Json>, expected: &[&str]| {
         obj.len() == expected.len() && expected.iter().all(|key| obj.contains_key(*key))
     };

@@ -93,7 +93,7 @@ impl SavedDiff {
         })
     }
 
-    fn from_manifest(manifest: &Json) -> Option<Self> {
+    pub(crate) fn from_manifest(manifest: &Json) -> Option<Self> {
         let slots = |side: &str| manifest.pointer(&format!("/{side}/driver/slots"));
         let command = |side: &str| {
             let words = slots(side)?["program"].as_array()?.iter();

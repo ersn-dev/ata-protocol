@@ -217,6 +217,12 @@ impl Kernel {
         Ok(!ctx.units(true).is_empty())
     }
 
+    /// How often the pinned tool snapshot was replaced. Pinning the same copy again after a
+    /// recovery does not count.
+    pub fn snapshot_replacements(&mut self) -> Result<u64, ApiError> {
+        Ok(self.open()?.ledger.snapshot_replacements())
+    }
+
     /// Validate session trust, unit discovery and source support before staging a gate
     /// workspace or running copy-scan preparation.
     pub fn preflight_gate(&mut self, unit: &str) -> Result<(), ApiError> {
