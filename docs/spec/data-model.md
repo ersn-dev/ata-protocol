@@ -1,13 +1,13 @@
 # Data Model
 
-This document defines ATA's canonical value model and JSON encoding, scenario and observation records, optional neutral interface descriptions (IDL), migration contracts, and path selector syntax.
+This document defines ATA's canonical value model and JSON encoding, scenario and observation records, migration contracts, and path selector syntax.
 
 ## 1. Canonical Value Model & JSON Encoding (ADR-004, ADR-005, ADR-015)
 
 - **Schema:** `urn:ata-protocol:schema:value:0` ([value.schema.json](../../schemas/value.schema.json))
 - **Conformance:** [value/cases.json](../../conformance/value/cases.json), [digest/cases.json](../../conformance/digest/cases.json)
 
-Observations record **what happened** in the canonical value model, not native representation details (ADR-005). Representation constraints—such as integer width and signedness, float precision, fixed array lengths, or pointer/length pairs—remain with the tool and its optional IDL, keeping recorded evidence portable across targets.
+Observations record **what happened** in the canonical value model, not native representation details (ADR-005). Representation constraints—such as integer width and signedness, float precision, fixed array lengths, or pointer/length pairs—remain with the tool, keeping recorded evidence portable across targets.
 
 ### 1.1 Core Types & Tagged Extensions
 
@@ -91,7 +91,7 @@ Scenarios, pool entries, and point observations are UTF-8 JSON objects with `sch
 - **Standard component names:** `result`, `args_after`, `stdout`, `stderr`, `exit_code`, `files`, `changed_files`. Additional components use `x-<name>` (`^x-[a-z0-9][a-z0-9._-]*$`).
 - All components hold canonical values **except** `result`, which is an object holding **exactly one** of:
   - `ok`: a canonical value, or
-  - `error`: an object with required `kind` (`"error"` by default, or `x-<name>` when configured by a tool or profile for semantic/trap distinctions) and optional string `message` and `native` fields (`absent` is distinct from empty `""`). `native` holds the readable runtime error type or class name; whether `native` and `message` are compared is controlled by the migration contract (§4.1).
+  - `error`: an object with required `kind` (`"error"` by default, or `x-<name>` when configured by a tool or profile for semantic/trap distinctions) and optional string `message` and `native` fields (`absent` is distinct from empty `""`). `native` holds the readable runtime error type or class name; whether `native` and `message` are compared is controlled by the migration contract (§3.1).
 - `args_after` records post-step argument state; `stdout` records program output (never driver transport output).
 - `stderr` records the program's diagnostic output as `$bytes`, `exit_code` its process exit status as an `int`, and `files` the declared output files it left as a `$map` from each declared relative path (a string) to the file's `$bytes`. `changed_files` holds everything the program added, changed or deleted in its run directory. Their capture rules are defined by the command observation profile (§2.7).
 - An empty capture (such as `""` or `[]`) is a valid value; a missing capture is not. A program error can be observed as `result.error`, whereas a capture or execution infrastructure failure is not a program result.
@@ -171,56 +171,19 @@ A command driver runs a program once per step and observes it from outside the p
     - Each side is compared with its own start. The value does not say whether a file is new or changed: the two sides may start with different files.
     - Entries at any depth named `.git`, `.ata` or as in the `ignored_names` of `bindings` are left out, also when `run_files` puts them there, and do not count when deciding whether a folder is empty.
     - What a program changes outside the run directory is not seen.
-    - A contract rule selects one path, for example `done:$.changed_files{"logs/app.log"}` (§4.3). It applies when at least one side has the entry, and an exclusion then covers both sides. A rule for a folder does not cover the files in it.
+    - A contract rule selects one path, for example `done:$.changed_files{"logs/app.log"}` (§3.3). It applies when at least one side has the entry, and an exclusion then covers both sides. A rule for a folder does not cover the files in it.
 - **Scenario failure vs. RPC error:**
   - **Per-scenario `failures` entry** (`failure` under `ata-driver-sequence/0`): a step or input outside this profile, a component outside this profile, a step that exceeds its timeout, a program that ends without an exit status (for example, terminated by a POSIX signal), a declared output path that exists but is not a regular file, a capture exceeding a documented driver bound (for `changed_files`, the bound is on the content of all changed files together), or a program named by `run_file` that an earlier step of the scenario removed or broke. With `changed_files`, also a change that cannot be reported: a path or the text of a link that is not UTF-8, something new that is neither a file, a folder nor a link, or a file or folder that the driver cannot read.
   - **Call-wide JSON-RPC `error`:** invalid `initialize` parameters or slots (including a program that cannot be resolved), a run directory that cannot be created, or a program that cannot be started.
 
-## 3. Optional Neutral Interface Description (IDL) (ADR-005, ADR-017)
-
-- **Schema:** `urn:ata-protocol:schema:idl:0` ([idl.schema.json](../../schemas/idl.schema.json))
-- **Conformance:** [idl/cases.json](../../conformance/idl/cases.json)
-
-An interface description (IDL) is an **optional** tool artifact—never a prerequisite for discovery, preparation, recording, replay, or verification:
-
-- Discovery returns opaque unit identifiers, not signatures.
-- The kernel neither receives an IDL as a verification input nor infers or materializes an IDL from scenarios. Observations and the approved migration contract—not an IDL—define what the gate checks.
-- Tools that use an IDL resolve interfaces by opaque `id` and bind any IDL used as an ordinary artifact. If a tool or binding generator cannot represent a required type (including an unresolved `unknown`), it must explicitly refuse the requested work. Tools without an IDL work directly from native interfaces or driver configuration.
-
-### 3.1 Standard IDL Format
-
-The standard IDL is a UTF-8 JSON object with:
-
-- `schema`: `"urn:ata-protocol:schema:idl:0"`
-- `units`: array (may be empty) of unit objects, each with:
-  - `id`: opaque string, unique across `units`
-  - `kind`: `"function"`
-  - `params`: ordered, possibly empty array of `{name, type}` objects, with `name` unique within the unit
-  - `returns`: a `type` object
-
-A `type` object has a required `type` member and optional `nullable: true` (non-nullable is expressed by omission):
-
-| `type` | Additional Members |
-| --- | --- |
-| `null`, `bool`, `string`, `bytes`, `unknown` | None |
-| `int` | `bits`: integer `1..4294967295` or `"unbounded"` (required); `signed`: boolean (required) |
-| `float` | `bits`: `32` or `64` (required) |
-| `list` | `items`: `type` object (required); `len`: nonnegative JSON safe integer `<= 2^53 - 1` (optional) |
-| `map` | `key`: `type` object (required); `value`: `type` object (required) |
-| `x-<name>` (extension type) | Extension-defined members (extension member names match `^x-[a-z0-9][a-z0-9._-]*$`) |
-
-Units, parameters, and types permit `x-<name>` extension members (`[a-z0-9][a-z0-9._-]*` over the whole string); all other unspecified members are invalid. Readers reject duplicate object members, nonfinite binary64 numbers in extension data, duplicate unit IDs, and duplicate parameter names within a unit, and honor the 1024-level JSON nesting floor. Writers emit RFC 8785 canonical JSON.
-
-An IDL describes native representations only, never program data; step inputs and observations always use the canonical value model (§1).
-
-## 4. Migration Contracts & Path Selectors (ADR-027, ADR-020)
+## 3. Migration Contracts & Path Selectors (ADR-027, ADR-020)
 
 - **Schema:** `urn:ata-protocol:schema:contract:1` ([contract.schema.json](../../schemas/contract.schema.json))
 - **Conformance:** [selector/cases.json](../../conformance/selector/cases.json)
 
 A **migration contract** is one user-approved, signed, immutable, versioned document per migration unit. Tools may propose contract templates and agents may propose changes, but **only the user approves**, through the local decision channel or in advance by a decision mode ([state-and-trust.md](state-and-trust.md) §6.4). The verification gate binds the contract's canonical digest; any change invalidates prior verdicts, loosening changes are presented as diffs, and broad rules trigger warnings.
 
-### 4.1 Contract Document Structure
+### 3.1 Contract Document Structure
 
 | Member | Type & Semantics |
 | --- | --- |
@@ -234,7 +197,7 @@ A **migration contract** is one user-approved, signed, immutable, versioned docu
 
 When no approved contract is active in trusted history for a unit, the only rules are the tool's scenario-less `may_differ` rules for that unit's `(unit.source, session.target)` combination (every other observation point is `preserve`, and nothing is excluded), which a contract replaces. Comparison then uses the tool's `targets.<R>.sources.<S>.compare` if declared for that unit's `(unit.source, session.target)` combination ([tool-protocol.md](tool-protocol.md) §2.1), or the all-exact default (`key_order: true`, `messages: true`, `error_native: true`) otherwise. An approved unit contract replaces the tool's combination `compare`. This default does not apply when a contract exists in unauthenticated history or fails verification ([verification.md](verification.md), [state-and-trust.md](state-and-trust.md)).
 
-### 4.2 Contract Categories
+### 3.2 Contract Categories
 
 Five categories govern verification outcomes and remain distinct in every evidence report:
 
@@ -255,7 +218,7 @@ Additional normative rules:
 - Rules apply only at or below their selected path: ignoring an element does not waive a length mismatch on its parent list, and overriding a child does not waive a type or order mismatch on its parent.
 - Overlapping rules and selectors that cannot resolve uniquely are rejected.
 
-### 4.3 Path Selector Syntax (`<point>:<path>`)
+### 3.3 Path Selector Syntax (`<point>:<path>`)
 
 Contract selectors and kernel comparison diagnostics share one whole-string path syntax:
 

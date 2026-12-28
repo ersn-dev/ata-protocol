@@ -26,7 +26,7 @@ Append-only decision log for ATA.
 | [ADR-014](#adr-014) | Pair-specific knowledge lives in optional hint packs | Superseded by ADR-025 | [tool-protocol.md](spec/tool-protocol.md) |
 | [ADR-015](#adr-015) | Canonical value encoding in JSON | Accepted | [data-model.md](spec/data-model.md) |
 | [ADR-016](#adr-016) | Scenarios, observations and pool provenance | Accepted | [data-model.md](spec/data-model.md) |
-| [ADR-017](#adr-017) | Optional neutral interface description | Accepted | [data-model.md](spec/data-model.md) |
+| [ADR-017](#adr-017) | Optional neutral interface description | Withdrawn (#127, #169) | [data-model.md](spec/data-model.md) |
 | [ADR-018](#adr-018) | Tool manifests, operations and driver protocol | Accepted | [tool-protocol.md](spec/tool-protocol.md) |
 | [ADR-019](#adr-019) | Repository state and decision trust | Accepted | [state-and-trust.md](spec/state-and-trust.md), [tool-protocol.md](spec/tool-protocol.md) |
 | [ADR-020](#adr-020) | Compare observations under a migration contract | Accepted | [verification.md](spec/verification.md) |
@@ -75,10 +75,12 @@ Originally separated source, target, and bridge roles as the integration unit to
 Values are `null`, `bool`, `int`, `float`, `string`, `bytes`, `list`, and `map`, plus `$x-<name>` tagged extensions whose valid payloads the kernel preserves without knowing their native meaning. Rejects lossy simplifications like a single "number" type so distinctions such as `3` vs `3.0` are never erased.
 
 ### <a id="adr-005"></a>ADR-005: Observations store what happened, not native representation
-- **Status:** Accepted (revised 2026-12-06)
+- **Status:** Accepted (revised 2026-12-06, 2026-12-28)
 - **Spec:** [data-model.md](spec/data-model.md)
 
 Observations store canonical values while native representation constraints (integer widths, float precision, pointer/length pairs) stay with the tool or in an optional IDL. Keeping representation details out of observations keeps recorded evidence portable across targets.
+
+Revised 2026-12-28 ([#127](https://github.com/ersn-dev/ata-protocol/issues/127), [#169](https://github.com/ersn-dev/ata-protocol/issues/169)): ATA no longer defines an IDL ([ADR-017](#adr-017) is withdrawn); native representation constraints stay with the tool.
 
 ### <a id="adr-006"></a>ADR-006: Authoritative comparison in the kernel, execution outside it
 - **Status:** Accepted (revised 2026-12-06)
@@ -157,10 +159,12 @@ Revised 2026-12-13 ([#38](https://github.com/ersn-dev/ata-protocol/issues/38)): 
 Revised 2026-12-27 ([#177](https://github.com/ersn-dev/ata-protocol/issues/177)): provenance is optional on pool entries, and a pool refuses a repeated `scenario_id` instead of merging the entries. Authors give scenario bodies to `ata start --inputs` or `ata add`, which compute the ids, so `ata scenarios encode` is removed ([#180](https://github.com/ersn-dev/ata-protocol/issues/180)). Rejects requiring provenance: 11 of the 12 pools in this repository had none, and ATA's own pool writer added none.
 
 ### <a id="adr-017"></a>ADR-017: Optional neutral interface description
-- **Status:** Accepted
+- **Status:** Withdrawn (#127, #169)
 - **Spec:** [data-model.md](spec/data-model.md)
 
 Defines an optional canonical JSON IDL (`urn:ata-protocol:schema:idl:0`) for function parameter/return types and representation constraints, while keeping discovery, execution, and verification functional without an IDL. Rejects mandatory IDLs, trace-inferred signatures, and embedding representation widths in scenario values so non-function domains stay supported and signature metadata stays outside verification authority.
+
+Revised 2026-12-28 ([#127](https://github.com/ersn-dev/ata-protocol/issues/127), [#169](https://github.com/ersn-dev/ata-protocol/issues/169)): withdrawn. The IDL format, its schema, reader and vectors are removed: nothing but its own tests used it, and tools can bind their own interface files as ordinary artifacts.
 
 ### <a id="adr-018"></a>ADR-018: Tool manifests, operations and driver protocol
 - **Status:** Accepted (revised 2026-12-07, 2026-12-13, 2026-12-27)
@@ -451,7 +455,7 @@ Older decisions checked against this direction. Each one keeps its text until th
 | [ADR-002](#adr-002) | Resolved in #180 (Decided 3 and 13): MCP stays, with one tool for each daily command | One-shot tool commands and the JSON-RPC driver protocol |
 | [ADR-009](#adr-009) | Resolved in #159: an orchestrator drove the outer loop | One kernel API for every caller |
 | [ADR-010](#adr-010) | Resolved in #159: ATA shipped an orchestrator | Workflows stay outside the kernel and use only its public API |
-| [ADR-017](#adr-017) | No conflict. Whether the optional IDL stays is undecided; [#127](https://github.com/ersn-dev/ata-protocol/issues/127) decides | All of it, until then |
+| [ADR-017](#adr-017) | Withdrawn ([#127](https://github.com/ersn-dev/ata-protocol/issues/127), [#169](https://github.com/ersn-dev/ata-protocol/issues/169)): optional IDL removed | None |
 | [ADR-018](#adr-018) | Resolved in #180: the `context` operation is removed. Undecided: how the HTTP driver observes files ([#161](https://github.com/ersn-dev/ata-protocol/issues/161)) | The manifest, operations and driver protocol, until a step changes them |
 | [ADR-019](#adr-019) | Resolved in #182 ([ADR-034](#adr-034)): a person may accept proposals in advance, once per project. Resolved in #180 (Decided 2): `snapshot` and `reproduce` stay, outside the daily work | Only the kernel writes the signed history; an agent cannot approve or turn this on |
 | [ADR-020](#adr-020) | Partly: a manifest that loosens comparison is to need approval (#158). Undecided: comparing only the type of a value that changes on every run (#161) | Exact comparison by default, looser only by a rule |

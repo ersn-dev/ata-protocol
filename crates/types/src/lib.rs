@@ -2,7 +2,7 @@
 //! only owned, serializable data crosses these interfaces (no references, closures or kernel
 //! internals).
 //! - `api`: kernel API requests, responses and error codes. `state`/`log`: session, events, signed log.
-//! - `scenario`, `value`, `idl`: scenarios and observations, core values, interface descriptions.
+//! - `scenario`, `value`: scenarios and observations, core values.
 //! - `contract`, `compare`, `policy`: migration contracts, comparison reports, gate policies.
 //! - `baseline`, `sealed`, `independence`: baseline sets, sealed scenario batches, independence summaries.
 //! - `decisions`: decision modes and the report of who accepted what.
@@ -13,7 +13,6 @@ pub mod baseline;
 pub mod compare;
 pub mod contract;
 pub mod decisions;
-pub mod idl;
 pub mod independence;
 pub mod json;
 mod log;
