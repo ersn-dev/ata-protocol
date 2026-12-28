@@ -1,7 +1,7 @@
 """Stage the original service into a session root and one target into its target workspace.
 
-    python3 tools/http-service/stage.py original <root>
-    python3 tools/http-service/stage.py target <k|p1|p2|p3|p4|p5|p6> <out>
+    python3 examples/http-service/stage.py original <root>
+    python3 examples/http-service/stage.py target <k|p1|p2|p3|p4|p5|p6> <out>
 
 The original goes to `<root>/drafts/app.py` (the manifest's `original_files`); a target goes to
 `<out>/drafts-target/app.py` next to `k.py`, which the faulty targets import.

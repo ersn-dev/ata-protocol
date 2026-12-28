@@ -77,14 +77,10 @@ impl Session {
     }
 }
 
-/// A tool written for one migration: a manifest, an encoded pool and the example Python
+/// A tool written for one migration: a manifest, an encoded pool and the bundled test Python
 /// function driver. Its build step "compiles" `draft.py` into the artifact the driver runs.
 fn ad_hoc_tool(directory: &Path) {
-    let driver = repository().join("drivers/python-function");
-    fs::create_dir_all(directory.join("codecs")).unwrap();
-    for file in ["driver.py", "codecs/default.py"] {
-        fs::copy(driver.join(file), directory.join(file)).unwrap();
-    }
+    ata_testkit::install_python_driver(directory);
     let pool: String = [1, 2, -1]
         .iter()
         .map(|n| {
@@ -167,7 +163,7 @@ fn ad_hoc_tool_with_default_operations_and_a_build_step_gates() {
 
 #[test]
 fn repository_tool_without_operation_scripts_gates() {
-    let calendar = repository().join("tools/calendar");
+    let calendar = repository().join("examples/calendar");
     for script in ["discover.py", "prepare.py"] {
         assert!(!calendar.join(script).exists(), "{script}");
     }
@@ -178,7 +174,7 @@ fn repository_tool_without_operation_scripts_gates() {
         project.path().join("src/workdays.py"),
     )
     .unwrap();
-    let session = Session::new(project, repository().join("tools"));
+    let session = Session::new(project, repository().join("examples"));
     let started = session.start("calendar");
     assert_eq!(started["units"][0]["unit"], "calendar");
     assert_eq!(started["units"][0]["source"], "python");
