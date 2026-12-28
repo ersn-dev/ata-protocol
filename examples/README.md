@@ -6,7 +6,7 @@
 | --- | --- |
 | [`cli-quickstart/`](cli-quickstart/) | Zero-manifest CLI workflow: `ata start --old ... --new ... --build ...`, `ata diff`, `ata --final` |
 | [`manifest-checker/`](manifest-checker/) | Hand-written `ata-tool.json` using default `discover`/`prepare`, `ata driver command`, and a custom static checker (`checker-request:0`) |
-| [`http-service/`](http-service/) | Stateful multi-step HTTP service with contracts via `ata driver http-sequence` (experimental until [#127](https://github.com/ersn-dev/ata-protocol/issues/127) and [#161](https://github.com/ersn-dev/ata-protocol/issues/161)) |
+| [`http-service/`](http-service/) | Stateful multi-step HTTP service with contracts via `ata driver http-sequence` (experimental until [#127](https://github.com/ersn-dev/ata-protocol/issues/127)) |
 
 > [!TIP]
 > For daily command-line migrations, you do not need to write a manifest: `ata start --old ... --new ...` generates one for you.
@@ -128,7 +128,7 @@ A driver runs scenarios on one side and reports observations, over JSON-RPC 2.0 
 | Driver | Runs | Observations | Execution |
 | --- | --- | --- | --- |
 | `["ata", "driver", "command"]` | A program per step, any language | `stdout`, `stderr`, `exit_code`, `files`, `changed_files` | `batch` or `sequence` |
-| `["ata", "driver", "http-sequence"]` | Stateful HTTP services | `result` (status, headers, body) | `sequence` |
+| `["ata", "driver", "http-sequence"]` | Stateful HTTP services | `result` (status, headers, body); with `run_files` also `files`, `changed_files` | `sequence` |
 
 Both built-in drivers are part of `ata`: the manifest binds no driver file, and evidence binds the `ata` executable. `ata driver command --help` and `ata driver http-sequence --help` describe them.
 
@@ -180,6 +180,32 @@ It runs the program directly, without a shell, once per step, and implements the
 | `timeout_seconds` | Per-step limit, 10 by default. Exceeding it fails the scenario |
 
 A step is `{"action": "run", "input": {"$map": [["args", […]], ["stdin", {"$bytes": "…"}], ["env", {"$map": [["NAME", "value"]]}]]}}`; `stdin` and `env` are optional. The steps of a scenario share a working directory holding what `run_files` names (empty otherwise); the driver puts everything back before the next scenario. With `run_files`, the run directory's absolute path is replaced by `/run-directory` in `stdout`, `stderr`, `files` and `changed_files`. `inputs` may bind `shared_files` and, on the source side only, `original_files`.
+
+### The `http-sequence` driver
+
+It starts the service once for each scenario and sends one HTTP/1.1 request per step. The service prints its loopback port as its first line on stdout. [`http-service/`](http-service/) shows a manifest; `ata driver http-sequence --help` lists every slot. To observe files as well ([data-model §2.8](../docs/spec/data-model.md#28-http-service-files)):
+
+```json
+"slots": {
+  "app": {"run_file": "server.py"},
+  "launch": ["python3"],
+  "run_files": {"server.py": {"file": "server-src"}},
+  "output_files": ["db.json"],
+  "observations": ["result", "files", "changed_files"]
+}
+```
+
+| Slot | Meaning |
+| --- | --- |
+| `app` | Required entry file of the service: a relative path, `{"file"}`, `{"artifact"}` or, with `run_files`, `{"run_file": "<path>"}` |
+| `launch` | Optional argument vector placed before `app`, or around it with a `"{app}"` element |
+| `run_files` | As for the `command` driver, and may be `{}`. With it the service runs in the run directory, which is put back between scenarios; without it, in the folder of `app` |
+| `output_files` | Paths in the run directory that `files` reports. Needs `run_files`, like `files` and `changed_files` |
+| `headers` | Lowercase names of the response headers to observe, none by default |
+| `timeout_seconds` | Limit for the port line and for each request, 10 by default |
+| `observations` | `result`, and with `run_files` also `files` and `changed_files` |
+
+The path of the run directory is shown as `/run-directory` in the response body, observed headers and files. A file that holds JSON with an object or array at the top is compared as a value, so a rule can select inside it, such as `done:$.changed_files{"db.json"}{"updated_at"}`; other files are `$bytes`. Each output file, and all changed files together, may hold at most 4 MiB. Files are captured at a point after the response has arrived, while the service still runs: what it writes later is not seen.
 
 ### Custom drivers and binding references
 

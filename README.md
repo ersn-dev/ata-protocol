@@ -276,6 +276,7 @@ Sometimes the new program should behave differently, for example to fix a bug. T
 | --- | --- |
 | `preserve` | Behave like the old program |
 | `may-differ` | A defined difference is allowed |
+| `match-type` | Another value of the same type is allowed. ATA proposes this for values that change on every run, such as random ids |
 | `must-change` | Meet a new expectation instead |
 | `excluded` | Not part of the claim |
 | `new-requirement` | New behavior the old program does not have |
