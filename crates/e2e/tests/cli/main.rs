@@ -7,6 +7,7 @@
 //! - `diff`: `ata diff OLD NEW` without a session.
 //! - `final_check`: `ata --final` reports, end states, cache/`--again`, PTY mode, and crash stderr.
 //! - `default_operations`: default discover/prepare operations run by the binary itself.
+//! - `http_files`: an HTTP service with a JSON state file and random ids, over `http-sequence`.
 //! - `http_sequence_driver`: the shipped `http-sequence` driver over NDJSON.
 //! - `independence`: cheat checks, honest final reports, and hidden arm secrecy.
 //! - `inputs`: adding and removing inputs, changed originals, and unstable results.
@@ -32,6 +33,7 @@ mod decide_card;
 mod default_operations;
 mod diff;
 mod final_check;
+mod http_files;
 mod http_sequence_driver;
 mod independence;
 mod inputs;
