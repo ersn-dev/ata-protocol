@@ -72,8 +72,12 @@ print(json.dumps({"ok": {"claim": "checked all scenarios", "status": "pass"}}))
         self.write_out("target.bin", b"target-binary-v1");
         self.write_out("extra.bin", b"extra-artifact-v1");
 
-        let mut manifest =
-            json::parse(include_bytes!("../../../../../tools/calc/ata-tool.json")).unwrap();
+        let mut manifest = json!({
+            "schema": "urn:ata-protocol:schema:manifest:0",
+            "name": "calc",
+            "version": "0.1.0",
+            "original_files": {"calc": "src/calc.py"}
+        });
         manifest["files"] = json!({
             "stub": "stub.py",
             "prep": "prep.py",

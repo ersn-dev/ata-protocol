@@ -2,24 +2,83 @@
 
 use std::{fs, path::Path};
 
-use ata_types::json::{parse_strict, serde_json::json};
+use ata_types::json::{
+    parse_strict,
+    serde_json::{Value, json},
+};
 
 fn validator() -> jsonschema::Validator {
     let schema = parse_strict(include_str!("../../../../schemas/manifest.schema.json")).unwrap();
     jsonschema::options().build(&schema).unwrap()
 }
 
+fn base_manifest() -> Value {
+    json!({
+        "schema": "urn:ata-protocol:schema:manifest:0",
+        "name": "calc",
+        "version": "0.1.0",
+        "operations": {
+            "discover": {"mode": "own", "command": ["python3", "discover.py"]}
+        },
+        "sources": {
+            "python": {
+                "driver": {
+                    "name": "python-function",
+                    "version": "0.1.0",
+                    "execution": "batch",
+                    "command": ["python3", {"file": "python-function"}],
+                    "files": ["python-function", "default-codec"],
+                    "slots": {
+                        "module": "calc",
+                        "import_root": "src",
+                        "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
+                    },
+                    "env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+                }
+            }
+        },
+        "targets": {
+            "python": {
+                "prepare": {"mode": "own", "command": ["python3", "prepare.py"]},
+                "driver": {
+                    "name": "python-function",
+                    "version": "0.1.0",
+                    "execution": "batch",
+                    "command": ["python3", {"file": "python-function"}],
+                    "files": ["python-function", "default-codec"],
+                    "slots": {
+                        "module": "calc",
+                        "import_root": "calc",
+                        "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
+                    },
+                    "env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+                },
+                "files": {"prepare": "prepare.py"}
+            }
+        },
+        "files": {
+            "discover": "discover.py",
+            "python-function": "vendor/python-function/driver.py",
+            "default-codec": "vendor/python-function/codecs/default.py",
+            "calc-pool": "pools/calc.jsonl",
+            "calc-extra-pool": "pools/calc-extra.jsonl"
+        },
+        "original_files": {"calc": "src/calc.py"},
+        "scenario_pools": {"calc": "calc-pool", "calc-extra": "calc-extra-pool"}
+    })
+}
+
 #[test]
 fn shipped_manifests_satisfy_the_manifest_schema() {
     let validator = validator();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut manifests: Vec<_> = fs::read_dir(root.join("tools"))
+    let mut manifests: Vec<_> = fs::read_dir(root.join("examples"))
         .unwrap()
         .map(|entry| entry.unwrap().path().join("ata-tool.json"))
         .filter(|path| path.is_file())
         .collect();
     manifests.push(root.join("crates/testkit/fixtures/inc/ata-tool.json"));
-    assert!(manifests.len() > 3);
+    assert!(manifests.len() >= 3);
     for path in manifests {
         let manifest = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
         let errors: Vec<_> = validator
@@ -33,13 +92,7 @@ fn shipped_manifests_satisfy_the_manifest_schema() {
 #[test]
 fn manifest_schema_refuses_unknown_members_and_the_draft_identifier() {
     let validator = validator();
-    let calc = parse_strict(
-        &fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let calc = base_manifest();
     for (member, value) in [
         ("schema", json!("urn:ata-protocol:schema:manifest:draft-0")),
         ("unexpected", json!(1)),
@@ -57,13 +110,7 @@ fn manifest_schema_refuses_unknown_members_and_the_draft_identifier() {
 #[test]
 fn manifest_schema_admits_file_references_everywhere_and_artifacts_in_drivers_only() {
     let validator = validator();
-    let calc = parse_strict(
-        &fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let calc = base_manifest();
     let with = |pointer: &str, command| {
         let mut manifest = calc.clone();
         *manifest.pointer_mut(pointer).unwrap() = command;
@@ -90,13 +137,7 @@ fn manifest_schema_admits_file_references_everywhere_and_artifacts_in_drivers_on
 #[test]
 fn manifest_schema_validates_target_source_combination_compare() {
     let validator = validator();
-    let calc = parse_strict(
-        &fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let calc = base_manifest();
     let with_combination = |combination| {
         let mut manifest = calc.clone();
         manifest["targets"]["python"]["sources"] = json!({"python": combination});
@@ -122,13 +163,7 @@ fn manifest_schema_validates_target_source_combination_compare() {
 #[test]
 fn manifest_schema_takes_extensions_where_the_reader_does() {
     let validator = validator();
-    let calc = parse_strict(
-        &fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let calc = base_manifest();
     let with = |pointer: &str, member: &str, value| {
         let mut manifest = calc.clone();
         manifest.pointer_mut(pointer).unwrap()[member] = value;
@@ -152,13 +187,7 @@ fn manifest_schema_takes_extensions_where_the_reader_does() {
 #[test]
 fn manifest_schema_takes_a_note_of_at_most_1000_characters() {
     let validator = validator();
-    let calc = parse_strict(
-        &fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let calc = base_manifest();
     let with = |note| {
         let mut manifest = calc.clone();
         manifest["note"] = note;
@@ -172,13 +201,7 @@ fn manifest_schema_takes_a_note_of_at_most_1000_characters() {
 #[test]
 fn manifest_schema_checks_required_commands_rules_as_the_host_does() {
     let validator = validator();
-    let calc = parse_strict(
-        &fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let calc = base_manifest();
     let with = |entry| {
         let mut manifest = calc.clone();
         manifest["sources"]["python"]["required_commands"] = json!({ "python": entry });
@@ -219,13 +242,7 @@ fn manifest_schema_checks_required_commands_rules_as_the_host_does() {
 #[test]
 fn manifest_schema_checks_driver_env_names_and_values() {
     let validator = validator();
-    let calc = parse_strict(
-        &fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let calc = base_manifest();
     let with = |env| {
         ["/sources/python/driver", "/targets/python/driver"]
             .into_iter()
@@ -263,13 +280,7 @@ fn manifest_schema_checks_driver_env_names_and_values() {
 #[test]
 fn manifest_schema_checks_project_files_and_who_may_receive_them() {
     let validator = validator();
-    let calc = parse_strict(
-        &fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/calc/ata-tool.json"),
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    let calc = base_manifest();
     let with = |pointer: &str, member: &str, value| {
         let mut manifest = calc.clone();
         manifest.pointer_mut(pointer).unwrap()[member] = value;

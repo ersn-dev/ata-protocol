@@ -1080,9 +1080,8 @@ pub(crate) mod tests {
 
     #[test]
     fn omitted_observations_do_not_grant_capabilities_advertised_by_the_driver() {
-        use std::{fs, path::Path};
+        use std::fs;
 
-        let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers/python-function");
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let path = root.join(MANIFEST_FILE);
@@ -1092,10 +1091,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let mut manifest = json::parse(ata_testkit::INC_MANIFEST_JSON.as_bytes()).unwrap();
-        fs::create_dir(root.join("codecs")).unwrap();
-        for file in ["driver.py", "codecs/default.py"] {
-            fs::copy(driver.join(file), root.join(file)).unwrap();
-        }
+        ata_testkit::install_python_driver(root);
         let scenario = Scenario::from_body(json!({
             "steps": [{"action": "call", "input": {"$map": [["fn", "inc"], ["args", [1]]]}}],
             "points": {"after-call": {"after_step": 0, "components": ["stdout"]}},
@@ -1170,10 +1166,70 @@ pub(crate) mod tests {
 
     #[test]
     fn driver_bindings_resolve_only_the_driver_files() {
-        let prototype = include_str!("../../../tools/textkit-pyo3/ata-tool.json");
+        let prototype = json!({
+            "schema": "urn:ata-protocol:schema:manifest:0",
+            "name": "textkit-pyo3",
+            "version": "0.1.0",
+            "operations": {
+                "discover": {"mode": "own", "command": ["python3", "discover.py"]}
+            },
+            "sources": {
+                "python": {
+                    "driver": {
+                        "name": "python-function",
+                        "version": "0.1.0",
+                        "execution": "batch",
+                        "command": ["python3", {"file": "python-function"}],
+                        "files": ["python-function", "default-codec", "rust-anything-codec"],
+                        "slots": {
+                            "module": "textkit.words",
+                            "import_root": "src",
+                            "value_codec": "rust-anything-codec",
+                            "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
+                        },
+                        "env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+                    },
+                    "required_commands": {
+                        "python": {"check": ["python3", "--version"], "version": ">=3.11"}
+                    }
+                }
+            },
+            "targets": {
+                "rust-pyo3": {
+                    "prepare": {"mode": "own", "command": ["python3", "prepare.py"]},
+                    "driver": {
+                        "name": "python-function",
+                        "version": "0.1.0",
+                        "execution": "batch",
+                        "command": ["python3", {"file": "python-function"}],
+                        "files": ["python-function", "default-codec", "rust-anything-codec"],
+                        "slots": {
+                            "module": "textkit_rs",
+                            "import_root": "python",
+                            "value_codec": "rust-anything-codec",
+                            "observations": ["result", "args_after", "stdout", "x-kwargs-after"]
+                        },
+                        "env": {"PYTHONHASHSEED": "0", "PYTHONDONTWRITEBYTECODE": "1"}
+                    },
+                    "files": {"prepare": "prepare.py"},
+                    "required_commands": {
+                        "python": {"check": ["python3", "--version"], "version": ">=3.11"}
+                    }
+                }
+            },
+            "files": {
+                "discover": "discover.py",
+                "python-function": "vendor/python-function/driver.py",
+                "default-codec": "vendor/python-function/codecs/default.py",
+                "rust-anything-codec": "vendor/python-function/codecs/rust_anything.py",
+                "textkit-pool": "pools/textkit.jsonl"
+            },
+            "original_files": {"textkit-words": "src/textkit/words.py"},
+            "scenario_pools": {"textkit": "textkit-pool"}
+        });
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join(MANIFEST_FILE);
-        std::fs::write(&path, prototype).unwrap();
+        std::fs::write(&path, prototype.to_string()).unwrap();
         let tool = Tool::load(path.clone(), "textkit-pyo3".into(), None).unwrap();
         let driver = tool.0.source_driver("python").unwrap();
         assert_eq!(driver.slots["value_codec"], "rust-anything-codec");
@@ -1192,7 +1248,7 @@ pub(crate) mod tests {
         assert_eq!(driver.bindings["lock_files"], json!({}));
         assert_eq!(driver.bindings["artifacts"], json!({}));
 
-        let mut manifest = json::parse(prototype.as_bytes()).unwrap();
+        let mut manifest = prototype;
         manifest["targets"]["rust-pyo3"]["driver"]["slots"]["value_codec"] = json!("textkit-pool");
         std::fs::write(&path, manifest.to_string()).unwrap();
         let Err(error) = Tool::load(path, "textkit-pyo3".into(), None) else {
