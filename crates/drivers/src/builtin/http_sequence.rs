@@ -2,15 +2,17 @@
 //! stdin/stdout.
 //!
 //! Each scenario runs against a fresh app process started lazily at step 0 and stopped after the
-//! last step, on a scenario failure, or on `shutdown`, so no state survives between scenarios.
+//! last step, on a scenario failure, or on `shutdown`. With `run_files`, the app runs in a
+//! directory of copies that are put back once it is stopped, and `files` and `changed_files` show
+//! what it did there. So no state survives between scenarios.
 //!
 //! Sections, in order:
 //! - the JSON-RPC session (`initialize`, `begin`, `step`, `shutdown`) and the per-scenario state.
-//! - the `initialize` bindings and slots.
+//! - the `initialize` slots.
 //! - `request` step decoding, JSON body encoding and placeholder substitution.
 //! - the per-scenario app process and its readiness.
 //! - the HTTP/1.1 client against the app.
-//! - response body decoding, binding lookups and ADR-015 conversion.
+//! - decoding of response bodies and JSON files, binding lookups and ADR-015 conversion.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,11 +28,18 @@ use std::{
 
 use ata_host::ProcessTree;
 use ata_types::{
-    json::serde_json::{Map, Value as Json, json},
+    json::{
+        MAX_DEPTH,
+        serde_json::{Map, Value as Json, json},
+    },
     scenario::{SCHEMA, is_name},
     value::{Data, Value},
 };
 
+use super::{
+    bindings::{Bindings, binding_reference, read_output_files, read_run_files, run_file},
+    run_directory::{RunCopy, RunDirectory, bytes, map},
+};
 use crate::rpc::{
     self, Handler, INFRASTRUCTURE, MAX_SAFE_INT, METHOD_NOT_FOUND, Rpc, SESSION_STATE,
     check_members, is_digest, read_points,
@@ -39,10 +48,13 @@ use crate::rpc::{
 const PROTOCOL: &str = "ata-driver-sequence/0";
 const NAME: &str = "http-sequence";
 const VERSION: &str = "0.1.0";
-const COMPONENTS: [&str; 1] = ["result"];
-const SLOTS: [&str; 5] = [
+/// What can be observed. All but the first need a run directory.
+const COMPONENTS: [&str; 3] = ["result", "files", "changed_files"];
+const SLOTS: [&str; 7] = [
     "app",
     "launch",
+    "run_files",
+    "output_files",
     "headers",
     "timeout_seconds",
     "observations",
@@ -67,6 +79,8 @@ impl ScenarioFailure {
 #[derive(Default)]
 struct Driver {
     config: Option<Config>,
+    /// The copies of `run_files`, once a scenario needed them.
+    copy: Option<RunCopy>,
     active: Option<Active>,
     finished: bool,
 }
@@ -80,15 +94,31 @@ impl Drop for Driver {
 #[derive(Debug)]
 struct Config {
     argv: Vec<OsString>,
+    /// Whether the app itself is the program, and not an argument of one.
+    starts_app: bool,
+    /// Where the app runs without `run_files`.
     cwd: PathBuf,
+    /// The file or folder that is copied to each path in the run directory. `None` when there is
+    /// no such directory.
+    run_files: Option<BTreeMap<PathBuf, PathBuf>>,
+    ignored_names: Vec<String>,
+    output_files: Vec<(String, PathBuf)>,
     headers: Vec<String>,
     timeout: Duration,
+}
+
+impl Config {
+    fn components(&self) -> &'static [&'static str] {
+        components(self.run_files.is_some())
+    }
 }
 
 struct Active {
     scenario_id: String,
     step_count: u64,
     next: u64,
+    /// The run directory, when the configuration has `run_files`.
+    directory: Option<RunDirectory>,
     app: Option<App>,
     variables: BTreeMap<String, String>,
 }
@@ -163,16 +193,31 @@ impl Driver {
         check_members(slots, &SLOTS, "slot").map_err(Rpc::params)?;
         let bindings = Bindings::read(params.get("bindings")).map_err(Rpc::params)?;
 
-        let app_path = resolve_app(slots.get("app"), root, &bindings)?;
-        let launch = resolve_launch(slots.get("launch"), &app_path, &bindings)?;
+        let run_files = match slots.get("run_files") {
+            None => None,
+            Some(run_files) => Some(read_run_files(run_files, &bindings).map_err(Rpc::params)?),
+        };
+        let output_files = match slots.get("output_files") {
+            None => Vec::new(),
+            Some(_) if run_files.is_none() => {
+                return Err(Rpc::params("slot output_files needs the slot run_files"));
+            }
+            Some(files) => read_output_files(files).map_err(Rpc::params)?,
+        };
+        let app_path = resolve_app(slots.get("app"), root, &bindings, run_files.as_ref())?;
+        let (argv, starts_app) = resolve_launch(slots.get("launch"), &app_path, &bindings)?;
         let headers = read_headers_slot(slots.get("headers")).map_err(Rpc::params)?;
         let timeout = read_timeout_slot(slots.get("timeout_seconds")).map_err(Rpc::params)?;
-        read_observations_slot(slots.get("observations")).map_err(Rpc::params)?;
+        read_observations_slot(slots.get("observations"), run_files.is_some())
+            .map_err(Rpc::params)?;
 
-        let cwd = app_path.parent().unwrap_or(root).to_path_buf();
-        self.config = Some(Config {
-            argv: launch,
-            cwd,
+        let config = self.config.insert(Config {
+            argv,
+            starts_app,
+            cwd: app_path.parent().unwrap_or(root).to_path_buf(),
+            run_files,
+            ignored_names: bindings.ignored_names,
+            output_files,
             headers,
             timeout,
         });
@@ -181,7 +226,7 @@ impl Driver {
             "name": NAME,
             "version": VERSION,
             "execution": "sequence",
-            "observations": COMPONENTS,
+            "observations": config.components(),
         }))
     }
 
@@ -204,10 +249,25 @@ impl Driver {
             .get("step_count")
             .and_then(as_positive_safe_u64)
             .ok_or_else(|| Rpc::params("step_count must be a positive integer"))?;
+        let config = self.config.as_ref().expect("initialized");
+        let directory = match &config.run_files {
+            None => None,
+            Some(run_files) => {
+                let next =
+                    RunCopy::next_directory(&mut self.copy, run_files, &config.ignored_names);
+                Some(next.map_err(|err| {
+                    Rpc::new(
+                        INFRASTRUCTURE,
+                        format!("cannot create a run directory: {err}"),
+                    )
+                })?)
+            }
+        };
         self.active = Some(Active {
             scenario_id: scenario_id.to_owned(),
             step_count,
             next: 0,
+            directory,
             app: None,
             variables: BTreeMap::new(),
         });
@@ -249,16 +309,20 @@ impl Driver {
         let scenario_id = active.scenario_id.clone();
 
         let outcome = self.run_step(step).and_then(|response| {
+            // Each component is captured once, and only when a point declares it.
+            let mut captured = BTreeMap::from([("result", response)]);
             let mut records = Vec::with_capacity(points.len());
             for (point, components) in &points {
                 let mut observation = Map::new();
                 for name in components {
-                    if !COMPONENTS.contains(&name.as_str()) {
-                        return Err(ScenarioFailure::new(format!(
-                            "point {point:?}: unsupported component {name:?}"
-                        )));
+                    let name = name.as_str();
+                    if !captured.contains_key(name) {
+                        let value = self.capture(name).map_err(|ScenarioFailure(reason)| {
+                            ScenarioFailure(format!("point {point:?}: {reason}"))
+                        })?;
+                        captured.insert(name, value);
                     }
-                    observation.insert(name.clone(), response.clone());
+                    observation.insert(name.to_owned(), captured[name].clone());
                 }
                 records.push(json!({
                     "schema": SCHEMA,
@@ -306,6 +370,23 @@ impl Driver {
         }
     }
 
+    /// What the app has done to its files, while it still runs.
+    fn capture(&self, component: &str) -> Result<Json, ScenarioFailure> {
+        let config = self.config.as_ref().expect("initialized");
+        let active = self.active.as_ref().expect("active scenario");
+        let seen = match (component, &active.directory) {
+            ("files", Some(directory)) => {
+                directory.files(&config.output_files, |raw| file_value(raw, directory))
+            }
+            ("changed_files", Some(directory)) => {
+                let (copy, ignored_names) = (self.copy.as_ref(), &config.ignored_names);
+                directory.changed_files(copy, ignored_names, |raw| file_value(raw, directory))
+            }
+            _ => Err(format!("unsupported component {component:?}")),
+        };
+        seen.map_err(ScenarioFailure)
+    }
+
     fn run_step(&mut self, step: &Json) -> Result<Json, ScenarioFailure> {
         let step = step
             .as_object()
@@ -327,9 +408,17 @@ impl Driver {
         let config = self.config.as_ref().expect("initialized");
         let active = self.active.as_mut().expect("active scenario");
         let path = substitute_placeholders(&req.path, &active.variables)?;
+        let directory = active.directory.as_ref();
 
         if active.app.is_none() {
-            active.app = Some(App::start(&config.argv, &config.cwd, config.timeout)?);
+            let cwd = directory.map_or(&config.cwd, |directory| &directory.path);
+            let mut argv = config.argv.clone();
+            if config.starts_app {
+                // Systems differ in where they look for a relative one. An absolute path stays
+                // what it is.
+                argv[0] = cwd.join(&argv[0]).into_os_string();
+            }
+            active.app = Some(App::start(&argv, cwd, config.timeout)?);
         }
         let app = active.app.as_ref().expect("started app");
 
@@ -356,32 +445,37 @@ impl Driver {
                 .map(|(_, v)| v.as_str())
                 .collect();
             if !values.is_empty() {
-                selected.push(json!([name, values.join(", ")]));
+                let mut value = values.join(", ");
+                if let Some(directory) = directory {
+                    value = directory.outward_text(value);
+                }
+                selected.push(json!([name, value]));
             }
         }
 
-        let decoded = decode_body(&response.headers, &response.body);
+        let shown = decode_body(&response.headers, &response.body, directory);
+        // The app gets a bound value back, and only knows the real path of the run directory.
+        let real = if directory.is_some() && !req.bind.is_empty() {
+            decode_body(&response.headers, &response.body, None)
+        } else {
+            None
+        };
+        let bindable = real.as_ref().or(shown.as_ref());
         for (var_name, location) in &req.bind {
-            let found = decoded.as_ref().and_then(|body| body.lookup(location));
-            let bound = match found {
-                Some(BodyValue::String(s)) => s.clone(),
-                Some(BodyValue::Int(s)) => s.clone(),
-                _ => {
-                    return Err(ScenarioFailure::new(format!(
+            let bound = bindable
+                .and_then(|body| lookup(body, location))
+                .ok_or_else(|| {
+                    ScenarioFailure::new(format!(
                         "bind {var_name:?}: no string or integer at {location:?} in the response body"
-                    )));
-                }
-            };
+                    ))
+                })?;
             active.variables.insert(var_name.clone(), bound);
         }
 
-        let body_value = match decoded {
-            Some(body) => body.to_adr015_json(),
-            None => Value {
-                data: Data::Bytes(response.body),
-                native: None,
-            }
-            .to_json(),
+        let body_value = match (shown, directory) {
+            (Some(body), _) => body,
+            (None, Some(directory)) => bytes(directory.outward(response.body)),
+            (None, None) => bytes(response.body),
         };
 
         Ok(json!({
@@ -442,98 +536,28 @@ fn as_positive_safe_u64(value: &Json) -> Option<u64> {
 const DEFAULT_TIMEOUT_SECS: f64 = 10.0;
 const MAX_TIMEOUT_SECS: f64 = 600.0;
 
-struct Bindings {
-    files: BTreeMap<String, PathBuf>,
-    artifacts: BTreeMap<String, PathBuf>,
+/// The path that a `{"file": …}` or `{"artifact": …}` names. `shape` is the error for anything else.
+fn resolve_ref(element: &Json, bindings: &Bindings, shape: &str) -> Result<PathBuf, Rpc> {
+    let (kind, key, paths) = match binding_reference(element) {
+        Some(("file", key)) => ("file", key, &bindings.files),
+        Some(("artifact", key)) => ("artifact", key, &bindings.artifacts),
+        _ => return Err(Rpc::params(shape)),
+    };
+    let path = paths.get(key).cloned();
+    path.ok_or_else(|| Rpc::params(format!("unknown {kind} binding {key:?}")))
 }
 
-impl Bindings {
-    fn read(bindings: Option<&Json>) -> Result<Self, String> {
-        let bindings = bindings
-            .and_then(Json::as_object)
-            .ok_or("bindings must be an object")?;
-        const REQUIRED: [&str; 3] = ["files", "lock_files", "artifacts"];
-        const OPTIONAL: [&str; 3] = ["original_files", "shared_files", "ignored_names"];
-        let known =
-            |key: &String| REQUIRED.contains(&key.as_str()) || OPTIONAL.contains(&key.as_str());
-        if !REQUIRED.iter().all(|key| bindings.contains_key(*key)) || !bindings.keys().all(known) {
-            return Err(
-                "bindings must be {files, lock_files, artifacts}, with original_files, shared_files and ignored_names where declared"
-                    .into(),
-            );
-        }
-        let read_map = |section: &str| -> Result<BTreeMap<String, PathBuf>, String> {
-            let Some(entries) = bindings.get(section) else {
-                return Ok(BTreeMap::new());
-            };
-            let entries = entries
-                .as_object()
-                .ok_or_else(|| format!("bindings.{section} must be an object"))?;
-            let mut out = BTreeMap::new();
-            for (key, value) in entries {
-                if !is_name(key) {
-                    return Err(format!(
-                        "bindings.{section} key {key:?} is not a valid binding name"
-                    ));
-                }
-                let path = value
-                    .as_str()
-                    .filter(|path| !path.is_empty() && !path.contains('\0'))
-                    .ok_or_else(|| {
-                        format!("bindings.{section}.{key} must be a nonempty UTF-8 path string")
-                    })?;
-                if !Path::new(path).is_absolute() {
-                    return Err(format!("bindings.{section}.{key} must be an absolute path"));
-                }
-                out.insert(key.clone(), PathBuf::from(path));
-            }
-            Ok(out)
-        };
-        if let Some(names) = bindings.get("ignored_names") {
-            let valid = names
-                .as_array()
-                .is_some_and(|items| items.iter().all(Json::is_string));
-            if !valid {
-                return Err("bindings.ignored_names must hold strings".into());
-            }
-        }
-        let files = read_map("files")?;
-        read_map("lock_files")?;
-        let artifacts = read_map("artifacts")?;
-        read_map("original_files")?;
-        read_map("shared_files")?;
-        Ok(Self { files, artifacts })
-    }
-
-    fn resolve_ref(&self, element: &Json, what: &str) -> Result<PathBuf, String> {
-        let shape = || format!("{what} reference must be {{\"file\": …}} or {{\"artifact\": …}}");
-        let object = element
-            .as_object()
-            .filter(|object| object.len() == 1)
-            .ok_or_else(shape)?;
-        let (kind, value) = object.iter().next().ok_or_else(shape)?;
-        let key = value
-            .as_str()
-            .filter(|key| !key.is_empty())
-            .ok_or_else(shape)?;
-        match kind.as_str() {
-            "file" => self
-                .files
-                .get(key)
-                .cloned()
-                .ok_or_else(|| format!("unknown file binding {key:?}")),
-            "artifact" => self
-                .artifacts
-                .get(key)
-                .cloned()
-                .ok_or_else(|| format!("unknown artifact binding {key:?}")),
-            _ => Err(shape()),
-        }
-    }
-}
-
-fn resolve_app(app: Option<&Json>, root: &Path, bindings: &Bindings) -> Result<PathBuf, Rpc> {
+/// The entry file: an absolute path, or for a `run_file` its path in the run directory.
+fn resolve_app(
+    app: Option<&Json>,
+    root: &Path,
+    bindings: &Bindings,
+    run_files: Option<&BTreeMap<PathBuf, PathBuf>>,
+) -> Result<PathBuf, Rpc> {
     let app = app.ok_or_else(|| Rpc::params("slot app must be a path relative to root"))?;
+    if let Some(("run_file", path)) = binding_reference(app) {
+        return run_file("app", path, run_files, &bindings.ignored_names).map_err(Rpc::params);
+    }
     match app {
         Json::String(rel) => {
             if rel.is_empty() || rel.contains('\0') || Path::new(rel).is_absolute() {
@@ -549,7 +573,11 @@ fn resolve_app(app: Option<&Json>, root: &Path, bindings: &Bindings) -> Result<P
             Ok(app_path)
         }
         Json::Object(_) => {
-            let app_path = bindings.resolve_ref(app, "slot app").map_err(Rpc::params)?;
+            let app_path = resolve_ref(
+                app,
+                bindings,
+                "slot app reference must be {\"file\": …}, {\"artifact\": …} or {\"run_file\": …}",
+            )?;
             if !app_path.is_file() {
                 return Err(Rpc::new(
                     INFRASTRUCTURE,
@@ -562,13 +590,14 @@ fn resolve_app(app: Option<&Json>, root: &Path, bindings: &Bindings) -> Result<P
     }
 }
 
+/// The argument vector that starts the app, and whether the app is the first element.
 fn resolve_launch(
     launch: Option<&Json>,
     app_path: &Path,
     bindings: &Bindings,
-) -> Result<Vec<OsString>, Rpc> {
+) -> Result<(Vec<OsString>, bool), Rpc> {
     let Some(launch) = launch else {
-        return Ok(vec![app_path.as_os_str().to_owned()]);
+        return Ok((vec![app_path.as_os_str().to_owned()], true));
     };
     let items = launch
         .as_array()
@@ -586,9 +615,11 @@ fn resolve_launch(
                 }
             }
             Json::Object(_) => {
-                let path = bindings
-                    .resolve_ref(item, "slot launch")
-                    .map_err(Rpc::params)?;
+                let path = resolve_ref(
+                    item,
+                    bindings,
+                    "slot launch reference must be {\"file\": …} or {\"artifact\": …}",
+                )?;
                 if !path.is_file() {
                     return Err(Rpc::params(format!(
                         "slot launch binding {} is not a file",
@@ -607,7 +638,8 @@ fn resolve_launch(
     if !has_placeholder {
         argv.push(app_path.as_os_str().to_owned());
     }
-    Ok(argv)
+    let starts_app = items.first().is_none_or(|first| first == "{app}");
+    Ok((argv, starts_app))
 }
 
 fn normalize_path(path: &Path) -> PathBuf {
@@ -656,7 +688,16 @@ fn read_timeout_slot(timeout: Option<&Json>) -> Result<Duration, String> {
     Ok(Duration::from_secs_f64(seconds))
 }
 
-fn read_observations_slot(observations: Option<&Json>) -> Result<(), String> {
+/// The components that can be observed with or without a run directory.
+fn components(has_directory: bool) -> &'static [&'static str] {
+    if has_directory {
+        &COMPONENTS
+    } else {
+        &COMPONENTS[..1]
+    }
+}
+
+fn read_observations_slot(observations: Option<&Json>, has_directory: bool) -> Result<(), String> {
     let Some(observations) = observations else {
         return Ok(());
     };
@@ -672,6 +713,8 @@ fn read_observations_slot(observations: Option<&Json>) -> Result<(), String> {
             .ok_or("slot observations must be an array of distinct names")?;
         if !COMPONENTS.contains(&name) {
             unsupported.push(format!("{name:?}"));
+        } else if !components(has_directory).contains(&name) {
+            return Err(format!("observation {name:?} needs the slot run_files"));
         }
     }
     if !unsupported.is_empty() {
@@ -1349,73 +1392,54 @@ fn read_chunked_body(
 
 const MAX_JSON_DEPTH: usize = 1024;
 
-#[derive(Debug)]
-enum BodyValue {
-    Null,
-    Bool(bool),
-    Int(String),
-    Float(f64),
-    String(String),
-    Array(Vec<BodyValue>),
-    Object(Vec<(String, BodyValue)>),
-}
-
-impl BodyValue {
-    fn lookup(&self, path: &[BindSegment]) -> Option<&BodyValue> {
-        let mut current = self;
-        for segment in path {
-            match (segment, current) {
-                (BindSegment::Key(key), BodyValue::Object(pairs)) => {
-                    current = pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v)?;
-                }
-                (BindSegment::Index(idx), BodyValue::Array(items)) => {
-                    let idx = usize::try_from(*idx).ok()?;
-                    current = items.get(idx)?;
-                }
-                _ => return None,
+/// A string or integer in an ADR-015 value, whose maps have string keys.
+fn lookup(value: &Json, path: &[BindSegment]) -> Option<String> {
+    let mut current = value;
+    for segment in path {
+        current = match segment {
+            BindSegment::Key(key) => {
+                let mut pairs = current.get("$map")?.as_array()?.iter();
+                &pairs.find(|pair| pair[0] == key.as_str())?[1]
             }
-        }
-        Some(current)
+            BindSegment::Index(idx) => current.as_array()?.get(usize::try_from(*idx).ok()?)?,
+        };
     }
-
-    fn to_adr015_json(&self) -> Json {
-        match self {
-            BodyValue::Null => Json::Null,
-            BodyValue::Bool(b) => Json::Bool(*b),
-            BodyValue::Int(s) => {
-                if let Ok(n) = s.parse::<i64>()
-                    && (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&n)
-                {
-                    json!(n)
-                } else {
-                    json!({"$int": s})
-                }
-            }
-            BodyValue::Float(x) => {
-                if x.is_infinite() {
-                    json!({"$float": if x.is_sign_positive() { "inf" } else { "-inf" }})
-                } else if *x == 0.0 && x.is_sign_negative() {
-                    json!({"$float": "-0"})
-                } else {
-                    json!({"$float": x})
-                }
-            }
-            BodyValue::String(s) => Json::String(s.clone()),
-            BodyValue::Array(items) => {
-                Json::Array(items.iter().map(Self::to_adr015_json).collect())
-            }
-            BodyValue::Object(pairs) => {
-                let entries: Vec<Json> = pairs
-                    .iter()
-                    .map(|(k, v)| json!([k, v.to_adr015_json()]))
-                    .collect();
-                json!({"$map": entries})
-            }
-        }
+    match current {
+        Json::String(text) => Some(text.clone()),
+        Json::Number(number) => Some(number.to_string()),
+        _ => Some(current.get("$int")?.as_str()?.to_owned()),
     }
 }
 
-fn decode_body(headers: &[(String, String)], raw: &[u8]) -> Option<BodyValue> {
+/// The content of a file: a JSON object or array as its value, anything else as bytes. Neither has
+/// the path of the run directory.
+fn file_value(raw: Vec<u8>, directory: &RunDirectory) -> Json {
+    // Around the value are the object, list and pair of the component's map. A reader refuses a
+    // whole reply that is nested deeper.
+    const LEVELS: usize = MAX_DEPTH - 3;
+    let text = std::str::from_utf8(&raw).ok();
+    let decoded = text.and_then(|text| parse_body_json(text, LEVELS, Some(directory)).ok());
+    let is_shown = |value: &Json| match value.get("$map").and_then(Json::as_array) {
+        // What `changed_files` has for a link or folder stands for nothing else.
+        Some(pairs) => match &pairs[..] {
+            [pair] => {
+                !(pair[0] == "link" && pair[1].is_string() || *pair == json!(["folder", true]))
+            }
+            _ => true,
+        },
+        None => value.is_array(),
+    };
+    decoded
+        .filter(is_shown)
+        .unwrap_or_else(|| bytes(directory.outward(raw)))
+}
+
+/// The ADR-015 value of a JSON body.
+fn decode_body(
+    headers: &[(String, String)],
+    raw: &[u8],
+    directory: Option<&RunDirectory>,
+) -> Option<Json> {
     let media = headers
         .iter()
         .find(|(k, _)| k == "content-type")
@@ -1431,23 +1455,50 @@ fn decode_body(headers: &[(String, String)], raw: &[u8]) -> Option<BodyValue> {
         return None;
     }
     let text = std::str::from_utf8(raw).ok()?;
-    parse_body_json(text).ok()
+    parse_body_json(text, usize::MAX, directory).ok()
 }
 
 struct JsonParser<'a> {
     bytes: &'a [u8],
     pos: usize,
-    depth: usize,
+    /// The run directory whose path is not shown in strings. Only a decoded string has the path as
+    /// it is: JSON can escape its separators.
+    directory: Option<&'a RunDirectory>,
 }
 
-fn parse_body_json(text: &str) -> Result<BodyValue, ()> {
+/// A list or map whose end was not read yet.
+enum Open {
+    Array(Vec<Json>),
+    Object {
+        pairs: Vec<(String, Json)>,
+        seen: BTreeSet<String>,
+        /// The key of the next value.
+        key: String,
+    },
+}
+
+impl Open {
+    /// How many levels its ADR-015 value has around an item: a map is an object, a list and pairs.
+    fn levels(&self) -> usize {
+        match self {
+            Self::Array(_) => 1,
+            Self::Object { .. } => 3,
+        }
+    }
+}
+
+/// The ADR-015 value of a JSON text, which may be nested at most `levels` deep.
+fn parse_body_json(
+    text: &str,
+    levels: usize,
+    directory: Option<&RunDirectory>,
+) -> Result<Json, ()> {
     let mut parser = JsonParser {
         bytes: text.as_bytes(),
         pos: 0,
-        depth: 0,
+        directory,
     };
-    parser.skip_ws();
-    let val = parser.parse_value()?;
+    let val = parser.parse_value(levels)?;
     parser.skip_ws();
     if parser.pos != parser.bytes.len() {
         return Err(());
@@ -1470,27 +1521,108 @@ impl<'a> JsonParser<'a> {
         self.bytes.get(self.pos).copied()
     }
 
-    fn parse_value(&mut self) -> Result<BodyValue, ()> {
+    /// The next byte that is not space.
+    fn next_token(&mut self) -> Result<u8, ()> {
         self.skip_ws();
-        match self.peek().ok_or(())? {
-            b'n' => {
-                self.expect_bytes(b"null")?;
-                Ok(BodyValue::Null)
+        let byte = self.peek().ok_or(())?;
+        self.pos += 1;
+        Ok(byte)
+    }
+
+    /// Read one value. Without recursion: a file can be nested deeper than the stack allows, and
+    /// a driver that is aborted leaves its app running.
+    fn parse_value(&mut self, max_levels: usize) -> Result<Json, ()> {
+        let mut open: Vec<Open> = Vec::new();
+        let mut levels = 0;
+        loop {
+            self.skip_ws();
+            let mut value = match self.peek().ok_or(())? {
+                b'n' => self.expect_bytes(b"null").map(|()| Json::Null)?,
+                b't' => self.expect_bytes(b"true").map(|()| Json::Bool(true))?,
+                b'f' => self.expect_bytes(b"false").map(|()| Json::Bool(false))?,
+                b'"' => Json::String(self.parse_string()?),
+                start @ (b'[' | b'{') => {
+                    self.pos += 1;
+                    let (mut container, end) = if start == b'[' {
+                        (Open::Array(Vec::new()), b']')
+                    } else {
+                        let (pairs, seen, key) = Default::default();
+                        (Open::Object { pairs, seen, key }, b'}')
+                    };
+                    levels += container.levels();
+                    if open.len() == MAX_JSON_DEPTH || levels > max_levels {
+                        return Err(());
+                    }
+                    self.skip_ws();
+                    if self.peek() != Some(end) {
+                        self.parse_key(&mut container)?;
+                        open.push(container);
+                        continue;
+                    }
+                    self.pos += 1;
+                    levels -= container.levels();
+                    match container {
+                        Open::Array(items) => Json::Array(items),
+                        Open::Object { pairs, .. } => map(pairs),
+                    }
+                }
+                b'-' | b'0'..=b'9' => {
+                    let number = self.parse_number()?;
+                    // One like `{"$float": 1.5}` is a level of its own.
+                    if number.is_object() && levels == max_levels {
+                        return Err(());
+                    }
+                    number
+                }
+                _ => return Err(()),
+            };
+            // The value can be the last one of its container, and that one of the next.
+            loop {
+                let Some(mut container) = open.pop() else {
+                    return Ok(value);
+                };
+                let token = self.next_token()?;
+                let end = match &mut container {
+                    Open::Array(items) => {
+                        items.push(value);
+                        b']'
+                    }
+                    Open::Object { pairs, key, .. } => {
+                        pairs.push((std::mem::take(key), value));
+                        b'}'
+                    }
+                };
+                if token == b',' {
+                    self.parse_key(&mut container)?;
+                    open.push(container);
+                    break;
+                }
+                if token != end {
+                    return Err(());
+                }
+                levels -= container.levels();
+                value = match container {
+                    Open::Array(items) => Json::Array(items),
+                    Open::Object { pairs, .. } => map(pairs),
+                };
             }
-            b't' => {
-                self.expect_bytes(b"true")?;
-                Ok(BodyValue::Bool(true))
-            }
-            b'f' => {
-                self.expect_bytes(b"false")?;
-                Ok(BodyValue::Bool(false))
-            }
-            b'"' => self.parse_string().map(BodyValue::String),
-            b'[' => self.parse_array(),
-            b'{' => self.parse_object(),
-            b'-' | b'0'..=b'9' => self.parse_number(),
-            _ => Err(()),
         }
+    }
+
+    /// Read what is before the next value of a container: in an object, a new key and its colon.
+    fn parse_key(&mut self, container: &mut Open) -> Result<(), ()> {
+        let Open::Object { seen, key, .. } = container else {
+            return Ok(());
+        };
+        self.skip_ws();
+        if self.peek() != Some(b'"') {
+            return Err(());
+        }
+        *key = self.parse_string()?;
+        if !seen.insert(key.clone()) || self.next_token()? != b':' {
+            return Err(());
+        }
+        Ok(())
     }
 
     fn expect_bytes(&mut self, expected: &[u8]) -> Result<(), ()> {
@@ -1502,77 +1634,6 @@ impl<'a> JsonParser<'a> {
         }
     }
 
-    fn parse_array(&mut self) -> Result<BodyValue, ()> {
-        self.depth += 1;
-        if self.depth > MAX_JSON_DEPTH {
-            return Err(());
-        }
-        self.pos += 1; // '['
-        self.skip_ws();
-        let mut items = Vec::new();
-        if self.peek() == Some(b']') {
-            self.pos += 1;
-            self.depth -= 1;
-            return Ok(BodyValue::Array(items));
-        }
-        loop {
-            items.push(self.parse_value()?);
-            self.skip_ws();
-            match self.peek() {
-                Some(b',') => self.pos += 1,
-                Some(b']') => {
-                    self.pos += 1;
-                    self.depth -= 1;
-                    return Ok(BodyValue::Array(items));
-                }
-                _ => return Err(()),
-            }
-        }
-    }
-
-    fn parse_object(&mut self) -> Result<BodyValue, ()> {
-        self.depth += 1;
-        if self.depth > MAX_JSON_DEPTH {
-            return Err(());
-        }
-        self.pos += 1; // '{'
-        self.skip_ws();
-        let mut pairs = Vec::new();
-        let mut seen = BTreeSet::new();
-        if self.peek() == Some(b'}') {
-            self.pos += 1;
-            self.depth -= 1;
-            return Ok(BodyValue::Object(pairs));
-        }
-        loop {
-            self.skip_ws();
-            if self.peek() != Some(b'"') {
-                return Err(());
-            }
-            let key = self.parse_string()?;
-            if !seen.insert(key.clone()) {
-                return Err(());
-            }
-            self.skip_ws();
-            if self.peek() != Some(b':') {
-                return Err(());
-            }
-            self.pos += 1;
-            let val = self.parse_value()?;
-            pairs.push((key, val));
-            self.skip_ws();
-            match self.peek() {
-                Some(b',') => self.pos += 1,
-                Some(b'}') => {
-                    self.pos += 1;
-                    self.depth -= 1;
-                    return Ok(BodyValue::Object(pairs));
-                }
-                _ => return Err(()),
-            }
-        }
-    }
-
     fn parse_string(&mut self) -> Result<String, ()> {
         self.pos += 1; // '"'
         let mut out = String::new();
@@ -1580,7 +1641,10 @@ impl<'a> JsonParser<'a> {
             let b = self.bytes[self.pos];
             if b == b'"' {
                 self.pos += 1;
-                return Ok(out);
+                return Ok(match self.directory {
+                    Some(directory) => directory.outward_text(out),
+                    None => out,
+                });
             }
             if b < 0x20 {
                 return Err(());
@@ -1625,11 +1689,12 @@ impl<'a> JsonParser<'a> {
                     _ => return Err(()),
                 }
             } else {
-                // Safe because `self.bytes` came from a valid UTF-8 `&str`.
-                let rest = std::str::from_utf8(&self.bytes[self.pos..]).map_err(|_| ())?;
-                let ch = rest.chars().next().ok_or(())?;
-                out.push(ch);
-                self.pos += ch.len_utf8();
+                let rest = &self.bytes[self.pos..];
+                let special = |b: &u8| matches!(b, b'"' | b'\\' | 0..0x20);
+                let plain = &rest[..rest.iter().position(special).unwrap_or(rest.len())];
+                // Whole characters: the text is UTF-8 and ends here or goes on with ASCII.
+                out.push_str(std::str::from_utf8(plain).map_err(|_| ())?);
+                self.pos += plain.len();
             }
         }
         Err(())
@@ -1643,7 +1708,7 @@ impl<'a> JsonParser<'a> {
         Ok(val)
     }
 
-    fn parse_number(&mut self) -> Result<BodyValue, ()> {
+    fn parse_number(&mut self) -> Result<Json, ()> {
         let start = self.pos;
         if self.peek() == Some(b'-') {
             self.pos += 1;
@@ -1684,13 +1749,21 @@ impl<'a> JsonParser<'a> {
         }
         let token = std::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| ())?;
         if token == "-0" {
-            return Ok(BodyValue::Float(-0.0));
+            return Ok(json!({"$float": "-0"}));
         }
         if is_float {
             let x: f64 = token.parse().map_err(|_| ())?;
-            Ok(BodyValue::Float(x))
+            Ok(if x.is_infinite() {
+                json!({"$float": if x.is_sign_positive() { "inf" } else { "-inf" }})
+            } else if x == 0.0 && x.is_sign_negative() {
+                json!({"$float": "-0"})
+            } else {
+                json!({"$float": x})
+            })
         } else {
-            Ok(BodyValue::Int(token.to_owned()))
+            let safe = token.parse::<i64>().ok();
+            let safe = safe.filter(|n| (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(n));
+            Ok(safe.map_or_else(|| json!({"$int": token}), |n| json!(n)))
         }
     }
 }

@@ -14,7 +14,6 @@
 
 use std::{
     collections::BTreeMap,
-    fs,
     io::{self, BufRead, Write},
     path::Path,
     process::Command,
@@ -28,8 +27,9 @@ use ata_types::{
 };
 
 use super::{
-    command_config::{Bindings, COMPONENTS, Config, variable},
-    command_folder::{Change, RunCopy, RunDirectory},
+    bindings::Bindings,
+    command_config::{COMPONENTS, Config, variable},
+    run_directory::{MAX_CAPTURE, RunCopy, RunDirectory, bytes},
 };
 use crate::rpc::{
     self, Handler, INFRASTRUCTURE, MAX_SAFE_INT, METHOD_NOT_FOUND, Rpc, SESSION_STATE,
@@ -40,9 +40,6 @@ const NAME: &str = "command";
 const VERSION: &str = "0.1.0";
 const BATCH: &str = "ata-driver-batch/0";
 const SEQUENCE: &str = "ata-driver-sequence/0";
-/// Bound on each captured stream, each declared output file and all changed files together; a
-/// larger capture fails the scenario. Non-normative.
-const MAX_CAPTURE: usize = 4 << 20;
 
 /// Serve one driver session: one request per line in, one reply per line out. Returns whether
 /// the session ended with `shutdown`.
@@ -189,21 +186,13 @@ impl Driver {
 impl Session {
     /// The directory for the next scenario, which holds nothing of an earlier one.
     fn run_directory(&mut self) -> Result<RunDirectory, Rpc> {
-        let mut directory = || {
-            let Some(run_files) = &self.config.run_files else {
-                return RunDirectory::empty();
-            };
-            // Taken out, so that a copy that could not be renewed is not used again.
-            let copy = match self.copy.take() {
-                None => RunCopy::new(run_files, &self.config.ignored_names)?,
-                Some(mut copy) => {
-                    copy.renew()?;
-                    copy
-                }
-            };
-            self.copy.insert(copy).directory()
+        let directory = match &self.config.run_files {
+            None => RunDirectory::empty(),
+            Some(run_files) => {
+                RunCopy::next_directory(&mut self.copy, run_files, &self.config.ignored_names)
+            }
         };
-        directory().map_err(|err| {
+        directory.map_err(|err| {
             Rpc::new(
                 INFRASTRUCTURE,
                 format!("cannot create a run directory: {err}"),
@@ -432,6 +421,7 @@ impl Config {
         captured: &Captured,
         points: &[(String, Vec<String>)],
     ) -> Result<Vec<Json>, Fault> {
+        let content = |content| bytes(directory.outward(content));
         let (mut files, mut changed_files) = (None, None);
         let mut records = Vec::with_capacity(points.len());
         for (point, components) in points {
@@ -443,13 +433,15 @@ impl Config {
                     "exit_code" => json!(captured.exit_code),
                     "files" => {
                         if files.is_none() {
-                            files = Some(self.files(directory)?);
+                            let seen = directory.files(&self.output_files, content);
+                            files = Some(seen.map_err(Fault::Scenario)?);
                         }
                         files.clone().expect("captured files")
                     }
                     "changed_files" => {
                         if changed_files.is_none() {
-                            changed_files = Some(self.changed_files(directory, copy)?);
+                            let seen = directory.changed_files(copy, &self.ignored_names, content);
+                            changed_files = Some(seen.map_err(Fault::Scenario)?);
                         }
                         changed_files.clone().expect("captured changes")
                     }
@@ -467,60 +459,6 @@ impl Config {
             }));
         }
         Ok(records)
-    }
-
-    /// The declared output files present in `directory`, in declaration order.
-    fn files(&self, directory: &RunDirectory) -> Result<Json, Fault> {
-        let mut entries = Vec::new();
-        for (name, path) in &self.output_files {
-            let path = directory.path.join(path);
-            let metadata = match fs::metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-                Err(err) => {
-                    return Err(Fault::Scenario(format!("output file {name:?}: {err}")));
-                }
-            };
-            if !metadata.is_file() {
-                return Err(Fault::Scenario(format!(
-                    "output file {name:?} is not a regular file"
-                )));
-            }
-            if metadata.len() > MAX_CAPTURE as u64 {
-                return Err(Fault::Scenario(format!(
-                    "output file {name:?} exceeds {MAX_CAPTURE} bytes"
-                )));
-            }
-            let content = fs::read(&path)
-                .map_err(|err| Fault::Scenario(format!("output file {name:?}: {err}")))?;
-            entries.push((
-                value(Data::String(name.clone())),
-                value(Data::Bytes(directory.outward(content))),
-            ));
-        }
-        Ok(value(Data::Map(entries)).to_json())
-    }
-
-    /// Everything that the scenario changed in `directory` so far, in order of the paths.
-    fn changed_files(
-        &self,
-        directory: &RunDirectory,
-        copy: Option<&RunCopy>,
-    ) -> Result<Json, Fault> {
-        let changes = directory
-            .changes(copy, &self.ignored_names, MAX_CAPTURE as u64)
-            .map_err(|err| Fault::Scenario(format!("changed files: {err}")))?;
-        let text = |text: &str| value(Data::String(text.to_owned()));
-        let entries = changes.into_iter().map(|(path, change)| {
-            let change = match change {
-                Change::File(content) => Data::Bytes(content),
-                Change::Link(target) => Data::Map(vec![(text("link"), text(&target))]),
-                Change::EmptyFolder => Data::Map(vec![(text("folder"), value(Data::Bool(true)))]),
-                Change::Gone => Data::Null,
-            };
-            (text(&path), value(change))
-        });
-        Ok(value(Data::Map(entries.collect())).to_json())
     }
 }
 
@@ -590,14 +528,6 @@ fn read_step(step: &Json) -> Result<Run, String> {
         return Err("run input requires args".into());
     }
     Ok(run)
-}
-
-fn value(data: Data) -> Value {
-    Value { data, native: None }
-}
-
-fn bytes(content: Vec<u8>) -> Json {
-    value(Data::Bytes(content)).to_json()
 }
 
 #[cfg(test)]

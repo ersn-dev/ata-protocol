@@ -1,5 +1,5 @@
-//! The run directory of the `command` driver: empty, or with copies of `run_files` that are put
-//! back between scenarios, and what a scenario changed in it (data-model §2.7).
+//! The run directory of the shipped drivers: empty, or with copies of `run_files` that are put
+//! back between scenarios, and the files that a scenario leaves in it (data-model §2.7).
 
 use std::{
     collections::BTreeMap,
@@ -16,7 +16,15 @@ use ata_host::{
         put_back_since, remove_all, replace_paths, stamps, stamps_since,
     },
 };
+use ata_types::{
+    json::serde_json::{Map, Value as Json, json},
+    value::{Data, Value},
+};
 use tempfile::TempDir;
+
+/// Bound on each declared output file, on all changed files together, and on each stream that the
+/// `command` driver captures; a larger capture fails the scenario. Non-normative.
+pub(super) const MAX_CAPTURE: usize = 4 << 20;
 
 /// The name of the run directory.
 const NAME: &str = "run-directory";
@@ -26,8 +34,8 @@ const PREFIX: &str = "ata-command-copy-";
 const SHOWN: &[u8] = b"/run-directory";
 
 /// What is at a path of the run directory, where the scenario started with something else.
-pub(super) enum Change {
-    /// A file with this content.
+enum Change {
+    /// A file with this content, as it was written.
     File(Vec<u8>),
     /// A symbolic link with this text.
     Link(String),
@@ -77,10 +85,66 @@ impl RunDirectory {
         replace_paths(bytes, &self.spellings, SHOWN, name_goes_on)
     }
 
-    /// What the scenario changed so far, by path with `/` between its names. `copy` is what the
-    /// directory was made of. What `ignored_names` names does not count, and all changed files
+    /// [`Self::outward`] for text.
+    pub(super) fn outward_text(&self, text: String) -> String {
+        String::from_utf8(self.outward(text.into_bytes())).expect("a whole path was replaced")
+    }
+
+    /// The component `files`: those of `output_files` that are there, in this order. `content` is
+    /// how the bytes of a file are given, without the path of the directory.
+    pub(super) fn files(
+        &self,
+        output_files: &[(String, PathBuf)],
+        content: impl Fn(Vec<u8>) -> Json,
+    ) -> Result<Json, String> {
+        let mut entries = Vec::new();
+        for (name, path) in output_files {
+            let path = self.path.join(path);
+            let failed = |err: io::Error| format!("output file {name:?}: {err}");
+            let metadata = match fs::metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(failed(err)),
+            };
+            if !metadata.is_file() {
+                return Err(format!("output file {name:?} is not a regular file"));
+            }
+            if metadata.len() > MAX_CAPTURE as u64 {
+                return Err(format!("output file {name:?} exceeds {MAX_CAPTURE} bytes"));
+            }
+            let content = content(fs::read(&path).map_err(failed)?);
+            entries.push((name.clone(), content));
+        }
+        Ok(map(entries))
+    }
+
+    /// The component `changed_files`: everything that the scenario changed so far, in order of the
+    /// paths. `copy` is what the directory was made of. What `ignored_names` names does not count.
+    /// `content` is as in [`Self::files`].
+    pub(super) fn changed_files(
+        &self,
+        copy: Option<&RunCopy>,
+        ignored_names: &[String],
+        content: impl Fn(Vec<u8>) -> Json,
+    ) -> Result<Json, String> {
+        let changes = self
+            .changes(copy, ignored_names, MAX_CAPTURE as u64)
+            .map_err(|err| format!("changed files: {err}"))?;
+        let entries = changes.into_iter().map(|(path, change)| {
+            let change = match change {
+                Change::File(bytes) => content(bytes),
+                Change::Link(target) => json!({"$map": [["link", target]]}),
+                Change::EmptyFolder => json!({"$map": [["folder", true]]}),
+                Change::Gone => Json::Null,
+            };
+            (path, change)
+        });
+        Ok(map(entries))
+    }
+
+    /// What the scenario changed so far, by path with `/` between its names. All changed files
     /// together may hold at most `room` bytes. The error says why the changes cannot be told.
-    pub(super) fn changes(
+    fn changes(
         &self,
         copy: Option<&RunCopy>,
         ignored_names: &[String],
@@ -147,7 +211,7 @@ impl RunDirectory {
                         format!("{inner}: the changed files together are too large")
                     })?;
                     let content = fs::read(&there).map_err(|err| failed(&inner, err))?;
-                    Some(Change::File(self.outward(content)))
+                    Some(Change::File(content))
                 }
                 Some(Kind::Link) if was == Some(Kind::Link) && same()? => None,
                 Some(Kind::Link) => {
@@ -155,8 +219,7 @@ impl RunDirectory {
                     let text = text.into_os_string().into_string().map_err(|text| {
                         format!("{}: the link {text:?} is not UTF-8", inner.display())
                     })?;
-                    let text = String::from_utf8(self.outward(text.into_bytes()));
-                    Some(Change::Link(text.expect("a whole path was replaced")))
+                    Some(Change::Link(self.outward_text(text)))
                 }
                 Some(Kind::Other) => {
                     return Err(format!(
@@ -179,6 +242,19 @@ impl RunDirectory {
         }
         Ok(changes)
     }
+}
+
+/// An ADR-015 `$map` with string keys. The `json` macro would copy the values.
+pub(super) fn map(entries: impl IntoIterator<Item = (String, Json)>) -> Json {
+    let entries = entries.into_iter();
+    let entries = entries.map(|(key, value)| Json::Array(vec![Json::String(key), value]));
+    Json::Object(Map::from_iter([("$map".to_owned(), entries.collect())]))
+}
+
+/// `content` as an ADR-015 `$bytes` value.
+pub(super) fn bytes(content: Vec<u8>) -> Json {
+    let data = Data::Bytes(content);
+    Value { data, native: None }.to_json()
 }
 
 /// Whether everything in a folder can be seen, as an error when not.
@@ -224,10 +300,7 @@ pub(super) struct RunCopy {
 impl RunCopy {
     /// Copy `run_files`, a map from paths in the run directory to files and folders. What
     /// `ignored_names` names is not copied.
-    pub(super) fn new(
-        run_files: &BTreeMap<PathBuf, PathBuf>,
-        ignored_names: &[String],
-    ) -> io::Result<Self> {
+    fn new(run_files: &BTreeMap<PathBuf, PathBuf>, ignored_names: &[String]) -> io::Result<Self> {
         let leave_out = |path: &Path| {
             let name = path.file_name();
             name.is_some_and(|name| is_left_out(name, ignored_names))
@@ -261,8 +334,26 @@ impl RunCopy {
         Ok(())
     }
 
+    /// The run directory for the next scenario, which holds nothing of an earlier one. `copy` is
+    /// that of the session, once a scenario needed it. No program of the last scenario may run.
+    pub(super) fn next_directory(
+        copy: &mut Option<Self>,
+        run_files: &BTreeMap<PathBuf, PathBuf>,
+        ignored_names: &[String],
+    ) -> io::Result<RunDirectory> {
+        // Taken out, so that a copy that could not be renewed is not used again.
+        let next = match copy.take() {
+            None => Self::new(run_files, ignored_names)?,
+            Some(mut copy) => {
+                copy.renew()?;
+                copy
+            }
+        };
+        RunDirectory::copied(copy.insert(next).around.join(NAME))
+    }
+
     /// Undo everything that the last scenario did.
-    pub(super) fn renew(&mut self) -> io::Result<()> {
+    fn renew(&mut self) -> io::Result<()> {
         let is_back = stamps_since(&self.around, |_| false, self.started).and_then(|after| {
             let differing = differing(&self.before, &after);
             put_back_since(
@@ -278,11 +369,6 @@ impl RunCopy {
             return Ok(());
         }
         self.fill()
-    }
-
-    /// The run directory for the next scenario.
-    pub(super) fn directory(&self) -> io::Result<RunDirectory> {
-        RunDirectory::copied(self.around.join(NAME))
     }
 }
 
