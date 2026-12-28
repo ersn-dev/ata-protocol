@@ -1,8 +1,19 @@
-# Writing a manifest by hand
+# Examples and writing a manifest
 
-For two command-line programs you do not need this page: `ata start --old ... --new ...` writes the manifest ([README](../README.md)). Write `ata-tool.json` yourself when that does not fit: Python functions, HTTP services, other units, your own build step or checks. One manifest serves one project.
+## Examples
 
-This directory also holds the [fixtures](#fixtures-in-this-repository) that test ATA. Your manifest does not belong here; keep it with your project. The [tool protocol](../docs/spec/tool-protocol.md) is the normative reference. [`calendar`](calendar/) is the smallest complete example: a manifest, scenario pools and a value codec, with no operation scripts.
+| Directory | Shows |
+| --- | --- |
+| [`cli-quickstart/`](cli-quickstart/) | Zero-manifest CLI workflow: `ata start --old ... --new ... --build ...`, `ata diff`, `ata --final` |
+| [`manifest-checker/`](manifest-checker/) | Hand-written `ata-tool.json` using default `discover`/`prepare`, `ata driver command`, and a custom static checker (`checker-request:0`) |
+| [`http-service/`](http-service/) | Stateful multi-step HTTP service with contracts via `ata driver http-sequence` (experimental until [#127](https://github.com/ersn-dev/ata-protocol/issues/127) and [#161](https://github.com/ersn-dev/ata-protocol/issues/161)) |
+
+> [!TIP]
+> For daily command-line migrations, you do not need to write a manifest: `ata start --old ... --new ...` generates one for you.
+> Start with [`cli-quickstart/`](cli-quickstart/) and the [README](../README.md).
+> The rest of this page is the guide for writing `ata-tool.json` by hand.
+
+Write `ata-tool.json` yourself when two commands do not fit: HTTP services, other runtimes, multiple units, or your own build step or checks. One manifest serves one project, and belongs with your project rather than in this directory. The [tool protocol](../docs/spec/tool-protocol.md) is the normative reference.
 
 The manifest and the scripts it names are what measure the new program. Write them before the agent that writes that program starts, and keep them out of its reach.
 
@@ -13,14 +24,14 @@ The manifest and the scripts it names are what measure the new program. Write th
 | `discover` | `ata operation discover`: the units of `scenario_pools` | — | An `own` or `refine` command, e.g. to refuse a target the manifest cannot filter | Bypass the kernel's unit record |
 | `prepare` | `ata operation prepare`: an optional build step, then binds the declared artifacts | — | An `own` or `refine` command: per-unit outputs, code or bridge generation | Execute an unbound file |
 | Inputs | — | Scenario bodies: steps and observation points | Produce them from existing tests or captures | Partition into visible and hidden |
-| Driver | `ata driver command` and `ata driver http-sequence`, and the language driver [`python-function`](../drivers/python-function/) to vendor | One, if none fits | Reuse, vendor or write one | Use a non-protocol execution shape |
-| Codec | The `python-function` default codec | — | Own codec via the `value_codec` slot | Change canonical encoding |
+| Driver | `ata driver command` and `ata driver http-sequence` | One, if none fits | Reuse or write a custom JSON-RPC driver | Use a non-protocol execution shape |
+| Codec | None | — | Own codec inside a custom driver if needed | Change canonical encoding |
 | Comparison | Exact by default (`key_order`, `messages`, `error_native`) | — | Set `targets.<R>.sources.<S>.compare`, or propose a contract | Tolerances or custom relations |
 | Gate policy | Without an approved one: the manifest's `policy` defaults (else `hidden: 0`) and its non-optional checkers | — | Propose one | Approve it |
 | Checkers | None | — | Lint, types, performance | Clear a kernel mismatch |
 | Verdict | `ata --final` | — | — | Mark a unit `verified` any other way |
 
-The minimum is a manifest, inputs, and a driver if the side is not a command-line program, a Python function or an HTTP service.
+The minimum is a manifest, inputs, and a driver if the side is not a command-line program or an HTTP service.
 
 A manifest and its commands cannot approve a contract, mark a unit verified, or override a mismatch.
 
@@ -30,7 +41,7 @@ A manifest and its commands cannot approve a contract, mark a unit verified, or 
 my-migration/
     ata-tool.json        manifest
     pools/my-unit.jsonl  scenarios to record and replay (may start empty)
-    vendor/              shared components, such as a driver
+    checker.py           optional custom checker or operation scripts
 ```
 
 Commands run with the manifest directory as their working directory, without a shell. Write your own in any language; each operation reads one JSON request on stdin and writes one JSON reply on stdout. `ata operation`, `ata driver` and `ata fuzzer` are host commands for manifests; `ata --help` does not list them.
@@ -74,7 +85,7 @@ Commands run with the manifest directory as their working directory, without a s
 }
 ```
 
-Then map runtime errors to shared `x-` error kinds on both sides: implement `error_kind(exc)` in Python's `value_codec` ([Codec ABI](../drivers/python-function/README.md#codec-abi)) and emit the same `kind` in the target driver's `result.error`. ATA still compares `result.error.kind`, so a wrong error category fails without a contract. To ignore `stderr` differences, `ata propose <unit> --ignore-stderr --reason "..."` works with a hand-written manifest too.
+Map runtime errors to shared `x-` error kinds in both sides' drivers (or codecs) and emit the same `kind` in `result.error`. ATA still compares `result.error.kind`, so a wrong error category fails without a contract. To ignore `stderr` differences, `ata propose <unit> --ignore-stderr --reason "..."` works with a hand-written manifest too.
 
 ## Snapshot
 
@@ -104,7 +115,7 @@ The default `prepare` binds the files and folders in `slots.artifacts`, relative
 Write an `own` command (or `refine`, to rewrite the default's reply) to refuse a target or to name different files per unit. The request carries `session` (absolute `root` and `workspace` paths, and `target`) and the entry's `slots`; `prepare` also gets the `unit`.
 
 | Operation | Returns |
-|---|---|
+| --- | --- |
 | `discover` | `{"ok": {"units": [{"id": "calc", "source": "python"}, …]}}` |
 | `prepare` | `{"ok": {"artifacts": {…}, "target_artifact": …}}` |
 
@@ -118,17 +129,18 @@ A driver runs scenarios on one side and reports observations, over JSON-RPC 2.0 
 | --- | --- | --- | --- |
 | `["ata", "driver", "command"]` | A program per step, any language | `stdout`, `stderr`, `exit_code`, `files`, `changed_files` | `batch` or `sequence` |
 | `["ata", "driver", "http-sequence"]` | Stateful HTTP services | `result` (status, headers, body) | `sequence` |
-| [`python-function`](../drivers/python-function/) *(language driver)* | Single-step Python function calls | `result`, `args_after`, `x-kwargs-after`, `stdout` | `batch` |
 
-Built-in drivers are part of `ata`: the manifest binds no driver file, and evidence binds the `ata` executable. `ata driver command --help` and `ata driver http-sequence --help` describe them.
+Both built-in drivers are part of `ata`: the manifest binds no driver file, and evidence binds the `ata` executable. `ata driver command --help` and `ata driver http-sequence --help` describe them.
 
 The host sends one scenario per `execute` call to a long-lived driver process and limits each call (`execute`, `begin`, `step`) to 30 seconds. A timed-out scenario fails on its own and the driver restarts; after three timeouts in a row the rest do not run.
+
+For another runtime, write a custom JSON-RPC driver: it answers `initialize`, then `execute` (batch) or `begin`/`step` (sequence), then `shutdown`. See the [driver protocol](../docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
 
 The final check does not count as evidence for HTTP services yet ([#127](https://github.com/ersn-dev/ata-protocol/issues/127)).
 
 ### The `command` driver
 
-It runs the program directly, without a shell, once per step, and implements the [command observation profile](../docs/spec/data-model.md#27-command-observation-profile). [`command_driver.rs`](../crates/e2e/tests/cli/command_driver.rs) checks such a manifest end to end.
+It runs the program directly, without a shell, once per step, and implements the [command observation profile](../docs/spec/data-model.md#27-command-observation-profile). [`manifest-checker/`](manifest-checker/) shows a full manifest using it with `run_files`, `shared_files`, `output_files`, and a custom checker; [`command_driver.rs`](../crates/e2e/tests/cli/command_driver.rs) checks such a manifest end to end.
 
 ```json
 "files": {"greet-src": "src/greet.py"},
@@ -169,42 +181,19 @@ It runs the program directly, without a shell, once per step, and implements the
 
 A step is `{"action": "run", "input": {"$map": [["args", […]], ["stdin", {"$bytes": "…"}], ["env", {"$map": [["NAME", "value"]]}]]}}`; `stdin` and `env` are optional. The steps of a scenario share a working directory holding what `run_files` names (empty otherwise); the driver puts everything back before the next scenario. With `run_files`, the run directory's absolute path is replaced by `/run-directory` in `stdout`, `stderr`, `files` and `changed_files`. `inputs` may bind `shared_files` and, on the source side only, `original_files`.
 
-### Vendored and own drivers
+### Custom drivers and binding references
 
-Vendor a language driver inside your manifest's directory, bind each of its files, and name the driver file in `command` by its key:
+Place a custom driver inside your manifest's directory, bind each of its files in `files`, and name the driver file in `command` by its key (`{"file": "<key>"}`):
 
-```json
-"sources": {
-  "python": {"driver": {
-    "name": "python-function", "version": "0.1.0", "execution": "batch",
-    "command": ["python3", {"file": "python-function"}],
-    "files": ["python-function", "default-codec"],
-    "slots": {"module": "calc", "import_root": "src", "observations": ["result", "args_after", "stdout", "x-kwargs-after"]}
-  }}
-}
-```
-
-```json
-"files": {
-  "python-function": "vendor/python-function/driver.py",
-  "default-codec": "vendor/python-function/codecs/default.py"
-}
-```
-
-Naming the key, not the path, means that moving the same bytes keeps baselines and checker approvals valid.
-
-**Copy from [`drivers/python-function`](../drivers/python-function/), not from the fixtures here.** The copies under `tools/*/vendor/` are older than `drivers/python-function/driver.py`: they refuse bindings for `original_files`, `shared_files` and `ignored_names`.
-
+- Naming the key, not the path, means that moving the same bytes keeps baselines and checker approvals valid.
 - ATA resolves and installs nothing. Copy, submodule or symlink each component into the manifest's directory, and keep every path in `files` inside it.
-- List every file a component reads. `python-function` loads `codecs/default.py`, so both are listed. An unlisted file can change without changing any revision.
+- List every file a component reads; an unlisted file can change without changing any revision.
 - Copies and links bind the same bytes. The host resolves `..` lexically, before any link. A dangling link is a missing file.
 - On Windows without symbolic link support, a checked-out link is a small text file and fails as a missing or changed file.
 
-A compiled driver can be built by `prepare`: list its key in the target driver's `inputs.artifacts` and use `{"artifact": "<key>"}` as the executable (`prepare` returns the path with `.exe` on Windows). [`textkit-go`](textkit-go/) links driver and target into one executable this way.
+A compiled driver can be built by `prepare`: list its key in the target driver's `inputs.artifacts` and use `{"artifact": "<key>"}` as the executable (`prepare` returns the path with `.exe` on Windows).
 
-A codec converts native values to ATA values, through [`slots.value_codec`](../docs/spec/tool-protocol.md#51-shared-slot-configuration). Keep type and error mapping for one language pair or domain in the codec, not in the driver.
-
-For another runtime, write a driver: it answers `initialize`, then `execute` (batch) or `begin`/`step` (sequence), then `shutdown`. See the [driver protocol](../docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018). A driver serves every project in that language, on either side; a reusable one can be contributed to [`drivers/`](../drivers/).
+If a driver converts native values to ATA values, keep type and error mapping for one language pair or domain in a codec (for example through [`slots.value_codec`](../docs/spec/tool-protocol.md#51-shared-slot-configuration)) rather than inside generic runner logic.
 
 ## Inputs
 
@@ -228,7 +217,7 @@ Deleting a recorded input from a pool has no effect. `ata remove-inputs <UNIT> <
 
 ## Checkers
 
-`targets.<R>.checkers` adds a check such as a type checker. It runs in every `ata --final`; one with `optional: true` only under `ata --final --strict` or when an approved gate policy requires it.
+`targets.<R>.checkers` adds a check such as a type checker. It runs in every `ata --final`; one with `optional: true` only under `ata --final --strict` or when an approved gate policy requires it. See [`manifest-checker/`](manifest-checker/) for a working manifest with a custom `checker-request:0` checker (`checker.py`).
 
 ```json
 "targets": {
@@ -260,18 +249,3 @@ ata start --tool <name> --workspace <dir>
 Run `ata start` yourself before the writing agent starts: the first recording needs no approval. If the original changes or a pool gains inputs, `ata start --again [--part UNIT]` records again. New inputs need no approval; replacing recorded results waits for `ata decide` (except under mode `skip`).
 
 While writing, `ata diff [UNIT]` builds the new program and compares it with the recording on the visible inputs, by the rules that are approved. It runs no sealed input and records no verdict. The options of `ata diff` for two commands, such as `--extra`, do not apply to a manifest. Then `ata --final [units...]` runs the final check, on all supported units by default.
-
-## Fixtures in this repository
-
-Directories are named for the capability they exercise. [STATUS.md](../docs/STATUS.md) records results under earlier experiment ids; the history column maps them.
-
-| Directory | Kind | Purpose | History |
-| --- | --- | --- | --- |
-| [`textkit-pyo3`](textkit-pyo3/) | Reference integration | rust-anything's PyO3 implementation of five `textkit` functions, verified through `drivers/python-function` | P1a |
-| [`textkit-go`](textkit-go/) | Prototype integration | The same five functions in Go, same original files and pools, own codec and baseline; a local Go driver linked with the target | P3 |
-| [`http-service`](http-service/) | Reference integration | A multi-step, stateful HTTP service with `must-change` and `excluded` contracts and frozen targets `k`, `p1`–`p6` | P4 |
-| [`calc`](calc/) | Prototype fixture | Own `discover` and `prepare` scripts and dishonest target driver controls (`drivers/dishonest.py`) | P2a/H11 |
-| [`behaviors`](behaviors/) | Prototype fixture | Error semantics, mutable arguments, `stdout`, local dependencies, nested maps, `may-differ`, and `new-requirement` without a baseline | P1b |
-| [`calendar`](calendar/) | Prototype fixture | The Python driver with a calendar codec, default `discover` and `prepare` | P2a/H12 |
-| [`ledger`](ledger/) | Prototype fixture | The same driver with a ledger/decimal codec and a rounding boundary | P2a/H12 |
-| [`codec-isolation-tests`](codec-isolation-tests/) | Test harness | Runs `calendar` and `ledger` sequentially and concurrently; not a manifest | H12 |

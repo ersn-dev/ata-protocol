@@ -301,7 +301,7 @@ Every report says which mode was used and what was accepted without you. After y
 
 The final check does **not** count as evidence for HTTP services yet ([#127](https://github.com/ersn-dev/ata-protocol/issues/127)).
 
-See [Writing a manifest](tools/README.md).
+See [Writing a manifest](examples/README.md).
 
 ## Connecting an agent
 
@@ -371,7 +371,7 @@ All development checks: `python3 scripts/check.py` (also needs Python, Go and No
 
 Dependencies point one way ([AGENTS.md](AGENTS.md)). Each crate's `//!` map in `lib.rs` or `main.rs` lists its modules.
 
-Outside `crates/`: [`drivers/`](drivers/) holds language drivers, such as [`python-function`](drivers/python-function/); [`tools/`](tools/) holds example manifests used by tests; `schemas/`, `conformance/` and `conformance-js/` let other implementations check themselves against [the specification](docs/spec/); `docs/` holds decisions, pitfalls and status.
+Outside `crates/`: [`examples/`](examples/) holds working CLI, manifest/checker, and HTTP service examples; `schemas/`, `conformance/` and `conformance-js/` let other implementations check themselves against [the specification](docs/spec/); `docs/` holds decisions, pitfalls and status.
 
 ## Direction
 

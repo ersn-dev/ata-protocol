@@ -53,7 +53,7 @@ check policy, replaces the pinned copy of the manifest or shows hidden inputs.
 
 `ata start --old CMD --new CMD --inputs FILE` covers command-line programs and writes the manifest
 itself. Python functions, HTTP services, several units or your own checks need a manifest
-(`ata-tool.json`) written by hand. [`tools/README.md`](../tools/README.md) is the full guide; this
+(`ata-tool.json`) written by hand. [`examples/README.md`](../examples/README.md) is the full guide; this
 section is the order of work and the traps.
 
 ### Order of work
@@ -85,14 +85,13 @@ Pick the shipped driver whose observations cover the behavior that must stay the
 | --- | --- | --- | --- |
 | `["ata", "driver", "command"]` | A program per step, any language, no shell, cleared environment | `stdout`, `stderr`, `exit_code`, `files`, `changed_files` | `batch` or `sequence` |
 | `["ata", "driver", "http-sequence"]` | Stateful HTTP services | `result` (status, headers, body) | `sequence` |
-| [`python-function`](../drivers/python-function/) *(language driver)* | Python function calls | `result`, `args_after`, `x-kwargs-after`, `stdout` | `batch` |
 
-The first two are part of `ata`. `python-function` is vendored into the manifest's directory, with
-every file it reads listed in `files` ([tools/README](../tools/README.md#drivers)). If none fits,
-the migration needs a driver for that runtime.
+Both are part of `ata` ([examples/README](../examples/README.md#drivers)). If none fits, write a
+custom JSON-RPC driver for that runtime per the
+[driver protocol](spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
 
 For programs that read project files or need environment variables, the `command` driver takes
-`run_files` and `pass_env` ([tools/README](../tools/README.md#the-command-driver)). Only the names
+`run_files` and `pass_env` ([examples/README](../examples/README.md#the-command-driver)). Only the names
 of `pass_env` variables are bound, not their values ([ADR-033](decisions.md#adr-033)).
 
 ### Comparison and error kinds
@@ -101,13 +100,13 @@ Comparison is exact by default (`key_order`, `messages`, `error_native` all `tru
 messages or exception names differ between languages, set `targets.<R>.sources.<S>.compare` (for
 example `messages: false` and `error_native: false`) and map runtime errors to shared `x-` error
 kinds on both sides, so that a wrong error category still fails
-([tools/README](../tools/README.md#the-manifest)). `ata start` prints the comparison in force. A
+([examples/README](../examples/README.md#the-manifest)). `ata start` prints the comparison in force. A
 looser rule for one unit goes through `ata_propose` or `ata propose`.
 
 ### Inputs
 
 Give scenario bodies, one JSON object per line; ATA computes the ids. `ata add --help` shows bodies
-for the shipped drivers ([tools/README](../tools/README.md#inputs)).
+for the shipped drivers ([examples/README](../examples/README.md#inputs)).
 
 ```sh
 ata add bodies.jsonl [--part <UNIT>]    # or `-` for stdin

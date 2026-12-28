@@ -12,8 +12,8 @@ counts as much as work inside it.
 | You want to… | Where it lives | Start with |
 | --- | --- | --- |
 | Migrate a project and report what was missing | Your project, with your agent client | [A first example](README.md#a-first-example); open an issue for each friction point |
-| Support a language or runtime | A driver next to your project's manifest (`drivers/` holds reference examples) | The [driver protocol](docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) and [`drivers/python-function/`](drivers/python-function/) |
-| Add a check such as a type checker or linter | A checker in your project's manifest | [Checkers](tools/README.md#checkers) |
+| Support a language or runtime | A driver next to your project's manifest | The [driver protocol](docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) |
+| Add a check such as a type checker or linter | A checker in your project's manifest | [Checkers](examples/README.md#checkers) and [`manifest-checker/`](examples/manifest-checker/) |
 | Improve the runtime, kernel, or standard | This repository | Issues labeled `priority:current` or `priority:planned`, then the workflow below |
 
 A driver or checker proposed for this repository should be reusable beyond one migration and
