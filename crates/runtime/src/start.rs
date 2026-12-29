@@ -125,6 +125,8 @@ pub struct StartReport {
     pub setup_changed: bool,
     /// Whose files are whose; `None` for a manifest that ATA did not write.
     pub folders: Option<Folders>,
+    /// Command that builds the new program, when given to this call.
+    pub build: Option<String>,
     /// What a given manifest sets by default, when this call set it up.
     pub defaults: Option<ToolDefaults>,
     /// What this call recorded.
@@ -404,6 +406,9 @@ pub fn start(
         created,
         setup_changed,
         folders,
+        build: commands
+            .as_ref()
+            .and_then(|commands| commands.build.clone()),
         defaults: defaults.transpose()?,
         run,
         repeated: inputs.repeated,

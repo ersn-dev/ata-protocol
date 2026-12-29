@@ -223,6 +223,9 @@ pub(crate) fn show(out: &mut impl Write, report: &StartReport) -> io::Result<()>
             report.variables.join(", ")
         )?;
     }
+    if let (Some(build), Some(folders)) = (&report.build, &report.folders) {
+        writeln!(out, "  build: {build} (runs in {})", folders.new)?;
+    }
     show_recording(out, report)?;
     if let Some(saved) = &report.saved {
         let files = saved.ignore_files.iter();

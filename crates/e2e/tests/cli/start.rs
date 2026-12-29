@@ -710,6 +710,30 @@ fn the_answer_for_a_person_shows_the_way_on() {
 }
 
 #[test]
+fn start_and_build_failure_show_where_build_runs() {
+    let project = Project::new();
+    let build = "python3 -c \"import sys; sys.exit(2)\"";
+    let output = project
+        .command(&[&START[..], &["--build", build]].concat())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let shown = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        shown.contains(&format!("  build: {build} (runs in port)\n")),
+        "{shown}"
+    );
+
+    let diff = project.command(&["diff"]).output().unwrap();
+    assert!(!diff.status.success(), "{diff:?}");
+    let stderr = String::from_utf8(diff.stderr).unwrap();
+    assert!(
+        stderr.contains("in \"") && stderr.contains("port\""),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn undecided_ignore_file_lets_first_start_record_and_gate_passes_after_approval() {
     let project = Project::new();
     let changing = |body: &str| {

@@ -332,11 +332,16 @@ fn run_build(build: &Json, env: &[(&str, &str)], workspace: &Path) -> Result<(),
         .stdin(Stdio::null())
         .stdout(Stdio::from(io::stderr()))
         .status()
-        .map_err(|err| refuse("build_failed", format!("build command {name:?}: {err}")))?;
+        .map_err(|err| {
+            refuse(
+                "build_failed",
+                format!("build command {name:?} in {workspace:?}: {err}"),
+            )
+        })?;
     if !status.success() {
         return Err(refuse(
             "build_failed",
-            format!("build command {name:?} exited with {status}"),
+            format!("build command {name:?} in {workspace:?} exited with {status}"),
         ));
     }
     Ok(())
@@ -825,6 +830,13 @@ mod tests {
             let failing = json!(["python3", "-c", "raise SystemExit(3)"]);
             let reply = request(json!({"build": failing, "artifacts": {"target": "out.bin"}}));
             assert_eq!(code(&reply), "build_failed");
+            assert!(
+                reply["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("{:?}", workspace.path())),
+                "{reply}"
+            );
             for (slots, expected) in [
                 (json!({"build": ["./build.sh"]}), "invalid_slots"),
                 (json!({"build": []}), "invalid_slots"),

@@ -64,6 +64,7 @@ Set up. The manifest is ata/ata-tool.json; commit it with the folder it is in.
   new program: port
   both get: nothing else
   variables: PATH, and no others
+  build: cargo build --release (runs in port)
 Recorded 2 inputs for main
   main: recorded; the final check has not passed
 Added to AGENTS.md: This migration uses ATA. Run `ata` first; when `ata --final` says the behavior check is done, no more ATA checks are needed unless you change the code.
