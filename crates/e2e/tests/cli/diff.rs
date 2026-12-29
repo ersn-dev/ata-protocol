@@ -859,6 +859,55 @@ fn a_made_input_the_old_program_cannot_finish_is_dropped() {
 }
 
 #[test]
+fn memory_limit_stops_over_limit_program_and_zero_disables_it() {
+    let small = "import sys\nprint(int(sys.argv[1]) * 1024 * 1024)\n";
+    let allocating = r#"import sys, time
+mb = int(sys.argv[1])
+if mb > 4:
+    buf = bytearray(mb * 1024 * 1024)
+    for i in range(0, len(buf), 4096):
+        buf[i] = 1
+    time.sleep(0.3)
+    print(len(buf))
+else:
+    print(mb * 1024 * 1024)
+"#;
+    let fixture = Fixture::new(allocating);
+    fs::write(fixture.0.path().join("old.py"), small).unwrap();
+    let inputs = "{\"args\":[\"1\"]}\n{\"args\":[\"64\"]}\n";
+    let report = fixture.json(
+        &["--inputs", "-", "--extra", "0", "--memory-mb", "24"],
+        inputs,
+        1,
+    );
+    // Normal input passes right beside the over-limit input without crashing ATA.
+    assert_eq!(
+        (&report["same"], &report["different"]),
+        (&json!(1), &json!(1))
+    );
+    assert_eq!(
+        report["groups"][0]["example"]["new"]["exit"],
+        json!({"memory_limit_mb": 24})
+    );
+    let output = fixture.run(
+        &["--inputs", "-", "--extra", "0", "--memory-mb", "24"],
+        inputs,
+    );
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let shown = text(&output.stdout);
+    assert!(
+        shown.contains("exceeded memory limit (24 MiB); raise it with --memory-mb"),
+        "{shown}"
+    );
+    let unlimited = fixture.json(
+        &["--inputs", "-", "--extra", "0", "--memory-mb", "0"],
+        inputs,
+        0,
+    );
+    assert_eq!(unlimited["same"], 2);
+}
+
+#[test]
 fn programs_that_always_fail_are_pointed_out() {
     let fixture = Fixture::new(RIGHT);
     fs::write(fixture.0.path().join("old.py"), "import sys\nsys.exit(1)\n").unwrap();

@@ -40,9 +40,11 @@ either a `contract` (the document as JSON text) or `remove` (ids of recorded inp
 like `ata propose` and `ata remove-inputs`. All of them leave out hidden inputs.
 
 - `ata_start` and `ata_add` take `inputs` as an array of objects, one per input, where the command
-  takes a file.
-- `ata_diff` takes `part`, `extra` and `timeout_seconds`. It compares only the two programs of the
-  migration.
+  takes a file. `ata_start` also takes `memory_mb` (`0` turns the resident memory limit off, or
+  any JSON safe integer up to `2^53 - 1`; default `1024`).
+- `ata_diff` takes `part`, `extra`, `timeout_seconds` and `memory_mb` (resident memory limit in
+  MiB; default `1024`, `0` turns it off, up to `2^53 - 1`). It compares only the two programs of
+  the migration.
 - `ata_final` runs on this machine. Its `again` forces a new run only under the decision mode
   `auto` or `skip`; under `ask` you get the last answer and the report lists the request.
 
@@ -94,7 +96,10 @@ For programs that read project files or need environment variables, the `command
 `run_files` and `pass_env` ([examples/README](../examples/README.md#the-command-driver)). Only the names
 of `pass_env` variables are bound, not their values ([ADR-033](decisions.md#adr-033)). For a service
 that reads or writes files, the `http-sequence` driver takes `run_files` too
-([examples/README](../examples/README.md#the-http-sequence-driver)).
+([examples/README](../examples/README.md#the-http-sequence-driver)). Both drivers accept
+`memory_mb` to bound the resident memory (working set, not virtual address space) of each
+process tree in MiB; omitting it defaults to `1024`, `0` turns the limit off, and non-zero values
+accept any JSON safe integer up to `2^53 - 1`.
 
 ### Comparison and error kinds
 
@@ -159,7 +164,7 @@ log has no protection. It is a working record, not evidence.
   changed or a pool gained inputs, `ata start --again [--part UNIT]` records again; new inputs need
   no approval, replaced results wait for `ata decide` (except under mode `skip`). For a generated
   manifest, `ata start --again --old ... --new ...` can also change the setup options (`--old`,
-  `--new`, `--build`, `--shared`, `--pass-env`, `--timeout-seconds`) while both folders stay.
+  `--new`, `--build`, `--shared`, `--pass-env`, `--timeout-seconds`, `--memory-mb`) while both folders stay.
 - **Decisions.** Contracts and gate policies (`ata propose`), removed inputs, replaced recordings
   and `ata recover`. A waiting proposal changes nothing and stops nothing; at the end, `ata decide`
   shows each one to approve, reject or leave (`ata decide <ID> --approve|--reject` for one). The
