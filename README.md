@@ -343,11 +343,11 @@ Build with the pinned Rust toolchain:
 ```sh
 git clone https://github.com/ersn-dev/ata-protocol.git
 cd ata-protocol
-cargo build --locked --workspace
-cargo run --bin ata -- --help
+cargo build --locked --release -p ata-cli -p ata-mcp
+target/release/ata --help
 ```
 
-`ata` and `ata-mcp` land in `target/debug/`. Put that folder on your `PATH`.
+`ata` and `ata-mcp` land in `target/release/`. Put that folder on your `PATH`.
 
 `ata start` creates a signing key and other records outside your project, in `$XDG_DATA_HOME/ata` (by default `~/.local/share/ata`). If you move or clone the project, run `ata recover`. It shows which commands the pinned copy of the manifest runs and asks you to confirm them, because the log that names this copy is not trusted any more. For a migration set up from two commands, `ata start --inputs FILE` (or `--samples DIR`) then proposes the first recording, and you accept it with `ata decide`. If you delete `.ata/`, `ata` refuses to start again at the same path and names the records to restore or delete.
 
