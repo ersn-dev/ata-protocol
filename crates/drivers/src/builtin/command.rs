@@ -375,25 +375,39 @@ impl Config {
             .env_clear()
             .envs(&self.env)
             .envs(run.env.iter().map(|(key, value)| (key, value)));
-        let ended = run_program(&mut command, run.stdin.clone(), self.timeout, MAX_CAPTURE)
-            .map_err(|err| {
-                let reason = format!("cannot run {}: {err}", self.executable.display());
-                // It could start before, so this scenario itself broke its copy of the program.
-                if index > 0 && self.executable.is_relative() {
-                    return Fault::Scenario(reason);
-                }
-                Rpc::new(INFRASTRUCTURE, reason).into()
-            })?;
-        let ProgramRun::Finished {
-            status,
-            stdout,
-            stderr,
-        } = ended
-        else {
-            return Err(Fault::Scenario(format!(
-                "the program did not finish within {} s",
-                self.timeout.as_secs()
-            )));
+        let ended = run_program(
+            &mut command,
+            run.stdin.clone(),
+            self.timeout,
+            MAX_CAPTURE,
+            ata_host::memory_bytes_of_mb(ata_host::DEFAULT_MEMORY_MB),
+        )
+        .map_err(|err| {
+            let reason = format!("cannot run {}: {err}", self.executable.display());
+            // It could start before, so this scenario itself broke its copy of the program.
+            if index > 0 && self.executable.is_relative() {
+                return Fault::Scenario(reason);
+            }
+            Rpc::new(INFRASTRUCTURE, reason).into()
+        })?;
+        let (status, stdout, stderr) = match ended {
+            ProgramRun::Finished {
+                status,
+                stdout,
+                stderr,
+            } => (status, stdout, stderr),
+            ProgramRun::TimedOut => {
+                return Err(Fault::Scenario(format!(
+                    "the program did not finish within {} s",
+                    self.timeout.as_secs()
+                )));
+            }
+            ProgramRun::MemoryLimit => {
+                return Err(Fault::Scenario(format!(
+                    "the program exceeded the memory limit ({} MiB)",
+                    ata_host::DEFAULT_MEMORY_MB
+                )));
+            }
         };
         let exit_code = exit_code(status).ok_or_else(|| {
             Fault::Scenario(format!("the program ended without an exit code: {status}"))

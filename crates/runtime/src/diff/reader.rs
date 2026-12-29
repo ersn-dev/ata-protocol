@@ -110,7 +110,13 @@ impl Reader {
             .args(arguments.map(|word| word.replace(FILE, &file)))
             .env("PWD", &copy.folder)
             .current_dir(&copy.folder);
-        let run = run_program(&mut command, Vec::new(), self.timeout, MOST);
+        let run = run_program(
+            &mut command,
+            Vec::new(),
+            self.timeout,
+            MOST,
+            ata_host::memory_bytes_of_mb(ata_host::DEFAULT_MEMORY_MB),
+        );
         match run.map_err(|err| failed(format!("the command could not run: {err}")))? {
             ProgramRun::Finished { status, stdout, .. } if status.success() => {
                 if stdout.truncated {
@@ -129,6 +135,10 @@ impl Reader {
             ProgramRun::TimedOut => Err(failed(format!(
                 "the command did not finish within {} s",
                 self.timeout.as_secs()
+            ))),
+            ProgramRun::MemoryLimit => Err(failed(format!(
+                "the command exceeded the memory limit ({} MiB)",
+                ata_host::DEFAULT_MEMORY_MB
             ))),
         }
     }
