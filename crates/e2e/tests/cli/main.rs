@@ -10,6 +10,7 @@
 //! - `http_sequence_driver`: the shipped `http-sequence` driver over NDJSON.
 //! - `independence`: cheat checks, honest final reports, and hidden arm secrecy.
 //! - `inputs`: adding and removing inputs, changed originals, and unstable results.
+//! - `killed_driver`: the programs of a driver that is killed.
 //! - `list_inputs`: `ata inputs`, removing a generator, and what daily commands hide.
 //! - `recovery`: `ata start` after `ata recover`.
 //! - `reproduce_and_env`: `ata reproduce`, environments, and the copy scan.
@@ -34,6 +35,7 @@ mod final_check;
 mod http_sequence_driver;
 mod independence;
 mod inputs;
+mod killed_driver;
 mod list_inputs;
 mod recovery;
 mod reproduce_and_env;

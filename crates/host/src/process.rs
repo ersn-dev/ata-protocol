@@ -5,7 +5,8 @@
 //! On Unix the command starts in its own process group. Once the direct child exits, or when
 //! the caller gives up on it, the whole group receives `SIGKILL` before the direct child is
 //! reaped, so its PID keeps naming the group until then. A descendant that moved itself to
-//! another process group or session is out of reach.
+//! another process group or session is out of reach. When this process itself is killed or
+//! crashes, a guard process kills the groups that it leaves behind.
 //!
 //! On Windows the command runs in a Job Object created with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
 //! (the child starts suspended until it is assigned); terminating the job kills every process
@@ -85,6 +86,56 @@ pub fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
     copy.set_permissions(metadata.permissions())
 }
 
+/// Reads `+ <group>` for each process group that starts and `- <group>` for each that was killed.
+/// Its input ends with the process that started it, however that ends, and what is left is killed.
+#[cfg(unix)]
+const GUARD: &str = r#"
+live=
+while read -r change group; do
+    if [ "$change" = + ]; then
+        live="$live $group"
+    else
+        rest=
+        for one in $live; do
+            [ "$one" = "$group" ] || rest="$rest $one"
+        done
+        live=$rest
+    fi
+done
+for group in $live; do
+    kill -s KILL -- "-$group"
+done
+"#;
+
+/// Tell the guard of this process about a group; the first call starts it. A drop handler cannot
+/// do its work, because nothing runs in a process that is killed. Without a guard, only that case
+/// is not covered, so a system without `/bin/sh` is no error.
+#[cfg(unix)]
+fn tell_guard(change: char, group: u32) {
+    use std::{os::unix::process::CommandExt as _, process::Child, sync::LazyLock};
+    static RUNNING: LazyLock<Option<Mutex<Child>>> = LazyLock::new(|| {
+        // Its own group, so that what kills this process does not reach it, and no pipe of this
+        // process, which it would hold open.
+        let guard = Command::new("/bin/sh")
+            .args(["-c", GUARD])
+            .env_clear()
+            .current_dir("/")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn();
+        guard.ok().map(Mutex::new)
+    });
+    if let Some(guard) = &*RUNNING {
+        let mut guard = guard.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(stdin) = &mut guard.stdin {
+            // One write, so that a line is never told in part.
+            let _ = stdin.write_all(format!("{change} {group}\n").as_bytes());
+        }
+    }
+}
+
 impl ProcessTree {
     /// Spawn `command` as the root of a new process tree.
     ///
@@ -99,6 +150,7 @@ impl ProcessTree {
         let (child, (stdin, stdout, stderr)) = {
             use std::os::unix::process::CommandExt as _;
             let mut child = command.process_group(0).spawn()?;
+            tell_guard('+', child.id());
             let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
             (child, pipes)
         };
@@ -175,6 +227,8 @@ impl ProcessTree {
                 Ok(()) | Err(Errno::SRCH) => Ok(()),
                 Err(error) => Err(io::Error::from(error)),
             };
+            // Before the child is reaped: after that, its number can name another group.
+            tell_guard('-', self.child.id());
             (killed, self.child.wait()?)
         };
         #[cfg(windows)]
