@@ -13,6 +13,7 @@
 //! in it.
 
 use std::{
+    collections::{HashMap, HashSet},
     env,
     fs::{File, FileTimes, Metadata},
     io::{self, Read, Write as _},
@@ -29,6 +30,9 @@ use std::{
 use ata_types::json::{
     reader_digest,
     serde_json::{Value as Json, json},
+};
+use sysinfo::{
+    MemoryRefreshKind, Pid as SysPid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System,
 };
 
 /// A launched command together with every process it starts.
@@ -48,6 +52,87 @@ pub struct ProcessTree {
     pub stdout: Option<ChildStdout>,
     /// The direct child's stderr, when piped.
     pub stderr: Option<ChildStderr>,
+}
+
+/// Default per-process-tree resident memory limit in MiB (`1024` MiB = 1 GiB).
+///
+/// A `memory_mb` setting of `0` disables the limit (for large architectures that need more RAM
+/// than a fixed cap).
+pub const DEFAULT_MEMORY_MB: u64 = 1024;
+
+/// Maximum portable `memory_mb` value: the JSON safe integer ceiling (`2^53 - 1`, data-model §1.5).
+pub const MAX_MEMORY_MB: u64 = 9_007_199_254_740_991;
+
+/// Convert a `memory_mb` setting in MiB to a byte ceiling; `0` means no limit (`None`).
+pub fn memory_bytes_of_mb(memory_mb: u64) -> Option<u64> {
+    (memory_mb > 0).then(|| memory_mb.saturating_mul(1024 * 1024))
+}
+
+/// Total physical RAM of the host machine in bytes, or `None` if the OS does not report it.
+pub fn total_memory_bytes() -> Option<u64> {
+    let system = System::new_with_specifics(
+        RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
+    );
+    let total = system.total_memory();
+    (total > 0).then_some(total)
+}
+
+/// Tracks resident memory (RSS / working set) of a spawned [`ProcessTree`] across Linux, macOS,
+/// and Windows without inspecting virtual address space (which Go, Node.js/V8, and JVM reserve
+/// in gigabytes at startup).
+pub struct MemoryMonitor {
+    system: System,
+    root: SysPid,
+}
+
+impl MemoryMonitor {
+    /// Start monitoring the process tree rooted at `pid`.
+    pub fn new(pid: u32) -> Self {
+        Self {
+            system: System::new(),
+            root: SysPid::from_u32(pid),
+        }
+    }
+
+    /// Current resident memory in bytes. When `include_descendants` is `false`, refreshes only the
+    /// root process; when `true`, sums the root and all live descendants.
+    pub fn rss_bytes(&mut self, include_descendants: bool) -> u64 {
+        let kind = ProcessRefreshKind::nothing().with_memory();
+        if !include_descendants {
+            self.system.refresh_processes_specifics(
+                ProcessesToUpdate::Some(&[self.root]),
+                true,
+                kind,
+            );
+            return self
+                .system
+                .process(self.root)
+                .map_or(0, |process| process.memory());
+        }
+        self.system
+            .refresh_processes_specifics(ProcessesToUpdate::All, true, kind);
+        let mut children: HashMap<SysPid, Vec<SysPid>> = HashMap::new();
+        for (&pid, process) in self.system.processes() {
+            if let Some(parent) = process.parent() {
+                children.entry(parent).or_default().push(pid);
+            }
+        }
+        let mut visited = HashSet::new();
+        let mut stack = vec![self.root];
+        let mut total: u64 = 0;
+        while let Some(pid) = stack.pop() {
+            if !visited.insert(pid) {
+                continue;
+            }
+            if let Some(process) = self.system.process(pid) {
+                total = total.saturating_add(process.memory());
+            }
+            if let Some(descendants) = children.get(&pid) {
+                stack.extend(descendants.iter().copied());
+            }
+        }
+        total
+    }
 }
 
 /// Variables the host removes from every child environment, so no child learns the local
@@ -150,6 +235,12 @@ impl ProcessTree {
         let (child, (stdin, stdout, stderr)) = {
             use std::os::unix::process::CommandExt as _;
             let mut child = command.process_group(0).spawn()?;
+            #[cfg(target_os = "linux")]
+            {
+                // Best-effort safeguard: if the host runs out of memory before polling catches an
+                // instant allocation spike, prefer killing the test child tree over the terminal.
+                let _ = std::fs::write(format!("/proc/{}/oom_score_adj", child.id()), "1000");
+            }
             tell_guard('+', child.id());
             let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
             (child, pipes)
@@ -178,6 +269,11 @@ impl ProcessTree {
             stdout,
             stderr,
         })
+    }
+
+    /// OS process identifier of the direct child.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
     }
 
     /// The direct child's exit status once it has exited. Its remaining tree is killed first,
@@ -266,7 +362,7 @@ impl Drop for ProcessTree {
     }
 }
 
-/// One program run to its end, or stopped at its deadline.
+/// One program run to its end, or stopped at its deadline or memory limit.
 #[derive(Debug)]
 pub enum ProgramRun {
     /// The program ended and its output was read to the end.
@@ -280,6 +376,8 @@ pub enum ProgramRun {
     },
     /// The deadline passed before the program ended or its output closed.
     TimedOut,
+    /// The process tree exceeded its configured resident memory ceiling.
+    MemoryLimit,
 }
 
 /// The bytes read from one output stream, up to the caller's limit.
@@ -293,6 +391,10 @@ pub struct Capture {
 
 /// How often a running program is checked for its exit.
 const POLL: Duration = Duration::from_millis(1);
+/// How often the direct child's resident memory is sampled once a run passes the initial window.
+const MEMORY_POLL: Duration = Duration::from_millis(25);
+/// How often the full descendant tree's resident memory is sampled.
+const TREE_MEMORY_POLL: Duration = Duration::from_millis(100);
 
 /// The most of the stderr of a process that is kept for its error.
 const MAX_STDERR_TAIL: usize = 4096;
@@ -336,13 +438,15 @@ pub(crate) fn with_stderr(error: String, stderr: Option<&Receiver<Vec<u8>>>) -> 
 
 /// Run `command` once with `stdin`, keeping at most `limit` bytes of each output stream.
 ///
-/// The whole process tree is killed when the program exits and at the deadline. A descendant
-/// that escaped the tree and holds an output open cannot outlast the deadline either.
+/// The whole process tree is killed when the program exits, at the deadline, or when its resident
+/// memory exceeds `memory_limit` (when `Some`). A descendant that escaped the tree and holds an
+/// output open cannot outlast the deadline either.
 pub fn run_program(
     command: &mut Command,
     stdin: Vec<u8>,
     timeout: Duration,
     limit: usize,
+    memory_limit: Option<u64>,
 ) -> io::Result<ProgramRun> {
     command
         .stdin(Stdio::piped())
@@ -350,7 +454,8 @@ pub fn run_program(
         .stderr(Stdio::piped());
     let mut tree = ProcessTree::spawn(command)?;
     // Starting may have to wait for a copy; that is not the program's time.
-    let deadline = Instant::now() + timeout;
+    let started = Instant::now();
+    let deadline = started + timeout;
     if let Some(mut pipe) = tree.stdin.take() {
         thread::spawn(move || {
             // A program that exits without reading its input closes the pipe; that is its
@@ -360,13 +465,32 @@ pub fn run_program(
     }
     let stdout = capture(tree.stdout.take(), limit);
     let stderr = capture(tree.stderr.take(), limit);
+    let mut monitor: Option<MemoryMonitor> = None;
+    let mut next_self_check = started + MEMORY_POLL;
+    let mut next_tree_check = started + TREE_MEMORY_POLL;
     let status = loop {
         if let Some(status) = tree.try_finish()? {
             break status;
         }
-        if Instant::now() >= deadline {
+        let now = Instant::now();
+        if now >= deadline {
             tree.terminate()?;
             return Ok(ProgramRun::TimedOut);
+        }
+        if let Some(max_bytes) = memory_limit
+            && now >= next_self_check
+        {
+            let monitor = monitor.get_or_insert_with(|| MemoryMonitor::new(tree.pid()));
+            let include_descendants = now >= next_tree_check;
+            let rss = monitor.rss_bytes(include_descendants);
+            if rss > max_bytes {
+                tree.terminate()?;
+                return Ok(ProgramRun::MemoryLimit);
+            }
+            next_self_check = now + MEMORY_POLL;
+            if include_descendants {
+                next_tree_check = now + TREE_MEMORY_POLL;
+            }
         }
         thread::sleep(POLL);
     };
@@ -569,6 +693,7 @@ mod tests {
                 stderr,
             } => (status, stdout, stderr),
             ProgramRun::TimedOut => panic!("timed out"),
+            ProgramRun::MemoryLimit => panic!("memory limit exceeded"),
         }
     }
 
@@ -578,7 +703,14 @@ mod tests {
             "echo out; echo err >&2; exit 3",
             "echo out& echo err>&2& exit 3",
         );
-        let run = run_program(&mut command, Vec::new(), Duration::from_secs(20), 1024).unwrap();
+        let run = run_program(
+            &mut command,
+            Vec::new(),
+            Duration::from_secs(20),
+            1024,
+            None,
+        )
+        .unwrap();
         let (status, stdout, stderr) = finished(run);
         assert_eq!(exit_code(status), Some(3));
         assert_eq!(String::from_utf8_lossy(&stdout.bytes).trim(), "out");
@@ -597,6 +729,7 @@ mod tests {
                     b"abcd".to_vec(),
                     Duration::from_secs(20),
                     limit,
+                    None,
                 )
                 .unwrap(),
             )
@@ -616,9 +749,121 @@ mod tests {
     fn a_program_run_stops_at_its_deadline() {
         let started = Instant::now();
         let mut command = shell("sleep 30", "");
-        let run = run_program(&mut command, Vec::new(), Duration::from_millis(200), 1024).unwrap();
+        let run = run_program(
+            &mut command,
+            Vec::new(),
+            Duration::from_millis(200),
+            1024,
+            None,
+        )
+        .unwrap();
         assert!(matches!(run, ProgramRun::TimedOut));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    #[ignore = "helper spawned by a_program_run_stops_at_its_memory_limit"]
+    fn memory_limit_helper() {
+        if env::var_os("ATA_TEST_SPAWN_CHILD").is_some() {
+            let exe = env::current_exe().unwrap();
+            let mut child = Command::new(exe)
+                .args([
+                    "--exact",
+                    "process::tests::memory_limit_helper",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env_remove("ATA_TEST_SPAWN_CHILD")
+                .spawn()
+                .unwrap();
+            let _ = child.wait();
+            return;
+        }
+        let mb: usize = env::var("ATA_TEST_ALLOC_MB")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        if mb == 0 {
+            return;
+        }
+        let mut buffer = vec![0u8; mb * 1024 * 1024];
+        for page in buffer.chunks_mut(4096) {
+            page[0] = 1;
+        }
+        std::hint::black_box(&buffer);
+        thread::sleep(Duration::from_secs(5));
+    }
+
+    #[test]
+    fn total_memory_and_memory_limit_work_across_platforms() {
+        assert!(total_memory_bytes().is_some_and(|total| total > 0));
+        assert_eq!(memory_bytes_of_mb(0), None);
+        assert_eq!(memory_bytes_of_mb(1), Some(1024 * 1024));
+
+        let exe = env::current_exe().unwrap();
+        let started = Instant::now();
+        let mut command = Command::new(&exe);
+        command
+            .args([
+                "--exact",
+                "process::tests::memory_limit_helper",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("ATA_TEST_ALLOC_MB", "64");
+        let run = run_program(
+            &mut command,
+            Vec::new(),
+            Duration::from_secs(10),
+            1024,
+            Some(24 * 1024 * 1024),
+        )
+        .unwrap();
+        assert!(matches!(run, ProgramRun::MemoryLimit));
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        // Descendant process-tree allocation (direct child stays tiny; grandchild allocates 64 MiB).
+        let started = Instant::now();
+        let mut child_command = Command::new(&exe);
+        child_command
+            .args([
+                "--exact",
+                "process::tests::memory_limit_helper",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("ATA_TEST_SPAWN_CHILD", "1")
+            .env("ATA_TEST_ALLOC_MB", "64");
+        let child_run = run_program(
+            &mut child_command,
+            Vec::new(),
+            Duration::from_secs(10),
+            1024,
+            Some(24 * 1024 * 1024),
+        )
+        .unwrap();
+        assert!(matches!(child_run, ProgramRun::MemoryLimit));
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let mut ok_command = Command::new(&exe);
+        ok_command
+            .args([
+                "--exact",
+                "process::tests::memory_limit_helper",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("ATA_TEST_ALLOC_MB", "0");
+        let ok_run = run_program(
+            &mut ok_command,
+            Vec::new(),
+            Duration::from_secs(10),
+            1024,
+            memory_bytes_of_mb(DEFAULT_MEMORY_MB),
+        )
+        .unwrap();
+        let (status, _, _) = finished(ok_run);
+        assert!(status.success());
     }
 
     /// A descendant in its own session outlives the tree and keeps stdout open.
@@ -633,7 +878,8 @@ mod tests {
             "",
         );
         command.env("PID_FILE", &pid);
-        let run = run_program(&mut command, Vec::new(), Duration::from_secs(1), 1024).unwrap();
+        let run =
+            run_program(&mut command, Vec::new(), Duration::from_secs(1), 1024, None).unwrap();
         let escaped = std::fs::read_to_string(&pid).unwrap();
         assert!(
             Command::new("kill")

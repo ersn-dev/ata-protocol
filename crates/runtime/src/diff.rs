@@ -1043,21 +1043,35 @@ impl Program {
             .envs(&input.env)
             .current_dir(&copy.folder);
         let side = self.side;
-        let run = run_program(&mut command, input.stdin.clone(), timeout, MAX_CAPTURE);
+        let run = run_program(
+            &mut command,
+            input.stdin.clone(),
+            timeout,
+            MAX_CAPTURE,
+            ata_host::memory_bytes_of_mb(ata_host::DEFAULT_MEMORY_MB),
+        );
         let files = copy.changes_with(copies, side != "generator");
         let run = run.map_err(|err| format!("the {side} program could not run: {err}"))?;
-        let ProgramRun::Finished {
-            status,
-            stdout,
-            stderr,
-        } = run
-        else {
-            return Ok(ProgramOutput {
-                stdout: Vec::new(),
-                stderr: Vec::new(),
-                files: FileChanges::new(),
-                end: End::TimedOut(timeout.as_secs()),
-            });
+        let (status, stdout, stderr) = match run {
+            ProgramRun::Finished {
+                status,
+                stdout,
+                stderr,
+            } => (status, stdout, stderr),
+            ProgramRun::TimedOut => {
+                return Ok(ProgramOutput {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    files: FileChanges::new(),
+                    end: End::TimedOut(timeout.as_secs()),
+                });
+            }
+            ProgramRun::MemoryLimit => {
+                return Err(format!(
+                    "the {side} program exceeded the memory limit ({} MiB)",
+                    ata_host::DEFAULT_MEMORY_MB
+                ));
+            }
         };
         let files = files.map_err(|err| {
             format!("the files the {side} program changed could not be read: {err}")

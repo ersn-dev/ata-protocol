@@ -29,7 +29,9 @@ pub mod store;
 pub mod working_copy;
 
 pub use process::{
-    Capture, ProcessTree, ProgramRun, STRIPPED_ENV, copy_file, exit_code, free_space, run_program,
+    Capture, DEFAULT_MEMORY_MB, MAX_MEMORY_MB, MemoryMonitor, ProcessTree, ProgramRun,
+    STRIPPED_ENV, copy_file, exit_code, free_space, memory_bytes_of_mb, run_program,
+    total_memory_bytes,
 };
 
 use std::{
@@ -290,6 +292,24 @@ impl Tool {
             collect(&driver.slots, &mut names);
         }
         names.into_iter().collect()
+    }
+
+    /// Non-default `memory_mb` slot value configured on the target or `source` driver, if any.
+    ///
+    /// Ignores an explicit `DEFAULT_MEMORY_MB` on one side so it cannot shadow a non-default
+    /// setting (such as `0` = off or a raised ceiling) on the other side.
+    pub fn driver_memory_mb(&self, source: Option<&str>) -> Option<u64> {
+        let non_default = |slots: &serde_json::Value| {
+            slots
+                .get("memory_mb")
+                .and_then(Json::as_u64)
+                .filter(|&mb| mb != DEFAULT_MEMORY_MB)
+        };
+        non_default(&self.0.target.slots).or_else(|| {
+            source
+                .and_then(|name| self.0.sources.get(name))
+                .and_then(|driver| non_default(&driver.slots))
+        })
     }
 
     /// Refuse project files that would hand original files to the target, or that share a
