@@ -770,6 +770,12 @@ fn write_person_unit(
             unit.pass_env.join(", ")
         )?;
     }
+    if let Some(mb) = unit.memory_mb {
+        match mb {
+            0 => writeln!(out, "memory limit: off")?,
+            mb => writeln!(out, "memory limit: {mb} MiB")?,
+        }
+    }
     write_independence(out, unit, verbose)?;
     write_differences(out, &gate.event.unit, &unit.differences, verbose)?;
     if unit.end_state == EndState::Fix {
@@ -933,6 +939,7 @@ mod tests {
             next: (end_state == EndState::Fix)
                 .then(|| "fix the target, then run ata --final calc".into()),
             pass_env: vec!["LANG".into(), "TZ".into()],
+            memory_mb: None,
             differences: Vec::new(),
             accepted_differences: vec![AcceptedGroup {
                 location: "stderr".into(),
@@ -1249,5 +1256,31 @@ mod tests {
             agent.contains("--again was refused under decision mode ask"),
             "{agent}"
         );
+    }
+
+    #[test]
+    fn non_default_memory_limit_is_rendered_only_when_set() {
+        for (memory_mb, expected) in [
+            (None, None),
+            (Some(0), Some("memory limit: off")),
+            (Some(4096), Some("memory limit: 4096 MiB")),
+        ] {
+            let mut unit = sample_unit(EndState::Done);
+            unit.memory_mb = memory_mb;
+            let report = FinalReport {
+                units: vec![unit],
+                end_state: EndState::Done,
+                tool_use: None,
+                not_shared: None,
+            };
+            let person = render(&report, Audience::Person, false);
+            match expected {
+                Some(line) => assert!(person.contains(line), "missing {line:?} in:\n{person}"),
+                None => assert!(
+                    !person.contains("memory limit:"),
+                    "unexpected memory limit line in:\n{person}"
+                ),
+            }
+        }
     }
 }

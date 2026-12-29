@@ -57,6 +57,12 @@ impl Plan {
     /// Read the commands. Stops instead of guessing when they do not say which files belong to
     /// which program. Writes nothing.
     pub(super) fn new(root: &Path, commands: &Commands) -> Result<Self, ApiError> {
+        if commands.memory_mb > super::MAX_MEMORY_MB {
+            return Err(invalid(format!(
+                "--memory-mb must be at most {}",
+                super::MAX_MEMORY_MB
+            )));
+        }
         let mut shared = Vec::new();
         for text in &commands.shared {
             expand(root, text, &mut shared)?;
@@ -107,6 +113,16 @@ impl Plan {
         };
         let driver = |own: (&str, &str), program: Json, run_files: Map<String, Json>| {
             let keys: Vec<_> = keyed(&shared).map(|(key, _)| key).collect();
+            let mut slots = json!({
+                "program": program,
+                "run_files": run_files,
+                "pass_env": pass_env,
+                "timeout_seconds": commands.timeout_seconds,
+                "observations": OBSERVED,
+            });
+            if commands.memory_mb != super::DEFAULT_MEMORY_MB {
+                slots["memory_mb"] = json!(commands.memory_mb);
+            }
             json!({
                 "name": "command",
                 "version": "0.1.0",
@@ -114,13 +130,7 @@ impl Plan {
                 "command": ["ata", "driver", "command"],
                 "files": [],
                 "inputs": {own.0: [own.1], "shared_files": keys},
-                "slots": {
-                    "program": program,
-                    "run_files": run_files,
-                    "pass_env": pass_env,
-                    "timeout_seconds": commands.timeout_seconds,
-                    "observations": OBSERVED,
-                },
+                "slots": slots,
             })
         };
         // Of a program that is built, only the result is run. Its folder can hold much more.
@@ -192,7 +202,7 @@ impl Plan {
 
     /// The options that say something else than the manifest `saved` in the project.
     pub(super) fn differences(&self, saved: &Json) -> Vec<&'static str> {
-        const OPTIONS: [(&str, &str); 7] = [
+        const OPTIONS: [(&str, &str); 8] = [
             ("--old", "/sources/old/driver/slots/program"),
             ("--old-dir", "/original_files"),
             ("--new", "/targets/new/driver/slots/program"),
@@ -203,6 +213,7 @@ impl Plan {
                 "--timeout-seconds",
                 "/sources/old/driver/slots/timeout_seconds",
             ),
+            ("--memory-mb", "/sources/old/driver/slots/memory_mb"),
         ];
         if self.is_written_as(saved.clone()) {
             return Vec::new();
@@ -249,6 +260,10 @@ pub(crate) fn again_command(
     let mut pass_env = strings(&slots("sources/old")?["pass_env"])?;
     pass_env.retain(|name| name != "PATH");
     let timeout = slots("sources/old")?["timeout_seconds"].to_string();
+    let memory_mb = match slots("sources/old")?.get("memory_mb") {
+        Some(value) => value.as_u64()?,
+        None => super::DEFAULT_MEMORY_MB,
+    };
     let mut commands = Commands {
         old: words("sources/old")?,
         new: words("targets/new")?,
@@ -263,6 +278,7 @@ pub(crate) fn again_command(
         new_dir: None,
         pass_env,
         timeout_seconds: timeout.parse().ok()?,
+        memory_mb,
     };
     let old_dir = PathBuf::from(manifest.pointer("/original_files/old")?.as_str()?);
     // A folder is named only where the commands do not show it.
@@ -296,6 +312,9 @@ pub(crate) fn again_command(
     }
     if commands.timeout_seconds != super::DEFAULT_TIMEOUT_SECONDS {
         option("--timeout-seconds", &timeout);
+    }
+    if commands.memory_mb != super::DEFAULT_MEMORY_MB {
+        option("--memory-mb", &commands.memory_mb.to_string());
     }
     for path in commands
         .shared
@@ -415,6 +434,8 @@ pub(crate) fn is_generated_manifest(manifest: &Json) -> bool {
     };
     if !exact_keys(new_target, &["prepare", "driver"])
         || !is_generated_driver(&new_target["driver"], ("artifacts", "new"))
+        || old_source["driver"]["slots"].get("memory_mb")
+            != new_target["driver"]["slots"].get("memory_mb")
     {
         return false;
     }
@@ -479,16 +500,21 @@ fn is_generated_driver(driver: &Json, own: (&str, &str)) -> bool {
     let Some(slots) = driver["slots"].as_object() else {
         return false;
     };
-    exact_keys(
-        slots,
-        &[
-            "program",
-            "run_files",
-            "pass_env",
-            "timeout_seconds",
-            "observations",
-        ],
-    ) && slots["observations"] == json!(OBSERVED)
+    const REQUIRED: [&str; 5] = [
+        "program",
+        "run_files",
+        "pass_env",
+        "timeout_seconds",
+        "observations",
+    ];
+    let has_memory_mb = match slots.get("memory_mb") {
+        Some(value) if value.as_u64().is_some_and(|mb| mb <= super::MAX_MEMORY_MB) => true,
+        Some(_) => return false,
+        None => false,
+    };
+    slots.len() == REQUIRED.len() + usize::from(has_memory_mb)
+        && REQUIRED.iter().all(|key| slots.contains_key(*key))
+        && slots["observations"] == json!(OBSERVED)
 }
 
 /// The key of every shared path.
@@ -907,6 +933,7 @@ mod tests {
             new_dir: None,
             pass_env: Vec::new(),
             timeout_seconds: 10,
+            memory_mb: super::super::DEFAULT_MEMORY_MB,
         }
     }
 
@@ -1086,10 +1113,68 @@ mod tests {
             |m: &mut Json| {
                 m["sources"]["old"]["driver"]["command"] = json!(["python3", "custom.py"]);
             },
+            |m: &mut Json| {
+                m["sources"]["old"]["driver"]["slots"]["memory_mb"] = json!(-1);
+            },
+            |m: &mut Json| {
+                m["targets"]["new"]["driver"]["slots"]["memory_mb"] = json!("2048");
+            },
+            |m: &mut Json| {
+                m["sources"]["old"]["driver"]["slots"]["memory_mb"] = json!(2048);
+                m["targets"]["new"]["driver"]["slots"]["memory_mb"] = json!(0);
+            },
+            |m: &mut Json| {
+                let over = super::super::MAX_MEMORY_MB + 1;
+                m["sources"]["old"]["driver"]["slots"]["memory_mb"] = json!(over);
+                m["targets"]["new"]["driver"]["slots"]["memory_mb"] = json!(over);
+            },
         ] {
             let mut copy = plan.manifest.clone();
             mutate(&mut copy);
             assert!(!is_generated_manifest(&copy), "{copy}");
+        }
+        let mut too_high = commands("rustc src/old.rs", "rustc port/new.rs");
+        too_high.memory_mb = super::super::MAX_MEMORY_MB + 1;
+        assert!(Plan::new(&root, &too_high).is_err());
+    }
+
+    #[test]
+    fn memory_mb_is_omitted_at_default_and_round_trips_when_non_default() {
+        let (_project, root) = project();
+        let default_plan =
+            Plan::new(&root, &commands("rustc src/old.rs", "rustc port/new.rs")).unwrap();
+        assert!(
+            default_plan
+                .manifest
+                .pointer("/sources/old/driver/slots/memory_mb")
+                .is_none()
+        );
+        assert!(
+            default_plan
+                .manifest
+                .pointer("/targets/new/driver/slots/memory_mb")
+                .is_none()
+        );
+        let default_again = again_command(&root, &default_plan.manifest, "port", &[]).unwrap();
+        assert!(!default_again.contains("--memory-mb"), "{default_again}");
+
+        for mb in [0u64, 2048] {
+            let mut custom = commands("rustc src/old.rs", "rustc port/new.rs");
+            custom.memory_mb = mb;
+            let plan = Plan::new(&root, &custom).unwrap();
+            assert_eq!(
+                plan.manifest.pointer("/sources/old/driver/slots/memory_mb"),
+                Some(&json!(mb))
+            );
+            assert_eq!(
+                plan.manifest.pointer("/targets/new/driver/slots/memory_mb"),
+                Some(&json!(mb))
+            );
+            assert!(is_generated_manifest(&plan.manifest));
+            assert_eq!(plan.differences(&default_plan.manifest), ["--memory-mb"]);
+            assert_eq!(default_plan.differences(&plan.manifest), ["--memory-mb"]);
+            let again = again_command(&root, &plan.manifest, "port", &[]).unwrap();
+            assert!(again.contains(&format!("--memory-mb {mb}")), "{again}");
         }
     }
 }

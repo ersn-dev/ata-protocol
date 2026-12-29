@@ -57,6 +57,7 @@ pub(super) fn refuse_options(request: &SessionDiffRequest) -> Result<(), ApiErro
         ("--ignore-file", !request.ignore_files.is_empty()),
         ("--ignore-stderr", request.ignore_stderr),
         ("--timeout-seconds", request.timeout.is_some()),
+        ("--memory-mb", request.memory_mb.is_some()),
         ("--jobs", request.jobs.is_some()),
     ]
     .into_iter()
@@ -304,6 +305,24 @@ impl RecordingDiff {
             Verdict::NoDifference => format!(
                 "add other inputs with ata add FILE, or run the final check: ata --final {part}"
             ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuse_options_rejects_memory_mb_on_hand_written_manifest() {
+        assert!(refuse_options(&SessionDiffRequest::default()).is_ok());
+        for mb in [0u64, 2048] {
+            let err = refuse_options(&SessionDiffRequest {
+                memory_mb: Some(mb),
+                ..SessionDiffRequest::default()
+            })
+            .unwrap_err();
+            assert!(err.message.contains("--memory-mb"), "{}", err.message);
         }
     }
 }

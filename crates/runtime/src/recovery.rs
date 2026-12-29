@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
 };
 
-use ata_host::{MANIFEST_FILE, Tool};
+use ata_host::{DEFAULT_MEMORY_MB, MANIFEST_FILE, Tool};
 use ata_kernel::Kernel;
 use ata_types::{
     api::{
@@ -252,6 +252,15 @@ fn runs(manifest: &Json, target: &str) -> Vec<(String, String)> {
         if let Some(names) = names {
             runs.push(("variables".to_owned(), names.join(", ")));
             shown.insert(member("sources/old/driver/slots/pass_env"));
+        }
+        if saved.memory_mb != DEFAULT_MEMORY_MB {
+            let limit = match saved.memory_mb {
+                0 => "off".to_owned(),
+                mb => format!("{mb} MiB"),
+            };
+            runs.push(("memory limit".to_owned(), limit));
+            shown.insert(member("sources/old/driver/slots/memory_mb"));
+            shown.insert(member("targets/new/driver/slots/memory_mb"));
         }
     } else {
         for section in ["operations", "sources", "targets"] {
@@ -517,5 +526,88 @@ mod tests {
         assert_eq!(found[5], "d is not in the pinned copy");
         assert_eq!(found.len(), 6);
         assert!(differences((&pinned, &one), (&pinned, &one)).is_empty());
+    }
+
+    #[test]
+    fn generated_manifest_shows_non_default_memory_limit_in_recovery() {
+        let manifest = |memory_mb: Option<u64>| {
+            let mut slots = json!({
+                "program": ["python3", "old/app.py"],
+                "run_files": {"old": {"original_file": "old"}},
+                "pass_env": ["PATH"],
+                "timeout_seconds": 10,
+                "observations": ["stdout", "stderr", "exit_code", "changed_files"],
+            });
+            let mut new_slots = json!({
+                "program": ["python3", "new/app.py"],
+                "run_files": {"new": {"artifact": "new"}},
+                "pass_env": ["PATH"],
+                "timeout_seconds": 10,
+                "observations": ["stdout", "stderr", "exit_code", "changed_files"],
+            });
+            if let Some(mb) = memory_mb {
+                slots["memory_mb"] = json!(mb);
+                new_slots["memory_mb"] = json!(mb);
+            }
+            json!({
+                "schema": "urn:ata-protocol:schema:manifest:0",
+                "name": "migration",
+                "version": "0.1.0",
+                "operations": {"discover": {"mode": "default", "command": ["ata", "operation", "discover"]}},
+                "sources": {"old": {"driver": {
+                    "name": "command", "version": "0.1.0", "execution": "batch",
+                    "command": ["ata", "driver", "command"], "files": [],
+                    "inputs": {"original_files": ["old"], "shared_files": []},
+                    "slots": slots,
+                }}},
+                "targets": {"new": {
+                    "prepare": {"mode": "default", "command": ["ata", "operation", "prepare"], "slots": {"artifacts": {"new": "."}}},
+                    "driver": {
+                        "name": "command", "version": "0.1.0", "execution": "batch",
+                        "command": ["ata", "driver", "command"], "files": [],
+                        "inputs": {"artifacts": ["new"], "shared_files": []},
+                        "slots": new_slots,
+                    },
+                }},
+                "files": {"inputs": "inputs.jsonl"},
+                "original_files": {"old": "old"},
+                "shared_files": {},
+                "ignored_names": ["__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache"],
+                "scenario_pools": {"main": "inputs"},
+            })
+        };
+        let default_runs = runs(&manifest(None), "new");
+        assert!(!default_runs.iter().any(|(k, _)| k == "memory limit"));
+        let custom_runs = runs(&manifest(Some(2048)), "new");
+        assert!(
+            custom_runs
+                .iter()
+                .any(|(k, v)| k == "memory limit" && v == "2048 MiB")
+        );
+        assert!(
+            !custom_runs
+                .iter()
+                .any(|(k, _)| k.contains("slots.memory_mb"))
+        );
+        let off_runs = runs(&manifest(Some(0)), "new");
+        assert!(
+            off_runs
+                .iter()
+                .any(|(k, v)| k == "memory limit" && v == "off")
+        );
+
+        // Asymmetric memory_mb across old/new is not a generated manifest and must never hide
+        // the target's setting behind `shown`.
+        let mut asymmetric = manifest(Some(2048));
+        asymmetric["targets"]["new"]["driver"]["slots"]["memory_mb"] = json!(0);
+        assert!(!is_generated_manifest(&asymmetric));
+        let asymmetric_runs = runs(&asymmetric, "new");
+        assert!(!asymmetric_runs.iter().any(|(k, _)| k == "memory limit"));
+        assert!(
+            asymmetric_runs
+                .iter()
+                .any(|(k, v)| k == "targets.new.driver.slots.memory_mb" && v == "0"),
+            "{asymmetric_runs:?}"
+        );
     }
 }

@@ -83,6 +83,8 @@ pub struct FinalUnitReport {
     pub next: Option<String>,
     /// Sorted distinct `pass_env` variable names configured on the tool driver (never values).
     pub pass_env: Vec<String>,
+    /// Non-default `memory_mb` limit configured on the tool driver (`Some(0)` = off, `None` = default).
+    pub memory_mb: Option<u64>,
     /// Grouped unaccepted differences and incomplete outcomes from visible and revealed sealed arms.
     pub differences: Vec<DifferenceGroup>,
     /// Grouped accepted differences from visible and revealed sealed arms.
@@ -978,6 +980,10 @@ impl Runtime {
     ) -> Result<FinalUnitReport, ApiError> {
         let pending = self.kernel.pending_contract_proposals(&gate.event.unit)?;
         let pass_env = self.tool.driver_pass_env(Some(&gate.source));
+        let memory_mb = self
+            .tool
+            .driver_memory_mb(Some(&gate.source))
+            .filter(|&mb| mb != ata_host::DEFAULT_MEMORY_MB);
 
         let (differences, suggest_ignore_stderr) = collect_differences(
             gate.comparison.as_ref(),
@@ -1013,6 +1019,7 @@ impl Runtime {
             end_state,
             next,
             pass_env,
+            memory_mb,
             differences,
             accepted_differences,
             checked_by_type,

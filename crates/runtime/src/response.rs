@@ -89,6 +89,7 @@ pub fn diff(report: &DiffReport) -> Value {
                 End::Code(code) => json!(code),
                 End::Signal(signal) => json!({ "signal": signal }),
                 End::TimedOut(seconds) => json!({ "timed_out_seconds": seconds }),
+                End::MemoryLimit(mb) => json!({ "memory_limit_mb": mb }),
             },
             "stdout": text_or_bytes(&output.stdout),
             "stderr": text_or_bytes(&output.stderr),
@@ -264,6 +265,7 @@ pub fn start(report: &StartReport) -> Value {
             "old": saved.old,
             "new": saved.new,
             "timeout_seconds": saved.timeout_seconds,
+            "memory_mb": saved.memory_mb,
             "ignore_files": saved.ignore_files,
             "read_with": saved.readers,
             "ignore_stderr": saved.ignore_stderr,
@@ -486,6 +488,9 @@ fn final_unit(unit: &FinalUnitReport) -> Value {
         "event": gate.event,
         "tool": gate.tool,
     });
+    if let Some(mb) = unit.memory_mb {
+        obj["memory_mb"] = json!(mb);
+    }
     if !unit.checked_by_type.is_empty() {
         let fields = unit.checked_by_type.iter().map(type_only_json);
         obj["checked_by_type"] = fields.collect();

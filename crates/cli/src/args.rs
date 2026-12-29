@@ -175,7 +175,7 @@ a contract proposal for the final check; the final check still counts those byte
 until you accept the proposal.
 
 One folder holds one migration. To change the commands or options (--old, --new,
---build, --shared, --pass-env, --timeout-seconds) while keeping the same old and
+--build, --shared, --pass-env, --timeout-seconds, --memory-mb) while keeping the same old and
 new folders, run ata start --again with the updated setup: a change of the new
 side takes effect at once and makes earlier final checks stale; a change of the
 old side or shared files records again and asks for a decision before new
@@ -317,6 +317,8 @@ Manifest usage: \"command\": [\"ata\", \"driver\", \"command\"], \"execution\" i
                    then `env`, then step `env`; nothing else is inherited)
   output_files     paths in the run directory that `files` reports
   timeout_seconds  per-step limit, 10 by default
+  memory_mb        resident memory limit per process tree in MiB (default 1024;
+                   0 disables the limit)
 Step: {\"action\": \"run\", \"input\": {\"$map\": [[\"args\", [\"-v\"]],
   [\"stdin\", {\"$bytes\": \"...\"}], [\"env\", {\"$map\": [[\"K\", \"v\"]]}]]}}
 `stdin` and `env` are optional. Steps of a scenario share a working directory
@@ -348,6 +350,8 @@ is \"sequence\". Slots:
                    `run_files`
   headers          lowercase response header names to observe (default [])
   timeout_seconds  per-port and per-request deadline in (0, 600] (default 10)
+  memory_mb        resident memory limit per process tree in MiB (default 1024;
+                   0 disables the limit)
   observations     declared components: `result`, and with `run_files` also
                    `files` and `changed_files`
 Step: {\"action\": \"request\", \"input\": {\"$map\": [[\"method\", \"GET\"],
@@ -747,6 +751,40 @@ mod tests {
             &["remove-inputs", "calc", "a"],
         ] {
             assert!(parse(incomplete).is_err(), "{incomplete:?}");
+        }
+    }
+
+    #[test]
+    fn memory_mb_parses_for_start_and_diff() {
+        let max = ata_host::MAX_MEMORY_MB.to_string();
+        let over_max = (ata_host::MAX_MEMORY_MB + 1).to_string();
+        for value in ["0", "4096", max.as_str()] {
+            assert!(matches!(
+                parse(&[
+                    "start",
+                    "--old",
+                    "old",
+                    "--new",
+                    "new",
+                    "--memory-mb",
+                    value
+                ])
+                .unwrap(),
+                Command::Start(_)
+            ));
+            assert!(matches!(
+                parse(&["diff", "--memory-mb", value]).unwrap(),
+                Command::Diff(_)
+            ));
+        }
+        assert!(parse(&["start", "--memory-mb", "512"]).is_err());
+        assert!(Args::try_parse_any_order(["ata", "--final", "--memory-mb", "512"]).is_err());
+        for bad in ["-1", over_max.as_str()] {
+            assert!(
+                parse(&["start", "--old", "old", "--new", "new", "--memory-mb", bad]).is_err(),
+                "{bad}"
+            );
+            assert!(parse(&["diff", "--memory-mb", bad]).is_err(), "{bad}");
         }
     }
 }

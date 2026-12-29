@@ -6,13 +6,14 @@ use std::{
     path::PathBuf,
 };
 
+use ata_host::MAX_MEMORY_MB;
 use ata_runtime::{
     InitOptions, ToolSource,
     diff::read_samples,
     response,
     start::{
-        AGENTS_LINE, AgentsLine, Commands, DEFAULT_TIMEOUT_SECONDS, Inputs, MAX_TIMEOUT_SECONDS,
-        StartFrom, StartReport, StartRequest,
+        AGENTS_LINE, AgentsLine, Commands, DEFAULT_MEMORY_MB, DEFAULT_TIMEOUT_SECONDS, Inputs,
+        MAX_TIMEOUT_SECONDS, StartFrom, StartReport, StartRequest,
     },
 };
 use ata_types::api::{ApiError, UnitStatus};
@@ -54,6 +55,10 @@ pub(crate) struct Start {
     #[arg(long, value_name = "N", requires = "old",
         value_parser = clap::value_parser!(u32).range(1..=i64::from(MAX_TIMEOUT_SECONDS)))]
     timeout_seconds: Option<u32>,
+    /// Resident memory limit per process tree, in MiB; 0 disables the limit [default: 1024]
+    #[arg(long, value_name = "N", requires = "old",
+        value_parser = clap::value_parser!(u64).range(0..=MAX_MEMORY_MB))]
+    memory_mb: Option<u64>,
     /// `ata diff` does not count changes of this file or folder. Can be repeated.
     #[arg(long, value_name = "PATH")]
     ignore_file: Vec<PathBuf>,
@@ -133,6 +138,7 @@ impl Start {
                 new_dir: self.new_dir,
                 pass_env: self.pass_env,
                 timeout_seconds: self.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+                memory_mb: self.memory_mb.unwrap_or(DEFAULT_MEMORY_MB),
             })
         } else if let (Some(tool), Some(workspace)) = (tool, self.workspace) {
             StartFrom::Tool(InitOptions {
