@@ -98,7 +98,8 @@ These are gaps in the reference runtime, not changes to the accepted standard.
   staged temp directory can still access sealed storage or fabricate a matching observation (child
   driver, operation, and checker environments strip `ATA_AUTHORITY_DIR` and `XDG_DATA_HOME`). On Unix every launched command (tool, driver, checker)
   runs in its own process group, killed on every exit path including success; a descendant that
-  moves to another group or session escapes. On Windows commands run in a Job Object that is
+  moves to another group or session escapes. When ATA or a shipped driver is itself killed or
+  crashes, a guard process (`/bin/sh`) kills the groups it leaves behind. On Windows commands run in a Job Object that is
   terminated the same way. Reply bounds, non-normative and failing the operation with the child
   killed: 1 MiB per tool operation reply, 16 MiB per driver JSON-RPC line. Tool
   operation and driver stderr is piped and only its tail is kept on error (never

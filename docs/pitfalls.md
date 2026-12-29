@@ -53,6 +53,11 @@ descriptors and refuses to signal its group (`EPERM`) before `waitid` reports th
 closed pipe or a refused signal does not prove an exit: wait for the exit without reaping
 (`NOWAIT`), and only then decide what the refusal means.
 
+**A killed driver left its programs running.** Every launched command gets its own process group, so
+killing the group of a driver did not reach the service that the driver had started, and no drop
+handler runs in a process that is killed or aborts. Whatever must be cleaned up after a sudden end
+belongs to another process.
+
 ## Tests
 
 **A test of the history read one that was not trusted.** It named the default data folder as an
