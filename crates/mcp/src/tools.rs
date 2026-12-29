@@ -14,7 +14,8 @@ use ata_runtime::{
     final_report::EndState,
     response,
     start::{
-        Commands, DEFAULT_TIMEOUT_SECONDS, Inputs, MAX_TIMEOUT_SECONDS, StartFrom, StartRequest,
+        Commands, DEFAULT_MEMORY_MB, DEFAULT_TIMEOUT_SECONDS, Inputs, MAX_MEMORY_MB,
+        MAX_TIMEOUT_SECONDS, StartFrom, StartRequest,
     },
     tool_log::{self, LoggedCommand, Outcome},
 };
@@ -94,6 +95,7 @@ impl Tool {
                     "new_dir":text("Folder of the new program, when its command does not show it."),
                     "pass_env":strings("Variables that both programs get besides PATH."),
                     "timeout_seconds":{"type":"integer", "minimum":1, "maximum":MAX_TIMEOUT_SECONDS},
+                    "memory_mb":{"type":"integer", "minimum":0, "maximum":MAX_MEMORY_MB, "description":"Resident memory limit per process tree in MiB (default 1024; 0 disables the limit)."},
                     "inputs":inputs(),
                     "samples":text("Folder whose files are given on stdin, one input each."),
                     "ignore_file":strings("Files or folders whose changes `ata_diff` does not count."),
@@ -115,6 +117,7 @@ impl Tool {
                     "part":text("Part of the migration, when it has several."),
                     "extra":{"type":"integer", "minimum":0, "description":"How many inputs to make from the marked ones."},
                     "timeout_seconds":{"type":"integer", "minimum":1},
+                    "memory_mb":{"type":"integer", "minimum":0, "maximum":MAX_MEMORY_MB, "description":"Resident memory limit per process tree in MiB (default 1024; 0 disables the limit)."},
                 }),
                 &[],
             ),
@@ -166,6 +169,7 @@ impl Tool {
                 timeout: args
                     .optional::<NonZeroU32>("timeout_seconds")?
                     .map(|seconds| Duration::from_secs(seconds.get().into())),
+                memory_mb: args.optional_memory_mb()?,
                 ..SessionDiffRequest::default()
             }),
             Self::Add => Request::Add(args.add()?),
@@ -418,6 +422,14 @@ impl Arguments {
             .map_err(|error| invalid(format!("argument {name:?}: {error}")))
     }
 
+    fn optional_memory_mb(&mut self) -> Result<Option<u64>, ApiError> {
+        let memory_mb: Option<u64> = self.optional("memory_mb")?;
+        if memory_mb.is_some_and(|mb| mb > MAX_MEMORY_MB) {
+            return Err(invalid(format!("`memory_mb` is at most {MAX_MEMORY_MB}")));
+        }
+        Ok(memory_mb)
+    }
+
     fn flag(&mut self, name: &str) -> Result<bool, ApiError> {
         Ok(self.optional(name)?.unwrap_or(false))
     }
@@ -461,6 +473,7 @@ impl Arguments {
         let new_dir: Option<PathBuf> = self.optional("new_dir")?;
         let pass_env: Vec<String> = self.list("pass_env")?;
         let timeout = self.optional::<NonZeroU32>("timeout_seconds")?;
+        let memory_mb = self.optional_memory_mb()?;
         let inputs = self.lines("inputs")?;
         let samples: Option<PathBuf> = self.optional("samples")?;
         let again = self.flag("again")?;
@@ -476,7 +489,8 @@ impl Arguments {
             || old_dir.is_some()
             || new_dir.is_some()
             || !pass_env.is_empty()
-            || timeout.is_some();
+            || timeout.is_some()
+            || memory_mb.is_some();
         let has_tool = tool.is_some() || manifest.is_some();
         if old.is_some() != new.is_some() || (has_command_options && old.is_none()) {
             return Err(invalid("name both programs: `old` and `new`"));
@@ -516,6 +530,7 @@ impl Arguments {
                 new_dir,
                 pass_env,
                 timeout_seconds: timeout.map_or(DEFAULT_TIMEOUT_SECONDS, NonZeroU32::get),
+                memory_mb: memory_mb.unwrap_or(DEFAULT_MEMORY_MB),
             }),
             (.., Some(tool), Some(workspace)) => StartFrom::Tool(InitOptions {
                 tool,
@@ -604,4 +619,74 @@ pub(super) fn call(mode: &ProjectMode, mut params: Map<String, Json>) -> Result<
     };
     let text = canonical_json(&data).map_err(|error| RpcError::new(-32603, error))?;
     Ok(json!({"content":[{"type":"text", "text":text}], "isError":is_error}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(value: Json) -> Arguments {
+        Arguments(value.as_object().cloned().unwrap())
+    }
+
+    #[test]
+    fn schemas_expose_memory_mb_with_safe_integer_cap_and_omit_from_final() {
+        for tool in [Tool::Start, Tool::Diff] {
+            let desc = tool.describe(false);
+            let field = &desc["inputSchema"]["properties"]["memory_mb"];
+            assert_eq!(field["type"], "integer");
+            assert_eq!(field["minimum"], 0);
+            assert_eq!(field["maximum"], MAX_MEMORY_MB);
+        }
+        let final_desc = Tool::Final.describe(false);
+        assert!(
+            final_desc["inputSchema"]["properties"]
+                .get("memory_mb")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn start_and_diff_parse_memory_mb() {
+        for (value, expected) in [
+            (json!({"old":"a","new":"b"}), DEFAULT_MEMORY_MB),
+            (json!({"old":"a","new":"b","memory_mb":0}), 0),
+            (json!({"old":"a","new":"b","memory_mb":4096}), 4096),
+            (
+                json!({"old":"a","new":"b","memory_mb":MAX_MEMORY_MB}),
+                MAX_MEMORY_MB,
+            ),
+        ] {
+            let Request::Start(start) = Tool::Start.request(args(value)).unwrap() else {
+                panic!("expected Start request");
+            };
+            let StartFrom::Commands(commands) = start.from else {
+                panic!("expected Commands");
+            };
+            assert_eq!(commands.memory_mb, expected);
+        }
+        assert!(Tool::Start.request(args(json!({"memory_mb":512}))).is_err());
+        for bad in [json!(-1), json!(MAX_MEMORY_MB + 1)] {
+            assert!(
+                Tool::Start
+                    .request(args(json!({"old":"a","new":"b","memory_mb":bad})))
+                    .is_err()
+            );
+        }
+
+        for (value, expected) in [
+            (json!({}), None),
+            (json!({"memory_mb":0}), Some(0)),
+            (json!({"memory_mb":4096}), Some(4096)),
+            (json!({"memory_mb":MAX_MEMORY_MB}), Some(MAX_MEMORY_MB)),
+        ] {
+            let Request::Diff(request) = Tool::Diff.request(args(value)).unwrap() else {
+                panic!("expected Diff request");
+            };
+            assert_eq!(request.memory_mb, expected);
+        }
+        for bad in [json!(-1), json!(MAX_MEMORY_MB + 1)] {
+            assert!(Tool::Diff.request(args(json!({"memory_mb":bad}))).is_err());
+        }
+    }
 }

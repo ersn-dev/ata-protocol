@@ -45,8 +45,13 @@ pub(super) fn run(
             0 => String::new(),
             more => format!(" The same goes for {more} more."),
         };
+        let hint = if failure.reason.contains("memory limit") {
+            "Leave the input out, or raise the limit with --memory-mb (or --memory-mb 0 to turn it off)"
+        } else {
+            "Leave the input out, or give the program more time with --timeout-seconds"
+        };
         return Err(invalid(format!(
-            "the old program gave no result for the input {}: {}.{more} Nothing was set up. Leave the input out, or give the program more time with --timeout-seconds",
+            "the old program gave no result for the input {}: {}.{more} Nothing was set up. {hint}",
             inputs.shown(&failure.scenario_id),
             failure.reason
         )));

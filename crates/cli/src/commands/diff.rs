@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use ata_host::MAX_MEMORY_MB;
 use ata_runtime::{
     RuntimeConfig,
     diff::{
@@ -17,7 +18,7 @@ use ata_runtime::{
         is_hidden, read_inputs, read_samples,
     },
     final_report::{DifferenceCause, format_inline_value},
-    start::DEFAULT_TIMEOUT_SECONDS,
+    start::{DEFAULT_MEMORY_MB, DEFAULT_TIMEOUT_SECONDS},
 };
 use ata_types::{api::ApiError, json::serde_json::Value as Json, scenario::Scenario, value::Value};
 
@@ -51,6 +52,11 @@ pub(crate) struct Diff {
     /// Time limit for each run, in seconds [default: 10, or what ata start was given]
     #[arg(long, value_name = "N")]
     timeout_seconds: Option<NonZeroU32>,
+    /// Resident memory limit per process tree, in MiB; 0 disables the limit [default: 1024, or
+    /// what ata start was given]
+    #[arg(long, value_name = "N",
+        value_parser = clap::value_parser!(u64).range(0..=MAX_MEMORY_MB))]
+    memory_mb: Option<u64>,
     /// Also run N inputs made from the given ones, and make the examples smaller [default: 100 when
     /// an input has a vary mark, otherwise 0]
     #[arg(long, value_name = "N")]
@@ -64,7 +70,7 @@ pub(crate) struct Diff {
     /// Compare what a command shows of a file instead of its bytes. Can be repeated.
     #[arg(long, value_name = "FILE=COMMAND")]
     read_with: Vec<String>,
-    /// How many inputs run at once [default: the number of cores, at most 8]
+    /// How many inputs run at once [default: the number of cores, capped by half of host RAM, at most 8]
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u8).range(1..=64))]
     jobs: Option<u8>,
 }
@@ -90,6 +96,7 @@ impl Diff {
                 directory: project,
                 inputs: read(self.samples, self.inputs)?,
                 timeout: seconds(timeout.unwrap_or(DEFAULT_TIMEOUT_SECONDS)),
+                memory_mb: self.memory_mb.unwrap_or(DEFAULT_MEMORY_MB),
                 generators: Vec::new(),
                 extra: self.extra,
                 ignore_stderr: self.ignore_stderr,
@@ -105,6 +112,7 @@ impl Diff {
                 SessionDiffRequest {
                     part,
                     timeout: timeout.map(seconds),
+                    memory_mb: self.memory_mb,
                     extra: self.extra,
                     ignore_stderr: self.ignore_stderr,
                     jobs,
@@ -397,6 +405,9 @@ fn end(end: End) -> String {
         End::Code(code) => code.to_string(),
         End::Signal(signal) => format!("signal {signal}"),
         End::TimedOut(seconds) => format!("still running after {seconds} s"),
+        End::MemoryLimit(mb) => {
+            format!("exceeded memory limit ({mb} MiB); raise it with --memory-mb")
+        }
     }
 }
 
@@ -424,5 +435,18 @@ pub(super) fn describe_json(value: Json) -> String {
     match line.char_indices().nth(INPUT_WIDTH) {
         Some((cut, _)) => format!("{}… ({} characters)", &line[..cut], line.chars().count()),
         None => line,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn end_formats_memory_limit() {
+        assert_eq!(
+            end(End::MemoryLimit(2048)),
+            "exceeded memory limit (2048 MiB); raise it with --memory-mb"
+        );
     }
 }

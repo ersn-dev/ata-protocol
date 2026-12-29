@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use ata_host::{ProgramRun, run_program};
+use ata_host::{DEFAULT_MEMORY_MB, ProgramRun, memory_bytes_of_mb, run_program};
 use ata_types::api::ApiError;
 
 use super::{
@@ -40,6 +40,7 @@ pub(super) struct Reader {
     pattern: String,
     program: Program,
     timeout: Duration,
+    memory_mb: u64,
     used: AtomicBool,
 }
 
@@ -48,6 +49,7 @@ impl Reader {
         text: &str,
         directory: &Path,
         timeout: Duration,
+        memory_mb: u64,
     ) -> Result<Self, ApiError> {
         let parts = text
             .split_once('=')
@@ -65,6 +67,7 @@ impl Reader {
             pattern: pattern.trim_start_matches("./").to_owned(),
             program,
             timeout,
+            memory_mb,
             used: AtomicBool::new(false),
         })
     }
@@ -115,7 +118,7 @@ impl Reader {
             Vec::new(),
             self.timeout,
             MOST,
-            ata_host::memory_bytes_of_mb(ata_host::DEFAULT_MEMORY_MB),
+            memory_bytes_of_mb(self.memory_mb),
         );
         match run.map_err(|err| failed(format!("the command could not run: {err}")))? {
             ProgramRun::Finished { status, stdout, .. } if status.success() => {
@@ -138,7 +141,7 @@ impl Reader {
             ))),
             ProgramRun::MemoryLimit => Err(failed(format!(
                 "the command exceeded the memory limit ({} MiB)",
-                ata_host::DEFAULT_MEMORY_MB
+                self.memory_mb
             ))),
         }
     }
@@ -146,7 +149,7 @@ impl Reader {
 
 /// Refuse a `--read-with` that could not be used in `directory`.
 pub(crate) fn check_reader(text: &str, directory: &Path) -> Result<(), ApiError> {
-    Reader::resolve(text, directory, Duration::ZERO).map(drop)
+    Reader::resolve(text, directory, Duration::ZERO, DEFAULT_MEMORY_MB).map(drop)
 }
 
 /// Whether `text` is `pattern`, in which `*` stands for anything but `/`.
@@ -184,14 +187,15 @@ mod tests {
         ] {
             // The program is on `PATH` wherever these tests run.
             let text = format!("{pattern}=rustc");
-            let reader = Reader::resolve(&text, Path::new("."), Duration::ZERO).unwrap();
+            let reader =
+                Reader::resolve(&text, Path::new("."), Duration::ZERO, DEFAULT_MEMORY_MB).unwrap();
             assert_eq!(reader.is_for(Path::new(path)), expected, "{pattern} {path}");
             assert_eq!(reader.unused().is_none(), expected);
             assert_eq!(reader.program.arguments, ["{}"]);
         }
         for broken in ["stock.db", "=rustc", "a=", "a=no-such-program-here"] {
             assert!(
-                Reader::resolve(broken, Path::new("."), Duration::ZERO).is_err(),
+                Reader::resolve(broken, Path::new("."), Duration::ZERO, DEFAULT_MEMORY_MB).is_err(),
                 "{broken}"
             );
         }

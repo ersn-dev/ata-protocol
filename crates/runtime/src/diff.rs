@@ -45,7 +45,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ata_host::{ProgramRun, exit_code, run_program};
+use ata_host::{
+    MAX_MEMORY_MB, ProgramRun, exit_code, memory_bytes_of_mb, run_program, total_memory_bytes,
+};
 use ata_types::api::{ApiError, ErrorCode};
 
 use crate::{final_report::propose_ignoring_stderr, proposals::OptionProposal};
@@ -99,6 +101,8 @@ pub struct DiffRequest {
     pub inputs: Vec<ProgramInput>,
     /// Bound on each run.
     pub timeout: Duration,
+    /// Memory limit for each run, in MiB (`0` turns it off).
+    pub memory_mb: u64,
     /// Command lines of programs that print more inputs, one per line. Each gets the number of
     /// inputs wanted as its last argument.
     pub generators: Vec<String>,
@@ -125,6 +129,8 @@ pub enum End {
     Signal(i32),
     /// It was stopped after this many seconds.
     TimedOut(u64),
+    /// It exceeded the memory limit, in MiB.
+    MemoryLimit(u64),
 }
 
 /// What one run of a program did.
@@ -570,6 +576,7 @@ struct Programs {
     new: Program,
     copies: Copies,
     ignore_stderr: bool,
+    memory_mb: u64,
     names: Names,
 }
 
@@ -588,7 +595,7 @@ impl Programs {
         timeout: Duration,
     ) -> Outcome {
         let copies = &self.copies;
-        let old = self.old.run(copies, copy, input, timeout);
+        let old = self.old.run(copies, copy, input, timeout, self.memory_mb);
         let old = old.map_err(Missing::Old)?;
         match old.end {
             End::Code(_) => {}
@@ -597,13 +604,18 @@ impl Programs {
                     "the old program did not finish within {seconds} s"
                 )));
             }
+            End::MemoryLimit(mb) => {
+                return Err(Missing::Old(format!(
+                    "the old program exceeded the memory limit ({mb} MiB)"
+                )));
+            }
             End::Signal(signal) => {
                 return Err(Missing::Old(format!(
                     "the old program was stopped by signal {signal}"
                 )));
             }
         }
-        let new = self.new.run(copies, copy, input, timeout);
+        let new = self.new.run(copies, copy, input, timeout, self.memory_mb);
         let new = new.map_err(Missing::New)?;
         Ok(Compared {
             differs: differing(&old, &new, self.ignore_stderr),
@@ -616,8 +628,9 @@ impl Programs {
     /// inputs can run at once.
     fn provide(&mut self, asked: Option<usize>, count: usize, run: Duration) -> usize {
         let jobs = asked.unwrap_or_else(|| {
-            let cores = thread::available_parallelism().map_or(1, |cores| cores.get().min(JOBS));
-            cores.min(worthwhile(count, run, self.copies.effort))
+            let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
+            let cap = default_jobs(cores, total_memory_bytes(), self.memory_mb);
+            cap.min(worthwhile(count, run, self.copies.effort))
         });
         self.copies.provide(jobs.min(count))
     }
@@ -738,7 +751,8 @@ impl Programs {
         for group in groups.iter_mut().take(REPEATED_GROUPS) {
             let input = &inputs[group.example];
             let copies = &self.copies;
-            let again = copies.lend(|copy| self.old.run(copies, copy, input, timeout));
+            let again =
+                copies.lend(|copy| self.old.run(copies, copy, input, timeout, self.memory_mb));
             // A difference is real when one of the things that differ did not change by itself.
             let stable = again.is_ok_and(|again| {
                 let changed = differing(&group.old, &again, self.ignore_stderr);
@@ -747,6 +761,17 @@ impl Programs {
             group.stable = Some(stable);
         }
     }
+}
+
+/// Default parallel job cap from CPU cores, system RAM, and the per-run memory limit.
+fn default_jobs(cores: usize, total_memory_bytes: Option<u64>, memory_mb: u64) -> usize {
+    let capped = cores.min(JOBS);
+    let by_ram = memory_bytes_of_mb(memory_mb)
+        .zip(total_memory_bytes)
+        .map_or(capped, |(limit, total)| {
+            usize::try_from(((total / 2) / limit).max(1)).unwrap_or(usize::MAX)
+        });
+    capped.min(by_ram).max(1)
 }
 
 /// How many copies make `count` runs of length `run` finish first, when each takes `effort` to
@@ -834,12 +859,18 @@ pub fn diff(mut request: DiffRequest) -> Result<DiffReport, ApiError> {
     if request.inputs.is_empty() {
         return Err(invalid("no inputs to compare"));
     }
+    if request.memory_mb > MAX_MEMORY_MB {
+        return Err(invalid(format!(
+            "--memory-mb must be at most {MAX_MEMORY_MB}"
+        )));
+    }
     let directory = request
         .directory
         .canonicalize()
         .map_err(|err| invalid(format!("{}: {err}", request.directory.display())))?;
     let readers = request.readers.iter();
-    let readers = readers.map(|reader| Reader::resolve(reader, &directory, request.timeout));
+    let readers = readers
+        .map(|reader| Reader::resolve(reader, &directory, request.timeout, request.memory_mb));
     let readers = readers.collect::<Result<_, _>>()?;
     let old = Program::resolve("old", &request.old, &directory)?;
     let new = Program::resolve("new", &request.new, &directory)?;
@@ -852,6 +883,7 @@ pub fn diff(mut request: DiffRequest) -> Result<DiffReport, ApiError> {
         new,
         copies: Copies::new(&directory, &request.ignore_files, readers)?,
         ignore_stderr: request.ignore_stderr,
+        memory_mb: request.memory_mb,
         names,
     };
     // Before anything else runs: without its inputs the answer would say too much.
@@ -859,7 +891,13 @@ pub fn diff(mut request: DiffRequest) -> Result<DiffReport, ApiError> {
     let mut generated = Vec::new();
     for line in request.generators.iter().filter(|_| asked > 0) {
         let generator = Program::resolve("generator", line, &directory)?;
-        let inputs = generator.generate(line, &programs.copies, asked, request.timeout)?;
+        let inputs = generator.generate(
+            line,
+            &programs.copies,
+            asked,
+            request.timeout,
+            request.memory_mb,
+        )?;
         generated.extend(inputs);
     }
     let is_marked = request.inputs.iter().any(ProgramInput::is_marked);
@@ -982,6 +1020,7 @@ impl Program {
         copies: &Copies,
         count: usize,
         timeout: Duration,
+        memory_mb: u64,
     ) -> Result<Vec<ProgramInput>, ApiError> {
         let failed = |reason: String| {
             invalid(format!(
@@ -992,13 +1031,14 @@ impl Program {
             args: vec![count.to_string()],
             ..ProgramInput::default()
         };
-        let output = copies.lend(|copy| self.run(copies, copy, &asked, timeout));
+        let output = copies.lend(|copy| self.run(copies, copy, &asked, timeout, memory_mb));
         let output = output.map_err(|err| failed(format!("gave no inputs: {err}")))?;
         let end = match output.end {
             End::Code(0) => None,
             End::Code(code) => Some(format!("ended with exit code {code}")),
             End::Signal(signal) => Some(format!("was ended by signal {signal}")),
             End::TimedOut(seconds) => Some(format!("did not finish within {seconds} s")),
+            End::MemoryLimit(mb) => Some(format!("exceeded the memory limit ({mb} MiB)")),
         };
         if let Some(end) = end {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1032,6 +1072,7 @@ impl Program {
         copy: &mut ProjectCopy,
         input: &ProgramInput,
         timeout: Duration,
+        memory_mb: u64,
     ) -> Result<ProgramOutput, String> {
         copy.prepare(copies)?;
         let mut command = Command::new(copy.executable(copies, &self.executable));
@@ -1048,7 +1089,7 @@ impl Program {
             input.stdin.clone(),
             timeout,
             MAX_CAPTURE,
-            ata_host::memory_bytes_of_mb(ata_host::DEFAULT_MEMORY_MB),
+            memory_bytes_of_mb(memory_mb),
         );
         let files = copy.changes_with(copies, side != "generator");
         let run = run.map_err(|err| format!("the {side} program could not run: {err}"))?;
@@ -1067,10 +1108,12 @@ impl Program {
                 });
             }
             ProgramRun::MemoryLimit => {
-                return Err(format!(
-                    "the {side} program exceeded the memory limit ({} MiB)",
-                    ata_host::DEFAULT_MEMORY_MB
-                ));
+                return Ok(ProgramOutput {
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                    files: FileChanges::new(),
+                    end: End::MemoryLimit(memory_mb),
+                });
             }
         };
         let files = files.map_err(|err| {
@@ -1126,6 +1169,7 @@ mod tests {
                 ..ProgramInput::default()
             }],
             timeout: Duration::from_secs(60),
+            memory_mb: ata_host::DEFAULT_MEMORY_MB,
             generators: Vec::new(),
             extra: Some(0),
             ignore_stderr: false,
@@ -1149,6 +1193,19 @@ mod tests {
         let failed = diff(request("rustc", "rustc", &["--no-such-option"])).unwrap();
         assert_eq!(failed.verdict(), Verdict::NoDifference);
         assert!(failed.old_always_failed);
+    }
+
+    #[test]
+    fn default_jobs_caps_by_ram_and_cores() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(default_jobs(8, Some(8 * GIB), 1024), 4);
+        assert_eq!(default_jobs(8, Some(8 * GIB), 2048), 2);
+        assert_eq!(default_jobs(16, Some(64 * GIB), 1024), 8);
+        assert_eq!(default_jobs(16, Some(64 * GIB), 8192), 4);
+        assert_eq!(default_jobs(16, Some(8 * GIB), 0), 8);
+        assert_eq!(default_jobs(4, Some(8 * GIB), 0), 4);
+        assert_eq!(default_jobs(8, None, 1024), 8);
+        assert_eq!(default_jobs(8, Some(GIB), 4096), 1);
     }
 
     #[test]
@@ -1176,6 +1233,14 @@ mod tests {
             missing.message.starts_with("new program: "),
             "{}",
             missing.message
+        );
+        let mut too_high = request("rustc", "rustc", &["--version"]);
+        too_high.memory_mb = MAX_MEMORY_MB + 1;
+        assert!(
+            diff(too_high)
+                .unwrap_err()
+                .message
+                .contains("--memory-mb must be at most")
         );
     }
 

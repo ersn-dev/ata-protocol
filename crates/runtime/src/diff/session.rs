@@ -32,6 +32,8 @@ pub struct SessionDiffRequest {
     pub part: Option<String>,
     /// Bound on each run.
     pub timeout: Option<Duration>,
+    /// Memory limit for each run, in MiB (`0` turns it off).
+    pub memory_mb: Option<u64>,
     /// As in [`DiffRequest::extra`].
     pub extra: Option<usize>,
     /// Whether a difference in stderr alone counts as the same.
@@ -200,6 +202,7 @@ impl Runtime {
             timeout: request
                 .timeout
                 .unwrap_or(Duration::from_secs(saved.timeout_seconds)),
+            memory_mb: request.memory_mb.unwrap_or(saved.memory_mb),
             generators: saved.generators.remove(part).unwrap_or_default(),
             extra: request.extra,
             ignore_stderr: request.ignore_stderr || saved.ignore_stderr,

@@ -62,6 +62,7 @@ pub const DEFAULT_TIMEOUT_SECONDS: u32 = 10;
 /// The longest time limit. The host stops a driver after 30 seconds, and the driver needs some of
 /// them itself.
 pub const MAX_TIMEOUT_SECONDS: u32 = 25;
+pub use ata_host::{DEFAULT_MEMORY_MB, MAX_MEMORY_MB};
 
 /// What to connect and record.
 #[derive(Debug)]
@@ -112,6 +113,8 @@ pub struct Commands {
     pub pass_env: Vec<String>,
     /// Time limit for each run, in seconds.
     pub timeout_seconds: u32,
+    /// Memory limit for each run, in MiB (`0` turns it off).
+    pub memory_mb: u64,
 }
 
 /// What `ata start` did, and how the migration stands.
@@ -967,6 +970,7 @@ impl Options {
                 saved.old.clone_from(&commands.old);
                 saved.new.clone_from(&commands.new);
                 saved.timeout_seconds = commands.timeout_seconds.into();
+                saved.memory_mb = commands.memory_mb;
                 saved
             }
             (Some(saved), _) => saved,
@@ -974,6 +978,7 @@ impl Options {
                 old: commands.old.clone(),
                 new: commands.new.clone(),
                 timeout_seconds: commands.timeout_seconds.into(),
+                memory_mb: commands.memory_mb,
                 ..SavedDiff::default()
             },
             (None, None) if !adds => return Ok(None),

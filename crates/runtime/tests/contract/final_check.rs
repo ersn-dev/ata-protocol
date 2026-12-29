@@ -508,6 +508,7 @@ for line in sys.stdin:
     assert_eq!(u.end_state, EndState::Fix);
     assert!(u.suggest_ignore_stderr);
     assert_eq!(u.pass_env, vec!["APP_MODE"]);
+    assert_eq!(u.memory_mb, None);
     assert_eq!(u.differences.len(), 1);
     assert_eq!(u.differences[0].cause, DifferenceCause::CrashStderr);
     assert!(u.next.as_deref().unwrap().contains("--ignore-stderr"));
@@ -527,6 +528,7 @@ for line in sys.stdin:
     assert_eq!(ujson["passed"], false);
     assert_eq!(ujson["suggest_ignore_stderr"], true);
     assert_eq!(ujson["pass_env"], json!(["APP_MODE"]));
+    assert!(ujson.get("memory_mb").is_none());
     assert!(ujson.get("next").is_some());
     assert!(ujson.get("input_origins").is_some());
     assert!(ujson.get("coverage").is_some());
@@ -652,4 +654,130 @@ fn propose_ignore_stderr_on_custom_manifest_rejects_unit_without_stderr() {
         "{}",
         err.message
     );
+}
+
+#[test]
+fn final_check_reports_non_default_memory_mb_only() {
+    use ata_runtime::{InitOptions, ToolSource};
+
+    for (target_mb, source_mb, expected) in [
+        (Some(2048u64), None, Some(2048u64)),
+        (Some(0), None, Some(0)),
+        (Some(ata_host::DEFAULT_MEMORY_MB), None, None),
+        (Some(ata_host::DEFAULT_MEMORY_MB), Some(0), Some(0)),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("project");
+        fs::create_dir_all(root.join("old")).unwrap();
+        fs::create_dir_all(root.join("new")).unwrap();
+        fs::create_dir_all(root.join("tool")).unwrap();
+        fs::write(root.join("old/app.py"), "print('ok')\n").unwrap();
+        fs::write(root.join("new/app.py"), "print('ok')\n").unwrap();
+        fs::write(
+            root.join("tool/discover.py"),
+            "import json, sys\njson.load(sys.stdin)\nprint(json.dumps({'ok': {'units': [{'id': 'app', 'source': 'old'}]}}))\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("tool/prepare.py"),
+            "import json, sys\njson.load(sys.stdin)\nprint(json.dumps({'ok': {'artifacts': {'new': 'app.py'}}}))\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("tool/driver.py"),
+            r#"import base64, json, os, subprocess, sys
+script = None
+for line in sys.stdin:
+    if not line.strip(): continue
+    req = json.loads(line)
+    rid, method, params = req["id"], req["method"], req.get("params", {})
+    if method == "initialize":
+        b = params.get("bindings", {})
+        script = b["artifacts"]["new"] if "artifacts" in b and "new" in b["artifacts"] else os.path.join(b["original_files"]["old"], "app.py")
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"protocol": "ata-driver-batch/0", "name": "mini", "version": "1.0.0", "execution": "batch", "observations": ["stdout"]}}), flush=True)
+    elif method == "execute":
+        obs = []
+        for sc in params["scenarios"]:
+            p = subprocess.run([sys.executable, script], capture_output=True)
+            obs.append({"schema": "urn:ata-protocol:schema:scenario:0", "scenario_id": sc["scenario_id"], "point": "end", "observation": {"stdout": {"$bytes": base64.b64encode(p.stdout).decode("ascii")}}})
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"observations": obs, "failures": []}}), flush=True)
+    elif method == "shutdown":
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": None}), flush=True)
+        break
+"#,
+        )
+        .unwrap();
+        let sc = Scenario::from_body(json!({
+            "steps": [{"action": "run", "input": {"$map": [["args", []]]}}],
+            "points": {"end": {"after_step": 0, "components": ["stdout"]}}
+        }))
+        .unwrap();
+        fs::write(
+            root.join("tool/pool.jsonl"),
+            format!("{}\n", canonical_json(&sc.to_json()).unwrap()),
+        )
+        .unwrap();
+
+        let mut source_slots = json!({"observations": ["stdout"]});
+        if let Some(mb) = source_mb {
+            source_slots["memory_mb"] = json!(mb);
+        }
+        let mut target_slots = json!({"observations": ["stdout"]});
+        if let Some(mb) = target_mb {
+            target_slots["memory_mb"] = json!(mb);
+        }
+        let manifest = json!({
+            "schema": "urn:ata-protocol:schema:manifest:0",
+            "name": "mini-mem",
+            "version": "1.0.0",
+            "files": {"discover": "discover.py", "prepare": "prepare.py", "driver": "driver.py", "pool": "pool.jsonl"},
+            "original_files": {"old": "old"},
+            "scenario_pools": {"app": "pool"},
+            "operations": {"discover": {"mode": "default", "command": ["python3", "discover.py"]}},
+            "sources": {"old": {"driver": {"name": "mini", "version": "1.0.0", "execution": "batch", "command": ["python3", "driver.py"], "files": ["driver"], "inputs": {"original_files": ["old"]}, "slots": source_slots}}},
+            "targets": {"new": {"prepare": {"mode": "default", "command": ["python3", "prepare.py"]}, "policy": {"copy_scan": {"enabled": false}}, "driver": {"name": "mini", "version": "1.0.0", "execution": "batch", "command": ["python3", "driver.py"], "files": ["driver"], "inputs": {"artifacts": ["new"]}, "slots": target_slots}}}
+        });
+        fs::write(
+            root.join("tool/ata-tool.json"),
+            canonical_json(&manifest).unwrap(),
+        )
+        .unwrap();
+
+        let config = ata_runtime::RuntimeConfig {
+            key_dir: Some(temp.path().join("keys")),
+            check_budget: Duration::ZERO,
+            ..Default::default()
+        };
+        let mut runtime = Runtime::init(
+            root.clone(),
+            InitOptions {
+                tool: ToolSource::Manifest("tool/ata-tool.json".into()),
+                source: None,
+                target: Some("new".into()),
+                workspace: "new".into(),
+                snapshot: false,
+            },
+            config,
+        )
+        .unwrap();
+        runtime.record(RecordRequest { units: None }).unwrap();
+        let report = runtime
+            .final_check(
+                vec!["app".into()],
+                GateEnvironment::Local,
+                VerificationMode::Default,
+                false,
+            )
+            .unwrap();
+        assert_eq!(
+            report.units[0].memory_mb, expected,
+            "target={target_mb:?} source={source_mb:?}"
+        );
+        let unit_json = &response::final_report(&report)["units"][0];
+        assert_eq!(
+            unit_json.get("memory_mb").and_then(|v| v.as_u64()),
+            expected,
+            "{unit_json}"
+        );
+    }
 }

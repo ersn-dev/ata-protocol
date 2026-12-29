@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-use ata_host::store::FsStore;
+use ata_host::{DEFAULT_MEMORY_MB, MAX_MEMORY_MB, store::FsStore};
 use ata_types::{
     api::{AgentInputs, ApiError, ErrorCode},
     json::{
@@ -29,7 +29,7 @@ const LAST: &str = "last-diff.json";
 pub(crate) const NOT_SAVED: &str = "The options and marks for ata diff are not in this copy of the project, because .ata/work is not in Git; only the commands are known. To save them again, run the first ata start command again.";
 
 /// What `ata diff` runs when it is given no commands.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedDiff {
     /// Command line of the program that defines the behavior. Empty for a migration set up with a
     /// manifest that ATA did not write.
@@ -38,6 +38,8 @@ pub struct SavedDiff {
     pub new: String,
     /// Time limit for each run, in seconds.
     pub timeout_seconds: u64,
+    /// Memory limit for each run, in MiB (`0` turns it off).
+    pub memory_mb: u64,
     /// Files and folders whose changes do not count.
     pub ignore_files: Vec<String>,
     /// `PATTERN=COMMAND`: files of which a command shows the content.
@@ -48,6 +50,22 @@ pub struct SavedDiff {
     pub marks: BTreeMap<String, Marks>,
     /// Commands that print more inputs, by unit.
     pub generators: BTreeMap<String, Vec<String>>,
+}
+
+impl Default for SavedDiff {
+    fn default() -> Self {
+        Self {
+            old: String::new(),
+            new: String::new(),
+            timeout_seconds: 0,
+            memory_mb: DEFAULT_MEMORY_MB,
+            ignore_files: Vec::new(),
+            readers: Vec::new(),
+            ignore_stderr: false,
+            marks: BTreeMap::new(),
+            generators: BTreeMap::new(),
+        }
+    }
 }
 
 /// What the author of an input said about it.
@@ -105,10 +123,12 @@ impl SavedDiff {
             });
             Some(join(&words.collect::<Option<Vec<_>>>()?))
         };
+        let memory_mb = memory_mb(slots("sources/old")?.get("memory_mb"))?;
         Some(Self {
             old: command("sources/old")?,
             new: command("targets/new")?,
             timeout_seconds: seconds(&slots("sources/old")?["timeout_seconds"])?,
+            memory_mb,
             ..Self::default()
         })
     }
@@ -168,6 +188,7 @@ impl SavedDiff {
             "old": self.old,
             "new": self.new,
             "timeout_seconds": self.timeout_seconds,
+            "memory_mb": self.memory_mb,
             "ignore_files": self.ignore_files,
             "readers": self.readers,
             "ignore_stderr": self.ignore_stderr,
@@ -193,10 +214,12 @@ impl SavedDiff {
         });
         let generators = json["generators"].as_object()?.iter();
         let generators = generators.map(|(unit, list)| Some((unit.clone(), strings(list)?)));
+        let memory_mb = memory_mb(json.get("memory_mb"))?;
         Some(Self {
             old: json["old"].as_str()?.to_owned(),
             new: json["new"].as_str()?.to_owned(),
             timeout_seconds: seconds(&json["timeout_seconds"])?,
+            memory_mb,
             ignore_files: strings(&json["ignore_files"])?,
             readers: strings(&json["readers"])?,
             ignore_stderr: json["ignore_stderr"].as_bool()?,
@@ -357,6 +380,13 @@ fn seconds(value: &Json) -> Option<u64> {
     (1..=u32::MAX.into()).contains(&seconds).then_some(seconds)
 }
 
+fn memory_mb(value: Option<&Json>) -> Option<u64> {
+    match value {
+        None => Some(DEFAULT_MEMORY_MB),
+        Some(value) => value.as_u64().filter(|&mb| mb <= MAX_MEMORY_MB),
+    }
+}
+
 fn strings(list: &Json) -> Option<Vec<String>> {
     let items = list.as_array()?.iter();
     items.map(|item| item.as_str().map(str::to_owned)).collect()
@@ -408,7 +438,8 @@ mod tests {
             timeout_seconds: 10,
             ..SavedDiff::default()
         };
-        for _ in 0..2 {
+        for mb in [DEFAULT_MEMORY_MB, 2048, 0] {
+            saved.memory_mb = mb;
             saved.write(&store).unwrap();
             assert_eq!(SavedDiff::read(&store).unwrap().as_ref(), Some(&saved));
             saved.ignore_files = vec!["log".into()];
@@ -422,6 +453,27 @@ mod tests {
             saved.marks.insert("sha256:1".into(), marks);
             saved.generators.insert("main".into(), vec!["gen".into()]);
         }
+        // Older diff.json without `memory_mb` defaults to DEFAULT_MEMORY_MB.
+        let legacy = json!({
+            "old": "python3 old.py",
+            "new": "node new.js",
+            "timeout_seconds": 10,
+            "ignore_files": [],
+            "readers": [],
+            "ignore_stderr": false,
+            "marks": {},
+            "generators": {},
+        });
+        store.write_work(SAVED, &legacy.to_string()).unwrap();
+        let read_legacy = SavedDiff::read(&store).unwrap().unwrap();
+        assert_eq!(read_legacy.memory_mb, DEFAULT_MEMORY_MB);
+
+        // Values above MAX_MEMORY_MB are rejected.
+        let mut over = legacy;
+        over["memory_mb"] = json!(MAX_MEMORY_MB + 1);
+        store.write_work(SAVED, &over.to_string()).unwrap();
+        assert!(SavedDiff::read(&store).is_err());
+
         store.write_work(SAVED, r#"{"old":1}"#).unwrap();
         let message = SavedDiff::read(&store).unwrap_err().message;
         assert!(message.contains("delete it"), "{message}");
