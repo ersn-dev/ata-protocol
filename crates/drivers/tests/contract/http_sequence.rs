@@ -461,12 +461,29 @@ fn a_configuration_that_cannot_work_is_refused() {
         (json!({"output_files": ["a", "a"]}), "distinct"),
         (json!({"output_files": ["../a"]}), "portable"),
         (json!({"observations": ["stdout"]}), "unsupported"),
+        (json!({"memory_mb": -1}), "memory_mb"),
+        (json!({"memory_mb": 1.5}), "memory_mb"),
+        (json!({"memory_mb": "64"}), "memory_mb"),
+        (json!({"memory_mb": true}), "memory_mb"),
+        (json!({"memory_mb": 9_007_199_254_740_992_u64}), "memory_mb"),
     ] {
         let reply = &talk(&[("initialize", project.initialize(slots.clone()))])[0];
         assert_eq!(reply["error"]["code"], -32602, "{slots}: {reply}");
         let message = reply["error"]["message"].as_str().unwrap();
         assert!(message.contains(detail), "{slots}: {message}");
     }
+    // `Project::initialize` drops `null` slots, so insert `"memory_mb": null` explicitly.
+    let mut null_memory = project.initialize(json!({}));
+    null_memory["slots"]["memory_mb"] = Json::Null;
+    let reply = &talk(&[("initialize", null_memory)])[0];
+    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("memory_mb"),
+        "{reply}"
+    );
 }
 
 #[test]
@@ -495,6 +512,46 @@ fn no_service_goes_on_after_its_scenario() {
         let port = port.parse::<u16>().unwrap();
         assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "{port}");
     }
+}
+
+#[test]
+fn memory_mb_accepts_zero_and_safe_max_and_kills_over_limit_services() {
+    let project = Project::new();
+    let zero_results = project.run(json!({"memory_mb": 0}), &["result"], &[&["answer = 1"]]);
+    assert_eq!(body(&zero_results[0][0]), &json!(1));
+
+    let max_results = project.run(
+        json!({"memory_mb": 9_007_199_254_740_991_u64}),
+        &["result"],
+        &[&["answer = 2"]],
+    );
+    assert_eq!(body(&max_results[0][0]), &json!(2));
+
+    let hog_code = "buf = bytearray(b'\\x01') * (128 * 1024 * 1024); time.sleep(5)";
+    let results = project.run(
+        json!({"memory_mb": 48, "timeout_seconds": 10}),
+        &["result"],
+        &[&[hog_code], &["answer = 3"]],
+    );
+    let reason = results[0][0]["failure"]["reason"].as_str().unwrap();
+    assert!(reason.contains("memory limit (48 MiB)"), "{reason}");
+    assert_eq!(body(&results[1][0]), &json!(3));
+
+    fs::write(
+        project.path("hog.py"),
+        "import time\nbuf = bytearray(b'\\x01') * (128 * 1024 * 1024)\ntime.sleep(5)\n",
+    )
+    .unwrap();
+    let startup_results = project.run(
+        json!({"app": "hog.py", "memory_mb": 48, "timeout_seconds": 10}),
+        &["result"],
+        &[&["answer = 4"]],
+    );
+    let startup_reason = startup_results[0][0]["failure"]["reason"].as_str().unwrap();
+    assert!(
+        startup_reason.contains("memory limit (48 MiB)"),
+        "{startup_reason}"
+    );
 }
 
 #[test]

@@ -380,7 +380,7 @@ impl Config {
             run.stdin.clone(),
             self.timeout,
             MAX_CAPTURE,
-            ata_host::memory_bytes_of_mb(ata_host::DEFAULT_MEMORY_MB),
+            ata_host::memory_bytes_of_mb(self.memory_mb),
         )
         .map_err(|err| {
             let reason = format!("cannot run {}: {err}", self.executable.display());
@@ -405,7 +405,7 @@ impl Config {
             ProgramRun::MemoryLimit => {
                 return Err(Fault::Scenario(format!(
                     "the program exceeded the memory limit ({} MiB)",
-                    ata_host::DEFAULT_MEMORY_MB
+                    self.memory_mb
                 )));
             }
         };

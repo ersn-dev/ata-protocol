@@ -532,6 +532,12 @@ fn a_configuration_that_cannot_work_is_refused() {
             json!({"pass_env": ["LANG"], "env": {"LANG": "C"}}),
             "both pass_env and env",
         ),
+        (json!({"memory_mb": -1}), "memory_mb"),
+        (json!({"memory_mb": 1.5}), "memory_mb"),
+        (json!({"memory_mb": "64"}), "memory_mb"),
+        (json!({"memory_mb": true}), "memory_mb"),
+        (json!({"memory_mb": null}), "memory_mb"),
+        (json!({"memory_mb": 9_007_199_254_740_992_u64}), "memory_mb"),
     ] {
         let message = project.refusal(project.initialize(BATCH, slots.clone()));
         assert!(message.contains(detail), "{slots}: {message}");
@@ -839,6 +845,37 @@ fn the_driver_process() {
     if env::var_os(DRIVER_PROCESS).is_some() {
         serve(io::stdin().lock(), io::stdout()).unwrap();
     }
+}
+
+#[test]
+fn memory_mb_accepts_zero_and_safe_max_and_kills_over_limit_programs() {
+    let project = Project::new();
+    let ok = scenario(&[&["read", "data/a.txt"]]);
+
+    let zero_reply = project.execute(json!({"memory_mb": 0}), std::slice::from_ref(&ok));
+    assert_eq!(stdout(&zero_reply, &ok), "a");
+
+    let max_reply = project.execute(
+        json!({"memory_mb": 9_007_199_254_740_991_u64}),
+        std::slice::from_ref(&ok),
+    );
+    assert_eq!(stdout(&max_reply, &ok), "a");
+
+    let hog = scenario(&[&[
+        "python",
+        "buf = bytearray(b'\\x01') * (128 * 1024 * 1024); time.sleep(5)",
+    ]]);
+    let after = numbered("read", "data/a.txt");
+    let reply = project.execute(
+        json!({"memory_mb": 48, "timeout_seconds": 10}),
+        &[hog.clone(), after.clone()],
+    );
+    let failures = reply["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1, "{reply}");
+    assert_eq!(failures[0]["scenario_id"], hog.scenario_id.as_str());
+    let reason = failures[0]["reason"].as_str().unwrap();
+    assert!(reason.contains("memory limit (48 MiB)"), "{reason}");
+    assert_eq!(stdout(&reply, &after), "a");
 }
 
 #[test]

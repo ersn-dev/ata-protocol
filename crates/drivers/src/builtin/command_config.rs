@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use ata_host::STRIPPED_ENV;
+use ata_host::{DEFAULT_MEMORY_MB, STRIPPED_ENV};
 use ata_types::json::serde_json::{Map, Value as Json};
 
 use super::bindings::{
@@ -20,13 +20,14 @@ use crate::rpc::{MAX_SAFE_INT, plain_extension};
 /// The components that the driver can observe.
 pub(super) const COMPONENTS: [&str; 5] =
     ["stdout", "stderr", "exit_code", "files", "changed_files"];
-const SLOTS: [&str; 7] = [
+const SLOTS: [&str; 8] = [
     "program",
     "run_files",
     "pass_env",
     "env",
     "output_files",
     "timeout_seconds",
+    "memory_mb",
     "observations",
 ];
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -46,6 +47,7 @@ pub(super) struct Config {
     pub(super) env: BTreeMap<String, OsString>,
     pub(super) output_files: Vec<(String, PathBuf)>,
     pub(super) timeout: Duration,
+    pub(super) memory_mb: u64,
 }
 
 impl Config {
@@ -132,6 +134,13 @@ impl Config {
                 .map(Duration::from_secs)
                 .ok_or("slot timeout_seconds must be a positive integer")?,
         };
+        let memory_mb = match slots.get("memory_mb") {
+            None => DEFAULT_MEMORY_MB,
+            Some(mb) => mb
+                .as_u64()
+                .filter(|mb| *mb <= MAX_SAFE_INT as u64)
+                .ok_or("slot memory_mb must be a non-negative integer")?,
+        };
         if let Some(observations) = slots.get("observations") {
             let observations = observations
                 .as_array()
@@ -155,6 +164,7 @@ impl Config {
             env,
             output_files,
             timeout,
+            memory_mb,
         })
     }
 }

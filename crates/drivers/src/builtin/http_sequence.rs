@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use ata_host::ProcessTree;
+use ata_host::{DEFAULT_MEMORY_MB, MemoryMonitor, ProcessTree, memory_bytes_of_mb};
 use ata_types::{
     json::{
         MAX_DEPTH,
@@ -50,13 +50,14 @@ const NAME: &str = "http-sequence";
 const VERSION: &str = "0.1.0";
 /// What can be observed. All but the first need a run directory.
 const COMPONENTS: [&str; 3] = ["result", "files", "changed_files"];
-const SLOTS: [&str; 7] = [
+const SLOTS: [&str; 8] = [
     "app",
     "launch",
     "run_files",
     "output_files",
     "headers",
     "timeout_seconds",
+    "memory_mb",
     "observations",
 ];
 const ACTION: &str = "request";
@@ -105,6 +106,7 @@ struct Config {
     output_files: Vec<(String, PathBuf)>,
     headers: Vec<String>,
     timeout: Duration,
+    memory_mb: u64,
 }
 
 impl Config {
@@ -208,6 +210,7 @@ impl Driver {
         let (argv, starts_app) = resolve_launch(slots.get("launch"), &app_path, &bindings)?;
         let headers = read_headers_slot(slots.get("headers")).map_err(Rpc::params)?;
         let timeout = read_timeout_slot(slots.get("timeout_seconds")).map_err(Rpc::params)?;
+        let memory_mb = read_memory_mb_slot(slots.get("memory_mb")).map_err(Rpc::params)?;
         read_observations_slot(slots.get("observations"), run_files.is_some())
             .map_err(Rpc::params)?;
 
@@ -220,6 +223,7 @@ impl Driver {
             output_files,
             headers,
             timeout,
+            memory_mb,
         });
         Ok(json!({
             "protocol": PROTOCOL,
@@ -418,9 +422,9 @@ impl Driver {
                 // what it is.
                 argv[0] = cwd.join(&argv[0]).into_os_string();
             }
-            active.app = Some(App::start(&argv, cwd, config.timeout)?);
+            active.app = Some(App::start(&argv, cwd, config.timeout, config.memory_mb)?);
         }
-        let app = active.app.as_ref().expect("started app");
+        let app = active.app.as_mut().expect("started app");
 
         let mut headers = req.headers;
         let raw_body: Option<Vec<u8>> = match req.body {
@@ -686,6 +690,16 @@ fn read_timeout_slot(timeout: Option<&Json>) -> Result<Duration, String> {
         .filter(|s| s.is_finite() && *s > 0.0 && *s <= MAX_TIMEOUT_SECS)
         .ok_or("slot timeout_seconds must be a number in (0, 600]")?;
     Ok(Duration::from_secs_f64(seconds))
+}
+
+fn read_memory_mb_slot(memory_mb: Option<&Json>) -> Result<u64, String> {
+    let Some(memory_mb) = memory_mb else {
+        return Ok(DEFAULT_MEMORY_MB);
+    };
+    memory_mb
+        .as_u64()
+        .filter(|mb| *mb <= MAX_SAFE_INT as u64)
+        .ok_or_else(|| "slot memory_mb must be a non-negative integer".to_owned())
 }
 
 /// The components that can be observed with or without a run directory.
@@ -975,11 +989,77 @@ fn substitute_placeholders(
 }
 
 const MAX_PORT_LINE: usize = 256;
+const MEMORY_POLL: Duration = Duration::from_millis(25);
+const TREE_MEMORY_POLL: Duration = Duration::from_millis(200);
+
+struct MemoryGuard<'a> {
+    pid: u32,
+    memory_mb: u64,
+    memory_limit: Option<u64>,
+    monitor: &'a mut Option<MemoryMonitor>,
+    next_self_check: Instant,
+    next_tree_check: &'a mut Instant,
+    exceeded: bool,
+}
+
+impl<'a> MemoryGuard<'a> {
+    fn new(
+        pid: u32,
+        memory_mb: u64,
+        memory_limit: Option<u64>,
+        monitor: &'a mut Option<MemoryMonitor>,
+        next_tree_check: &'a mut Instant,
+    ) -> Self {
+        Self {
+            pid,
+            memory_mb,
+            memory_limit,
+            monitor,
+            next_self_check: Instant::now(),
+            next_tree_check,
+            exceeded: false,
+        }
+    }
+
+    fn error(&self) -> ScenarioFailure {
+        ScenarioFailure::new(format!(
+            "app exceeded the memory limit ({} MiB)",
+            self.memory_mb
+        ))
+    }
+
+    fn check(&mut self, force_self: bool) -> Result<(), ScenarioFailure> {
+        let Some(max_bytes) = self.memory_limit else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        if !force_self && now < self.next_self_check {
+            return Ok(());
+        }
+        let include_descendants = now >= *self.next_tree_check;
+        let monitor = self
+            .monitor
+            .get_or_insert_with(|| MemoryMonitor::new(self.pid));
+        if monitor.rss_bytes(include_descendants) > max_bytes {
+            self.exceeded = true;
+            return Err(self.error());
+        }
+        self.next_self_check = now + MEMORY_POLL;
+        if include_descendants {
+            *self.next_tree_check = now + TREE_MEMORY_POLL;
+        }
+        Ok(())
+    }
+}
 
 struct App {
     tree: ProcessTree,
     port: u16,
     timeout: Duration,
+    memory_mb: u64,
+    memory_limit: Option<u64>,
+    monitor: Option<MemoryMonitor>,
+    next_tree_check: Instant,
     stdout_thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -990,7 +1070,12 @@ impl Drop for App {
 }
 
 impl App {
-    fn start(argv: &[OsString], cwd: &Path, timeout: Duration) -> Result<Self, ScenarioFailure> {
+    fn start(
+        argv: &[OsString],
+        cwd: &Path,
+        timeout: Duration,
+        memory_mb: u64,
+    ) -> Result<Self, ScenarioFailure> {
         let mut command = Command::new(&argv[0]);
         command
             .args(&argv[1..])
@@ -1010,9 +1095,21 @@ impl App {
             read_app_stdout(stdout, tx, io::stderr());
         });
 
-        let line = match rx.recv_timeout(timeout) {
-            Ok(line) => line,
-            Err(RecvTimeoutError::Timeout) => {
+        let memory_limit = memory_bytes_of_mb(memory_mb);
+        let mut monitor: Option<MemoryMonitor> = None;
+        let started = Instant::now();
+        let mut next_tree_check = started + TREE_MEMORY_POLL;
+        let deadline = started + timeout;
+        let mut guard = MemoryGuard::new(
+            tree.pid(),
+            memory_mb,
+            memory_limit,
+            &mut monitor,
+            &mut next_tree_check,
+        );
+        let line = loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
                 let _ = tree.terminate();
                 let _ = stdout_thread.join();
                 return Err(ScenarioFailure::new(format!(
@@ -1020,8 +1117,29 @@ impl App {
                     format_timeout(timeout)
                 )));
             }
-            Err(RecvTimeoutError::Disconnected) => Vec::new(),
+            let wait = if memory_limit.is_some() {
+                remaining.min(MEMORY_POLL)
+            } else {
+                remaining
+            };
+            match rx.recv_timeout(wait) {
+                Ok(line) => break line,
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Err(err) = guard.check(false) {
+                        let _ = tree.terminate();
+                        let _ = stdout_thread.join();
+                        return Err(err);
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => break Vec::new(),
+            }
         };
+
+        if let Err(err) = guard.check(true) {
+            let _ = tree.terminate();
+            let _ = stdout_thread.join();
+            return Err(err);
+        }
 
         let Some(port) = parse_port_line(&line) else {
             let _ = tree.terminate();
@@ -1036,6 +1154,10 @@ impl App {
             tree,
             port,
             timeout,
+            memory_mb,
+            memory_limit,
+            monitor,
+            next_tree_check,
             stdout_thread: Some(stdout_thread),
         })
     }
@@ -1118,7 +1240,7 @@ struct HttpResponse {
 
 impl App {
     fn request(
-        &self,
+        &mut self,
         method: &str,
         path: &str,
         headers: &BTreeMap<String, String>,
@@ -1136,14 +1258,38 @@ impl App {
             }
         };
 
+        let mut guard = MemoryGuard::new(
+            self.tree.pid(),
+            self.memory_mb,
+            self.memory_limit,
+            &mut self.monitor,
+            &mut self.next_tree_check,
+        );
+        guard.check(true)?;
+
         let addr = SocketAddr::from(([127, 0, 0, 1], self.port));
-        let mut stream = TcpStream::connect_timeout(&addr, remaining()?).map_err(|err| {
-            if Instant::now() >= deadline || is_timeout(&err) {
-                timeout_err()
+        let mut stream = loop {
+            guard.check(false)?;
+            let rem = remaining()?;
+            let wait = if guard.memory_limit.is_some() {
+                rem.min(MEMORY_POLL)
             } else {
-                ScenarioFailure::new(format!("{method} {path}: {err}"))
+                rem
+            };
+            match TcpStream::connect_timeout(&addr, wait) {
+                Ok(stream) => break stream,
+                Err(_) if Instant::now() >= deadline => return Err(timeout_err()),
+                Err(err) if is_timeout(&err) && guard.memory_limit.is_some() => continue,
+                Err(err) => {
+                    guard.check(true)?;
+                    return Err(if is_timeout(&err) {
+                        timeout_err()
+                    } else {
+                        ScenarioFailure::new(format!("{method} {path}: {err}"))
+                    });
+                }
             }
-        })?;
+        };
         let _ = stream.set_nodelay(true);
 
         // Build HTTP/1.1 request bytes.
@@ -1171,18 +1317,28 @@ impl App {
         // Write request with deadline.
         let mut written = 0;
         while written < req_buf.len() {
+            guard.check(false)?;
+            let rem = remaining()?;
+            let wait = if guard.memory_limit.is_some() {
+                rem.min(MEMORY_POLL)
+            } else {
+                rem
+            };
             stream
-                .set_write_timeout(Some(remaining()?))
+                .set_write_timeout(Some(wait))
                 .map_err(|err| ScenarioFailure::new(format!("{method} {path}: {err}")))?;
             match stream.write(&req_buf[written..]) {
                 Ok(0) => {
+                    guard.check(true)?;
                     return Err(ScenarioFailure::new(format!(
                         "{method} {path}: connection closed while sending request"
                     )));
                 }
                 Ok(n) => written += n,
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) if is_timeout(&err) && guard.memory_limit.is_some() => continue,
                 Err(err) => {
+                    guard.check(true)?;
                     return Err(if Instant::now() >= deadline || is_timeout(&err) {
                         timeout_err()
                     } else {
@@ -1192,27 +1348,52 @@ impl App {
             }
         }
 
-        let mut reader = BufReader::new(DeadlineReader { stream, deadline });
-        read_http_response(&mut reader, method, path, deadline)
+        let mut reader = BufReader::new(DeadlineReader {
+            stream,
+            deadline,
+            guard,
+        });
+        let result = read_http_response(&mut reader, method, path, deadline);
+        if reader.get_ref().guard.exceeded {
+            return Err(reader.get_ref().guard.error());
+        }
+        reader.get_mut().guard.check(true)?;
+        result
     }
 }
 
-struct DeadlineReader {
+struct DeadlineReader<'a> {
     stream: TcpStream,
     deadline: Instant,
+    guard: MemoryGuard<'a>,
 }
 
-impl Read for DeadlineReader {
+impl Read for DeadlineReader<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let remaining = self.deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "HTTP request deadline exceeded",
-            ));
+        loop {
+            if let Err(ScenarioFailure(reason)) = self.guard.check(false) {
+                return Err(io::Error::other(reason));
+            }
+            let remaining = self.deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "HTTP request deadline exceeded",
+                ));
+            }
+            let wait = if self.guard.memory_limit.is_some() {
+                remaining.min(MEMORY_POLL)
+            } else {
+                remaining
+            };
+            self.stream.set_read_timeout(Some(wait))?;
+            match self.stream.read(buf) {
+                Ok(n) => return Ok(n),
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) if is_timeout(&err) && self.guard.memory_limit.is_some() => continue,
+                Err(err) => return Err(err),
+            }
         }
-        self.stream.set_read_timeout(Some(remaining))?;
-        self.stream.read(buf)
     }
 }
 
@@ -2428,9 +2609,14 @@ server.serve_forever()
                 OsString::from(code),
             ];
             let started = Instant::now();
-            let err = App::start(&argv, root.path(), Duration::from_millis(200))
-                .err()
-                .expect("expected startup timeout");
+            let err = App::start(
+                &argv,
+                root.path(),
+                Duration::from_millis(200),
+                DEFAULT_MEMORY_MB,
+            )
+            .err()
+            .expect("expected startup timeout");
             assert!(
                 err.0.contains("did not report its port within"),
                 "{}",
