@@ -253,7 +253,7 @@ The runner launches a driver process for one side of one session. Drivers speak 
 - `value_codec`: selects a binding key in the driver's `files` (resolved through `bindings.files`) for native ↔ ADR-015 value conversion and optional driver error-kind specialization. The driver documents its codec ABI and the default behavior when `value_codec` is omitted, and separates archive-import compatibility profiles from the standard function-call observation profile. If the selected codec (configured or default) fails to load or cannot represent a required value, the driver must fail rather than falling back to another codec.
 - `observations`: declares supported observation component names (standard names such as `result`, `stdout` or `exit_code`, or `x-` extensions; ADR-016). Omitting `observations` declares no supported observations.
 
-A driver that implements a normative observation profile also reads the slots that profile defines, such as `program`, `run_files`, `env`, `output_files` and `timeout_seconds` of the [command observation profile](data-model.md#27-command-observation-profile). The HTTP driver reads `run_files` and `output_files` too ([HTTP service files](data-model.md#28-http-service-files)). Any other slot is the driver's own configuration.
+A driver that implements a normative observation profile also reads the slots that profile defines, such as `program`, `run_files`, `env`, `output_files`, `timeout_seconds` and `memory_mb` of the [command observation profile](data-model.md#27-command-observation-profile). The HTTP driver reads `run_files`, `output_files` and `memory_mb` too ([HTTP service files](data-model.md#28-http-service-files)). Any other slot is the driver's own configuration.
 
 ### 5.2 Session Scope
 
