@@ -241,29 +241,32 @@ Next: fix the new program, then run the same command again
 
 `ata diff --help` has the rest.
 
-## Inputs and `vary` marks
+## Inputs, marks, and capture
 
-An input is one JSON line with `args` and, if needed, `stdin` and `env`:
+An input is one JSON line with `args` and, if needed, `stdin`, `env`, and `files` (`path` to a string or `$bytes`):
 
 ```json
 {"args": ["--sum", "1", "2"]}
-{"args": [], "stdin": "text\n", "env": {"LANG": "C"}}
+{"args": ["read", "a.txt"], "files": {"a.txt": "hello\n"}, "env": {"LANG": "C"}}
 ```
 
-Mark a value with `vary` to let ATA change it: `{"vary": "2.5"}`. ATA then tries values such as a half, a negative number or a date that does not exist.
+ATA varies data values automatically by default (in `args`, `stdin`, per-input `files`, and `env`), while keeping flags, likely subcommands, and `files` path arguments fixed.
 
-- When an input has a mark, `ata diff` makes 100 more inputs by default. `--extra N` sets the number and `--extra 0` makes none.
-- ATA changes only what you mark. In `{"args": ["round", "--dry-run", "1", {"vary": "2.5"}]}` only `2.5` changes. With `--samples`, `--extra` itself is the mark.
-- The programs really run. Before you mark a value, ask: could `0`, an empty text or another record's number here delete, overwrite or send something? Then do not mark it.
+- Wrap a value in `{"fixed": ...}` to lock it, or `{"vary": ...}` to force an auto-fixed position to vary. Explicitly `fixed` positions are listed honestly in `ata --final`.
+- `ata diff` makes 100 more inputs by default (`--extra N` sets the count; `--extra 0` makes none).
+- The programs really run. Lock any value where `0`, an empty text, or another record's number could delete, overwrite, or send something.
 
 Add inputs at any time. No approval is needed.
 
 ```sh
 ata add more.jsonl
 ata add "python3 more.py" --as generator
+ata add --record [--out FILE] [--sequence] -- <cmd>
 ```
 
-A generator is a program that prints input lines. `ata diff` runs it; the final check does not use its inputs.
+A generator is a program that prints input lines. Saved generators work on both generated and hand-written manifests: `ata diff` runs them with `ATA_SEED=0`, and `ata --final` runs them in their own secret batch with a fresh OS random `ATA_SEED` and binds the generator's content digest in evidence.
+
+`ata add --record` (CLI only) captures deduplicated inputs from live traffic or external/spawned runs: it runs an HTTP reverse proxy or a CLI shim (one-shot with `-- <cmd>`, or live until Enter/EOF without it). Use `--out FILE` to inspect the JSONL before adding, and `--sequence` to keep multi-step HTTP requests in one scenario. In-process test suites (`supertest`, `TestClient`, `pytest`, `httptest`) are not intercepted; read them and pass the inputs with `ata add inputs.jsonl`.
 
 To stop counting a recorded input, use `ata remove-inputs`. It counts until you approve the removal.
 
@@ -300,8 +303,6 @@ Every report says which mode was used and what was accepted without you. After y
 ## When you need a manifest
 
 `ata start --old ... --new ...` covers command-line programs. You write a **manifest** (`ata-tool.json`) by hand when that is not enough, for example for Python functions, HTTP services or your own extra checks. ATA still runs both sides and decides.
-
-The final check does **not** count as evidence for HTTP services yet ([#127](https://github.com/ersn-dev/ata-protocol/issues/127)).
 
 See [Writing a manifest](examples/README.md).
 

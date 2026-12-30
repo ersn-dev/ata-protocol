@@ -132,6 +132,7 @@ for the shipped drivers ([examples/README](../examples/README.md#inputs)).
 
 ```sh
 ata add bodies.jsonl [--part <UNIT>]    # or `-` for stdin
+ata add --record [--part <UNIT>] [--out <FILE>] [--sequence] [--upstream <URL>] [--port <PORT>] [-- <cmd...>]
 ```
 
 For a migration set up with `--old` and `--new`, `ata add` also takes input lines
@@ -141,6 +142,30 @@ command (`--remove` removes it): ATA passes the requested count as the last argu
 `ATA_COUNT`, plus `ATA_SEED` (`0` in `ata diff`; a secret OS CSPRNG seed in `ata --final`). In
 `ata --final`, saved generators run in their own `generator` sealed batch alongside `multiply`,
 keeping inputs whose two original runs agree and binding the generator's content digest in evidence.
+
+`ata add --record` (CLI only; not exposed in `ata-mcp`) captures re-executable inputs from live
+traffic or external/spawned test runs, deduplicating by canonical `scenario_id` in first-seen order:
+
+- **One-shot (`-- <cmd...>`):** runs `<cmd...>`, setting `ATA_RECORD_URL` (HTTP mode) or
+  `ATA_RECORD_CMD` (plus a safe single-executable `PATH` basename shim only when the old command is
+  a single executable not colliding with `<cmd>`).
+- **Live (no `-- <cmd...>`):** runs until Enter or stdin EOF (flushing incrementally when
+  `--out <FILE>` is a file path), for manual `curl`/browser or interactive CLI usage.
+- **HTTP mode** (`http-sequence` migration or `--upstream <URL>`): runs a loopback HTTP/1.1 reverse
+  proxy (starting the original app from manifest slots if `--upstream` is omitted), strips
+  transport/noise headers (`host`, `content-length`, `connection`, `transfer-encoding`, `keep-alive`,
+  `accept-encoding`, `user-agent`, etc.), encodes JSON bodies as canonical ADR-015 values and
+  non-JSON/binary bodies as `$bytes`, and emits one `scenario:0` per request by default — or one
+  multi-step `http-sequence` scenario with `--sequence` (with `files`/`changed_files` on the final
+  step when declared).
+- **CLI mode** (generated `--old`/`--new` migration): wraps the old command via a thin
+  cross-platform shim (`ata _record-exec`), forwarding args, stdin (up to 4 MiB, UTF-8 string or
+  `$bytes`), and added/modified env vars while appending `ProgramInput` JSONL lines.
+- **Inspect or add:** `--out <FILE>` (`-` for stdout) writes JSONL without changing migration state;
+  otherwise `ata add --record` feeds inputs directly into `ata add` (double-run on the original, no
+  approval needed).
+- **In-process test suites** (`supertest`, `TestClient`, `pytest`, `httptest`) are not intercepted;
+  read them and pass the inputs with `ata add inputs.jsonl`.
 
 - Optional per-input `"files"` maps each portable relative path to a string or `$bytes` in CLI
   input lines (and to `$bytes` in `action: "run"` steps). The driver stages them before each step,
