@@ -5,6 +5,7 @@ use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
     env, fs,
+    path::{Path, PathBuf},
     rc::Rc,
     time::{Duration, Instant},
 };
@@ -20,7 +21,7 @@ use ata_types::{
     json::reader_digest,
     scenario::{ExecutionReply, PointObservation, ProducerIdentity, Scenario},
     sealed::{BaselineKind, SealedEntry},
-    sides::{MadeBatch, MakeBatch, OriginalSide, SealedInputs, SideError},
+    sides::{MadeBatch, MadeFrom, MakeBatch, OriginalSide, SealedInputs, SideError},
 };
 
 /// How long one check may go on making inputs beyond the minimum, over all its units.
@@ -95,13 +96,25 @@ impl Default for MakeLimits {
     }
 }
 
-/// Makes sealed inputs with the built-in fuzzer and two runs on the original.
+/// Configuration for running registered custom generators during `MadeFrom::Generator` batches.
+struct GeneratorConfig {
+    root: PathBuf,
+    generators: BTreeMap<String, Vec<String>>,
+    allow_plain_cli: bool,
+    timeout: Duration,
+    memory_mb: u64,
+}
+
+/// Makes sealed inputs with the built-in fuzzer or registered custom generators and two runs on
+/// the original.
 pub struct InputMaker {
     original: Box<dyn OriginalSide>,
     budget: CheckBudget,
     limits: MakeLimits,
     /// Optional caller-declared `fixed` / `vary` marks keyed by `scenario_id`.
     marks: BTreeMap<String, RunMarks>,
+    /// Optional registered custom generators for `MadeFrom::Generator` batches.
+    generators: Option<GeneratorConfig>,
     /// Computed once, because it reads a whole executable.
     producer: Option<ProducerIdentity>,
 }
@@ -114,6 +127,7 @@ impl InputMaker {
             budget,
             limits,
             marks: BTreeMap::new(),
+            generators: None,
             producer: None,
         }
     }
@@ -121,6 +135,25 @@ impl InputMaker {
     /// Respect caller-declared `RunMarks` (`fixed` / `vary`) keyed by `scenario_id`.
     pub fn with_marks(mut self, marks: BTreeMap<String, RunMarks>) -> Self {
         self.marks = marks;
+        self
+    }
+
+    /// Configure registered custom generators for `MadeFrom::Generator` batches.
+    pub fn with_generators(
+        mut self,
+        root: PathBuf,
+        generators: BTreeMap<String, Vec<String>>,
+        allow_plain_cli: bool,
+        timeout: Duration,
+        memory_mb: u64,
+    ) -> Self {
+        self.generators = Some(GeneratorConfig {
+            root,
+            generators,
+            allow_plain_cli,
+            timeout,
+            memory_mb,
+        });
         self
     }
 
@@ -220,10 +253,119 @@ impl InputMaker {
         }
         Ok(())
     }
+    /// Run registered custom generators for `request.unit` across rounds, filtering each round
+    /// with two runs on the original.
+    fn make_from_generators(&mut self, mut request: MakeBatch) -> Result<MadeBatch, SideError> {
+        let started = Instant::now();
+        let revision = self
+            .original
+            .revision(request.unit.clone(), request.source.clone())?;
+        require_revision(&request, &revision)?;
+
+        let Some(cfg) = self.generators.as_ref() else {
+            return Ok(MadeBatch {
+                exhausted: true,
+                ..MadeBatch::default()
+            });
+        };
+        let Some(commands) = cfg
+            .generators
+            .get(&request.unit)
+            .filter(|list| !list.is_empty())
+        else {
+            return Ok(MadeBatch {
+                exhausted: true,
+                ..MadeBatch::default()
+            });
+        };
+        let root = cfg.root.clone();
+        let commands = commands.clone();
+        let allow_plain_cli = cfg.allow_plain_cli;
+        let timeout = cfg.timeout;
+        let memory_mb = cfg.memory_mb;
+
+        let minimum = usize::try_from(request.minimum).unwrap_or(usize::MAX);
+        let maximum = self.limits.maximum.max(minimum);
+        let mut seen = std::mem::take(&mut request.known_ids);
+        let mut tried = 0;
+        let mut making = Duration::ZERO;
+        let mut batch = MadeBatch::default();
+        let mut rr_offset = 0;
+        let mut unseen_initial: BTreeSet<usize> = (0..commands.len()).collect();
+
+        loop {
+            let kept = batch.entries.len();
+            let beyond_minimum = kept >= minimum;
+            let needed = if beyond_minimum { maximum } else { minimum };
+            let attempts = needed.saturating_mul(self.limits.candidates_per_input);
+            if kept >= needed || tried >= attempts || started.elapsed() >= self.limits.hard_stop {
+                break;
+            }
+            let mut wanted = (needed - kept).min(attempts - tried).min(ROUND);
+            if beyond_minimum {
+                wanted = wanted.min(self.budget.fitting(tried, making));
+                if wanted == 0 {
+                    break;
+                }
+            }
+            let round_started = Instant::now();
+            let candidates = run_generator_round(
+                &commands,
+                &root,
+                wanted,
+                &seen,
+                allow_plain_cli,
+                timeout,
+                memory_mb,
+                &mut rr_offset,
+                &mut unseen_initial,
+            )?;
+            let candidates = if candidates.is_empty() {
+                let mut retry = run_generator_round(
+                    &commands,
+                    &root,
+                    LAST_ASK.max(wanted),
+                    &seen,
+                    allow_plain_cli,
+                    timeout,
+                    memory_mb,
+                    &mut rr_offset,
+                    &mut unseen_initial,
+                )?;
+                retry.truncate(wanted);
+                retry
+            } else {
+                candidates
+            };
+            if candidates.is_empty() {
+                batch.exhausted = true;
+                break;
+            }
+            tried += candidates.len();
+            seen.extend(candidates.iter().map(|c| c.scenario_id.clone()));
+            self.round(&request, candidates, &mut batch)?;
+            let took = round_started.elapsed();
+            making += took;
+            if beyond_minimum {
+                self.budget.spend(took);
+            }
+        }
+        Ok(batch)
+    }
 }
 
 impl SealedInputs for InputMaker {
+    fn has_generators(&self, unit: &str) -> bool {
+        self.generators
+            .as_ref()
+            .and_then(|cfg| cfg.generators.get(unit))
+            .is_some_and(|list| !list.is_empty())
+    }
+
     fn make(&mut self, mut request: MakeBatch) -> Result<MadeBatch, SideError> {
+        if request.made_from == MadeFrom::Generator {
+            return self.make_from_generators(request);
+        }
         let started = Instant::now();
         let revision = self
             .original
@@ -280,6 +422,65 @@ impl SealedInputs for InputMaker {
 
 fn failure(message: String) -> SideError {
     SideError { message }
+}
+
+fn random_seed() -> Result<u64, SideError> {
+    let mut bytes = [0u8; 8];
+    ata_host::store::entropy(&mut bytes).map_err(|err| failure(err.message))?;
+    Ok(u64::from_le_bytes(bytes))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_generator_round(
+    commands: &[String],
+    root: &Path,
+    wanted: usize,
+    seen: &BTreeSet<String>,
+    allow_plain_cli: bool,
+    timeout: Duration,
+    memory_mb: u64,
+    rr_offset: &mut usize,
+    unseen_initial: &mut BTreeSet<usize>,
+) -> Result<Vec<Scenario>, SideError> {
+    let count = commands.len();
+    let base = wanted / count;
+    let rem = wanted % count;
+    let start = *rr_offset % count;
+    *rr_offset = (start + rem) % count;
+
+    let mut candidates = Vec::new();
+    let mut round_seen = BTreeSet::new();
+
+    for offset in 0..count {
+        let ask = base + usize::from(offset < rem);
+        if ask == 0 {
+            continue;
+        }
+        let idx = (start + offset) % count;
+        let cmd = &commands[idx];
+        let seed = random_seed()?;
+        let produced = crate::generator::run_generator(
+            cmd,
+            root,
+            ask,
+            seed,
+            allow_plain_cli,
+            timeout,
+            memory_mb,
+        )
+        .map_err(failure)?;
+        if unseen_initial.remove(&idx) && produced.is_empty() {
+            return Err(failure(format!("generator {cmd} printed 0 inputs")));
+        }
+        for scenario in produced {
+            if !seen.contains(&scenario.scenario_id)
+                && round_seen.insert(scenario.scenario_id.clone())
+            {
+                candidates.push(scenario);
+            }
+        }
+    }
+    Ok(candidates)
 }
 
 fn require_revision(request: &MakeBatch, current: &str) -> Result<(), SideError> {

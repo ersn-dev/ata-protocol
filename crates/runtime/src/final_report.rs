@@ -10,13 +10,15 @@ use ata_types::{
     decisions::AcceptedBy,
     json::parse_strict,
     policy::VerificationMode,
-    state::{Action, Proposal},
+    sealed::RevealedBatch,
+    state::{Action, Proposal, Store as _},
     value::{Data, Value},
 };
 
 use crate::{
     Runtime,
     diff::{ProgramInput, Tried},
+    generator::{GeneratorIdentity, generator_identity, producer_name},
     open::store_for,
     start::GIVE_INPUTS,
     tool_log::ToolUse,
@@ -97,6 +99,8 @@ pub struct FinalUnitReport {
     pub coverage: CoverageSummary,
     /// Caller-chosen `fixed` positions on visible inputs (e.g. `args[1]`, `stdin`, `files["a.txt"]`, `env["FOO"]`).
     pub fixed_positions: Vec<String>,
+    /// Registered custom generators for this unit, with their content digests.
+    pub generators: Vec<GeneratorIdentity>,
     /// Whether hidden arm accepted-difference counts were omitted from `gate.decisions`.
     pub hidden_not_counted: bool,
 }
@@ -937,6 +941,66 @@ fn classify_end_state_and_next(
     (EndState::Fix, Some(next))
 }
 
+/// Resolve generator identities for a final-check unit report, preferring digests bound in the
+/// gate's published `revealed-batch:0` over live `.ata/work/diff.json` files so cached reuse and
+/// `--env separate` always report the exact bound digests.
+fn report_generators(
+    store: &ata_host::store::FsStore,
+    root: &std::path::Path,
+    unit: &str,
+    revealed_digest: Option<&str>,
+) -> Vec<GeneratorIdentity> {
+    let saved = SavedDiff::read(store)
+        .ok()
+        .flatten()
+        .and_then(|mut saved| saved.generators.remove(unit))
+        .unwrap_or_default();
+    if let Some(digest) = revealed_digest
+        && let Ok(tx) = store.lock()
+        && let Ok(Some(raw)) = tx.object(digest.to_owned())
+        && let Ok(batch) = raw.parse::<RevealedBatch>()
+    {
+        let mut from_revealed: Vec<GeneratorIdentity> = Vec::new();
+        for entry in &batch.entries {
+            for record in entry.scenario.provenance.iter().flatten() {
+                if record.producer.version != "custom" {
+                    continue;
+                }
+                if from_revealed
+                    .iter()
+                    .any(|seen| seen.digest == record.producer.digest)
+                {
+                    continue;
+                }
+                let command = saved
+                    .iter()
+                    .find(|cmd| {
+                        generator_identity(cmd, root)
+                            .is_ok_and(|id| id.digest == record.producer.digest)
+                    })
+                    .or_else(|| {
+                        saved
+                            .iter()
+                            .find(|cmd| producer_name(cmd) == record.producer.name)
+                    })
+                    .cloned()
+                    .unwrap_or_else(|| record.producer.name.clone());
+                from_revealed.push(GeneratorIdentity {
+                    command,
+                    digest: record.producer.digest.clone(),
+                });
+            }
+        }
+        if !from_revealed.is_empty() {
+            return from_revealed;
+        }
+    }
+    saved
+        .into_iter()
+        .filter_map(|line| generator_identity(&line, root).ok())
+        .collect()
+}
+
 /// The end state of several units together: `Fix`, then `WaitingForDecision`, then `Done`.
 pub(crate) fn aggregate_end_state(units: impl Iterator<Item = EndState>) -> EndState {
     units
@@ -1018,9 +1082,17 @@ impl Runtime {
         }
         let inputs = self.input_coverage(&gate.event.unit)?;
         let fixed_positions = inputs.fixed_positions.clone();
+        let store = store_for(self.root.clone(), &self.config);
+        let generators = report_generators(
+            &store,
+            &self.root,
+            &gate.event.unit,
+            gate.event.revealed_digest.as_deref(),
+        );
         Ok(FinalUnitReport {
             coverage: build_coverage(&gate, inputs),
             fixed_positions,
+            generators,
             gate,
             end_state,
             next,

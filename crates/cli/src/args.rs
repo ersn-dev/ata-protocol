@@ -222,11 +222,14 @@ request to an HTTP service and a call of a Python function, each on one line:
 $map is a map as a list of [key, value] pairs. Write each body on a single line;
 ata inputs --json shows the recorded ones.
 
-With --as generator, FILE is a command that prints such args lines. ata diff
-runs it in a copy of the project folder, with the number of inputs wanted as its
-last argument: 100, or what --extra says. It must print no more than that. Its
-inputs are not recorded, and the final check does not use them. To stop running
-one, give the same command with --remove; ata lists the saved ones:
+With --as generator, FILE is a command that prints input lines (args lines or
+scenario bodies for --old/--new migrations; scenario bodies for --manifest or
+--tool migrations). It receives the maximum number of inputs wanted as its last
+argument and in ATA_COUNT, plus ATA_SEED (0 in ata diff; a secret OS CSPRNG
+seed in ata --final). It must print no more than that. ata diff runs it in a
+copy of the project folder; ata --final runs it in its own secret batch with
+its content digest bound in evidence. To stop running one, give the same
+command with --remove; ata lists the saved ones:
   ata add \"python3 more.py\" --as generator --remove
 
 --json prints part, as, notes and next, for inputs added, known and repeated,

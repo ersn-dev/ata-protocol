@@ -437,3 +437,203 @@ fn no_entry_carries_a_seed() {
         assert!(provenance.iter().all(|record| record.seed.is_none()));
     }
 }
+
+fn has_python3() -> bool {
+    std::process::Command::new("python3")
+        .arg("--version")
+        .output()
+        .is_ok_and(|out| out.status.success())
+}
+
+fn gen_request(minimum: u64) -> MakeBatch {
+    MakeBatch {
+        unit: "unit".into(),
+        source: "source".into(),
+        revision: REVISION.into(),
+        made_from: MadeFrom::Generator,
+        inputs: Vec::new(),
+        known_ids: BTreeSet::new(),
+        contract: Contract::implicit("unit"),
+        minimum,
+    }
+}
+
+fn gen_maker(
+    fake: Fake,
+    root: &std::path::Path,
+    commands: Vec<String>,
+    allow_plain_cli: bool,
+) -> InputMaker {
+    use std::collections::BTreeMap;
+    fake.maker(CheckBudget::new(Duration::ZERO), MakeLimits::default())
+        .with_generators(
+            root.to_owned(),
+            BTreeMap::from([("unit".to_owned(), commands)]),
+            allow_plain_cli,
+            Duration::from_secs(10),
+            ata_host::DEFAULT_MEMORY_MB,
+        )
+}
+
+#[test]
+fn generator_batch_runs_with_fresh_seeds_filters_and_stamps_provenance() {
+    if !has_python3() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("gen.py"),
+        concat!(
+            "import json, os, sys\n",
+            "n = int(sys.argv[-1])\n",
+            "assert os.environ['ATA_COUNT'] == str(n)\n",
+            "seed = os.environ['ATA_SEED']\n",
+            "for i in range(n):\n",
+            "    body = {'steps': [{'action': 'call', 'input': {'$map': [['seed', seed], ['i', i]]}}], 'points': {'after': {'after_step': 0, 'components': ['result', 'stdout']}}}\n",
+            "    print(json.dumps(body))\n",
+        ),
+    )
+    .unwrap();
+
+    let mut maker = gen_maker(
+        Fake::new(mixed),
+        dir.path(),
+        vec!["python3 gen.py".into()],
+        false,
+    );
+    assert!(maker.has_generators("unit"));
+    assert!(!maker.has_generators("other"));
+
+    let batch = maker.make(gen_request(12)).unwrap();
+    assert_eq!(batch.entries.len(), 12);
+    assert!(batch.failed > 0 || batch.changing > 0 || batch.entries.len() == 12);
+    for entry in batch.entries {
+        let entry = entry.validate_and_canonicalize().unwrap();
+        let prov = entry.scenario.provenance.as_ref().expect("provenance");
+        assert_eq!(prov.len(), 1);
+        assert!(prov[0].seed.is_none());
+        assert_eq!(prov[0].producer.version, "custom");
+        assert!(ata_types::scenario::is_name(&prov[0].producer.name));
+        assert!(prov[0].producer.digest.starts_with("sha256:"));
+    }
+}
+
+#[test]
+fn generator_batch_splits_across_multiple_generators_and_exhausts_on_seen() {
+    if !has_python3() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("g1.py"),
+        concat!(
+            "import json, sys\n",
+            "n = int(sys.argv[-1])\n",
+            "for i in range(min(n, 2)):\n",
+            "    body = {'steps': [{'action': 'call', 'input': {'$map': [['from', 'g1'], ['i', i]]}}], 'points': {'after': {'after_step': 0, 'components': ['result', 'stdout']}}}\n",
+            "    print(json.dumps(body))\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("g2.py"),
+        concat!(
+            "import json, sys\n",
+            "n = int(sys.argv[-1])\n",
+            "for i in range(min(n, 2)):\n",
+            "    body = {'steps': [{'action': 'call', 'input': {'$map': [['from', 'g2'], ['i', i]]}}], 'points': {'after': {'after_step': 0, 'components': ['result', 'stdout']}}}\n",
+            "    print(json.dumps(body))\n",
+        ),
+    )
+    .unwrap();
+
+    let mut maker = gen_maker(
+        Fake::new(same),
+        dir.path(),
+        vec!["python3 g1.py".into(), "python3 g2.py".into()],
+        false,
+    );
+    let batch = maker.make(gen_request(10)).unwrap();
+    assert_eq!(batch.entries.len(), 4);
+    assert!(batch.exhausted);
+    let names: BTreeSet<String> = batch
+        .entries
+        .iter()
+        .map(|e| {
+            e.scenario.provenance.as_ref().unwrap()[0]
+                .producer
+                .name
+                .clone()
+        })
+        .collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+}
+
+#[test]
+fn generator_batch_fails_strictly_on_errors_and_empty_initial_output() {
+    if !has_python3() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("empty.py"), "pass\n").unwrap();
+    std::fs::write(dir.path().join("crash.py"), "import sys; sys.exit(3)\n").unwrap();
+    std::fs::write(
+        dir.path().join("cli.py"),
+        "print('{\"args\": [\"hello\"]}')\n",
+    )
+    .unwrap();
+
+    let err = gen_maker(
+        Fake::new(same),
+        dir.path(),
+        vec!["python3 empty.py".into()],
+        true,
+    )
+    .make(gen_request(5))
+    .unwrap_err();
+    assert!(
+        err.message.contains("python3 empty.py") && err.message.contains("0 inputs"),
+        "{}",
+        err.message
+    );
+
+    let err = gen_maker(
+        Fake::new(same),
+        dir.path(),
+        vec!["python3 crash.py".into()],
+        true,
+    )
+    .make(gen_request(5))
+    .unwrap_err();
+    assert!(
+        err.message.contains("python3 crash.py") && err.message.contains("exit code 3"),
+        "{}",
+        err.message
+    );
+
+    // One empty generator among multiple still fails cleanly naming the empty one.
+    let err = gen_maker(
+        Fake::new(same),
+        dir.path(),
+        vec!["python3 cli.py".into(), "python3 empty.py".into()],
+        true,
+    )
+    .make(gen_request(5))
+    .unwrap_err();
+    assert!(
+        err.message.contains("python3 empty.py") && err.message.contains("0 inputs"),
+        "{}",
+        err.message
+    );
+
+    // Custom manifest rejects plain CLI input lines.
+    let err = gen_maker(
+        Fake::new(same),
+        dir.path(),
+        vec!["python3 cli.py".into()],
+        false,
+    )
+    .make(gen_request(5))
+    .unwrap_err();
+    assert!(err.message.contains("python3 cli.py"), "{}", err.message);
+}

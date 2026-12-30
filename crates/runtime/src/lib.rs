@@ -6,7 +6,7 @@
 //! - `workspace`: target workspace resolution, gate isolation (`--env local|separate`), copy scan.
 //! - `snapshot`: materializing pinned tool snapshots into a private temporary directory.
 //! - `recovery`: `ata recover`: what the pinned copy from before it runs, and the new history.
-//! - `add`: `ata add`, which records more inputs or saves a generator of inputs for `ata diff`.
+//! - `add`: `ata add`, which records more inputs or saves a generator of inputs for `ata diff` and `ata --final`.
 //! - `channel`: the agent channel of the daily commands `ata start`, `ata add` and `ata diff`.
 //! - `diff`: `ata diff`, comparing two programs on given or on recorded inputs.
 //! - `proposals`: contract proposals for saved `ata diff` options (`--ignore-file`, `--read-with`, `--ignore-stderr`)
@@ -15,6 +15,7 @@
 //! - `start`: `ata start`, which connects two programs or a manifest and records the original.
 //! - `work`: working files in `.ata/work`, which are notes and no evidence.
 //! - `final_report`: grouped final-check report, coverage summary, and end-state classification.
+//! - `generator`: custom input generators for `ata diff` and `ata --final`, and their content digests.
 //! - `unshared`: files that the old program names and that neither program gets.
 //! - `status`: `ata` alone, how the migration stands and what to do next.
 //! - `inputs`: `ata inputs`, the recorded inputs that an agent may see.
@@ -76,6 +77,7 @@ mod channel;
 pub mod diff;
 pub mod example;
 pub mod final_report;
+pub mod generator;
 pub mod hidden;
 pub mod independence;
 pub mod inputs;

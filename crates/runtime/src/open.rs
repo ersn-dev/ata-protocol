@@ -4,6 +4,7 @@
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use ata_host::store::FsStore;
@@ -494,15 +495,35 @@ pub(crate) fn input_maker(
     source: Option<&str>,
     budget: &CheckBudget,
 ) -> Box<InputMaker> {
-    let marks = SavedDiff::read(&FsStore::new(root.to_owned()))
+    let saved = SavedDiff::read(&FsStore::new(root.to_owned()))
         .ok()
-        .flatten()
-        .map(|saved| saved.run_marks())
+        .flatten();
+    let marks = saved.as_ref().map(SavedDiff::run_marks).unwrap_or_default();
+    let generators = saved
+        .as_ref()
+        .map(|s| s.generators.clone())
         .unwrap_or_default();
+    let allow_plain_cli = crate::start::is_generated_manifest(tool.manifest());
+    let timeout_seconds = saved
+        .as_ref()
+        .map(|s| s.timeout_seconds)
+        .filter(|&secs| secs > 0)
+        .unwrap_or(u64::from(crate::start::DEFAULT_TIMEOUT_SECONDS));
+    let memory_mb = saved
+        .as_ref()
+        .map(|s| s.memory_mb)
+        .unwrap_or(ata_host::DEFAULT_MEMORY_MB);
     let original = tool.original(tool_session(root, workspace, tool.target_name(), source));
     Box::new(
         InputMaker::new(Box::new(original), budget.clone(), MakeLimits::default())
-            .with_marks(marks),
+            .with_marks(marks)
+            .with_generators(
+                root.to_owned(),
+                generators,
+                allow_plain_cli,
+                Duration::from_secs(timeout_seconds),
+                memory_mb,
+            ),
     )
 }
 

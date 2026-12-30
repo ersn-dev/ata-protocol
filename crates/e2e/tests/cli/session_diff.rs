@@ -315,8 +315,15 @@ fn only_two_commands_take_the_options_of_ata_diff() {
         );
     }
     assert!(!project.path(LAST).exists());
-    let generator = project.message(&["add", "python3 gen.py", "--as", "generator"]);
-    assert!(generator.contains("--old and --new"), "{generator}");
+    // Saving a generator is allowed on hand-written manifests (used by ata --final).
+    project.write("gen.py", "print()\n");
+    let saved = project.ata(&["add", "python3 gen.py", "--as", "generator"], 0);
+    assert_eq!(saved["as"], "generator", "{saved}");
+    assert_eq!(saved["next"], "ata --final inc", "{saved}");
+    project.ata(
+        &["add", "python3 gen.py", "--as", "generator", "--remove"],
+        0,
+    );
 }
 
 #[test]
@@ -684,7 +691,6 @@ fn a_generator_gives_more_inputs_and_its_failures_are_errors() {
     let group = &found["groups"][0];
     assert_eq!(group["example"]["generated"], true, "{group}");
     assert_eq!(group["example"]["input"], json!({"args": ["2000"]}));
-    assert!(found["notes"].to_string().contains("ata add FILE"));
     let shown = project.shown(&["diff"]);
     assert!(
         shown.starts_with(

@@ -25,15 +25,15 @@ pub use group::{
     FileDifference, Group, LineDifference, Stream, file_status, first_difference,
     first_file_difference, is_hidden,
 };
+pub(crate) use input::{Program, join, read_input, split, text_or_bytes, value_start};
 pub use input::{ProgramInput, read_inputs, read_samples};
-pub(crate) use input::{join, read_input, split, text_or_bytes, value_start};
 pub(crate) use kept::describe_literal;
 pub(crate) use reader::{check_reader, database_of, matches};
 pub use recording::{RecordingDiff, RecordingGroup};
 pub use session::{SessionDiffRequest, diff_session};
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fmt, mem,
     path::{Path, PathBuf},
     process::Command,
@@ -50,16 +50,19 @@ use ata_host::{
 };
 use ata_types::api::{ApiError, ErrorCode};
 
-use crate::{final_report::propose_ignoring_stderr, proposals::OptionProposal};
+use crate::{
+    final_report::propose_ignoring_stderr,
+    generator::{COUNT_ENV, SEED_ENV},
+    proposals::OptionProposal,
+};
 use copies::{Copies, ProjectCopy};
 use group::{Groups, Names, differing};
-use input::Program;
 use multiply::Maker;
 use reader::Reader;
 
 /// Bound on each captured stream; an input whose output exceeds it is not compared. Also how
 /// much of the files that a run writes is kept to show it; larger ones are compared by digest.
-const MAX_CAPTURE: usize = 4 << 20;
+pub(crate) const MAX_CAPTURE: usize = 4 << 20;
 /// For how many groups a smaller input is searched, how many inputs are tried for each, and
 /// how long all of it may take.
 const SHRUNK_GROUPS: usize = 5;
@@ -337,11 +340,6 @@ impl DiffReport {
                 "{} of the recorded inputs did not run, because they are more than one run of a program.",
                 self.skipped
             ));
-        }
-        if self.generated > 0 {
-            note(
-                "The final check does not use the inputs from the generator. To keep one, write it to a file and run ata add FILE.",
-            );
         }
         if self.dropped > 0 {
             note(&format!(
@@ -1026,6 +1024,10 @@ impl Program {
         };
         let asked = ProgramInput {
             args: vec![count.to_string()],
+            env: BTreeMap::from([
+                (SEED_ENV.to_owned(), "0".to_owned()),
+                (COUNT_ENV.to_owned(), count.to_string()),
+            ]),
             ..ProgramInput::default()
         };
         let output = copies.lend(|copy| self.run(copies, copy, &asked, timeout, memory_mb));
@@ -1047,18 +1049,36 @@ impl Program {
         }
         let text = String::from_utf8(output.stdout)
             .map_err(|_| failed("printed something that is not UTF-8".into()))?;
-        let printed = text.lines().count();
-        if printed > count {
+        let non_empty: Vec<&str> = text
+            .lines()
+            .filter(|entry| !entry.trim().is_empty())
+            .collect();
+        if non_empty.len() > count {
             return Err(failed(format!(
-                "printed {printed} inputs, more than the {count} it was asked for with its last argument"
+                "printed {} inputs, more than the {count} it was asked for with its last argument",
+                non_empty.len()
             )));
         }
-        read_inputs(&text).map_err(|err| {
+        let joined = non_empty.join("\n");
+        let parsed = crate::start::Inputs::new(Vec::new(), Some(&joined)).map_err(|err| {
             failed(format!(
                 "printed something else than inputs: {}",
                 err.message
             ))
-        })
+        })?;
+        let mut inputs = Vec::with_capacity(parsed.scenarios.len());
+        for scenario in &parsed.scenarios {
+            if let Some(plain) = parsed.plain.get(&scenario.scenario_id) {
+                inputs.push(plain.clone());
+            } else if let Some(cli) = ProgramInput::from_scenario(scenario) {
+                inputs.push(cli);
+            } else {
+                return Err(failed(
+                    "printed a scenario that is not one run of a program".into(),
+                ));
+            }
+        }
+        Ok(inputs)
     }
 
     /// Run the program on one input in `copy`, and see what it changed there. The error says why the run

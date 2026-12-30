@@ -1,5 +1,5 @@
 //! `ata add`: record more inputs of a migration, or save a program that prints inputs for
-//! `ata diff`.
+//! `ata diff` and `ata --final`.
 
 use std::{path::PathBuf, slice};
 
@@ -15,9 +15,10 @@ use crate::{
     RuntimeConfig,
     channel::daily,
     diff::{check_generator, invalid},
+    generator::generator_identity,
     open::{open, project_root, store_for},
     proposals::OptionProposal,
-    start::{Inputs, MARKS_DROPPED, nothing_set_up},
+    start::{DEFAULT_TIMEOUT_SECONDS, Inputs, MARKS_DROPPED, nothing_set_up},
     unshared,
     work::{NOT_SAVED, SavedDiff},
 };
@@ -40,7 +41,7 @@ pub enum Added {
     Inputs(String),
     /// The command line of a program that prints such lines.
     Generator(String),
-    /// The command line of a saved generator that `ata diff` must no longer run.
+    /// The command line of a saved generator that must no longer run.
     RemovedGenerator(String),
 }
 
@@ -86,19 +87,27 @@ pub fn add(
     let text = match request.what {
         Added::Inputs(text) => text,
         Added::Generator(line) => {
-            if !is_generated {
-                return Err(invalid(
-                    "a generator is only for ata diff, which works with a migration set up with ata start --old and --new",
-                ));
-            }
             check_generator(&line, &runtime.root)?;
-            let (mut saved, is_rebuilt) = SavedDiff::load(&store, &runtime.root)?;
-            notes.extend(is_rebuilt.then(|| NOT_SAVED.to_owned()));
+            generator_identity(&line, &runtime.root)?;
+            let mut saved = if is_generated {
+                let (saved, is_rebuilt) = SavedDiff::load(&store, &runtime.root)?;
+                notes.extend(is_rebuilt.then(|| NOT_SAVED.to_owned()));
+                saved
+            } else {
+                SavedDiff::read(&store)?.unwrap_or_else(|| SavedDiff {
+                    timeout_seconds: DEFAULT_TIMEOUT_SECONDS.into(),
+                    ..SavedDiff::default()
+                })
+            };
             let generators = saved.generators.entry(part.clone()).or_default();
             if !generators.contains(&line) {
                 generators.push(line);
                 saved.write(&store)?;
             }
+            let next = match is_generated {
+                true => "ata diff".into(),
+                false => format!("ata --final {part}"),
+            };
             return Ok(AddReport {
                 part,
                 inputs: None,
@@ -106,11 +115,14 @@ pub fn add(
                 repeated: 0,
                 proposals: Vec::new(),
                 notes,
-                next: "ata diff".into(),
+                next,
             });
         }
         Added::RemovedGenerator(line) => {
-            let mut saved = SavedDiff::read(&store)?.unwrap_or_default();
+            let mut saved = SavedDiff::read(&store)?.unwrap_or_else(|| SavedDiff {
+                timeout_seconds: DEFAULT_TIMEOUT_SECONDS.into(),
+                ..SavedDiff::default()
+            });
             let generators = saved.generators.entry(part.clone()).or_default();
             let Some(index) = generators.iter().position(|known| *known == line) else {
                 return Err(invalid(match generators.is_empty() {
@@ -126,6 +138,10 @@ pub fn add(
                 saved.generators.remove(&part);
             }
             saved.write(&store)?;
+            let next = match is_generated {
+                true => "ata diff".into(),
+                false => format!("ata --final {part}"),
+            };
             return Ok(AddReport {
                 part,
                 inputs: None,
@@ -133,7 +149,7 @@ pub fn add(
                 repeated: 0,
                 proposals: Vec::new(),
                 notes,
-                next: "ata diff".into(),
+                next,
             });
         }
     };
