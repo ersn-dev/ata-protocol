@@ -235,7 +235,7 @@ fn sample_files_wait_for_the_user_too() {
     // The same command goes on after the approval.
     let published = project.ata(&["start", "--samples", "samples"], 0);
     assert_eq!(unit_status(&published), "recorded", "{published}");
-    project.ata(&["diff"], 0);
+    project.ata(&["diff", "--extra", "0"], 0);
 }
 
 #[test]

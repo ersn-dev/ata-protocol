@@ -203,8 +203,8 @@ fn concurrent_two_folder_migrations_stay_isolated_under_one_authority() {
                 Spec {
                     old_program: ALPHA_OLD,
                     new_program: ALPHA_NEW_RIGHT,
-                    initial_inputs: "{\"args\":[\"10\"]}\n{\"args\":[\"20\"]}\n",
-                    more_inputs: "{\"args\":[\"30\"]}\n",
+                    initial_inputs: "{\"args\":[\"12345\"]}\n{\"args\":[\"12346\"]}\n",
+                    more_inputs: "{\"args\":[\"12347\"]}\n",
                     diff_exit: 0,
                     gate_exit: 0,
                 },
@@ -224,8 +224,8 @@ fn concurrent_two_folder_migrations_stay_isolated_under_one_authority() {
                 Spec {
                     old_program: BETA_OLD,
                     new_program: BETA_NEW_WRONG,
-                    initial_inputs: "{\"args\":[\"100\"]}\n{\"args\":[\"200\"]}\n",
-                    more_inputs: "{\"args\":[\"300\"]}\n",
+                    initial_inputs: "{\"args\":[\"87651\"]}\n{\"args\":[\"87652\"]}\n",
+                    more_inputs: "{\"args\":[\"87653\"]}\n",
                     diff_exit: 1,
                     gate_exit: 1,
                 },
@@ -255,10 +255,10 @@ fn concurrent_two_folder_migrations_stay_isolated_under_one_authority() {
     // Each folder lists only its own inputs.
     let listed = |root: &Path| run_json(root, &data_home, &["inputs", "main"], 0).to_string();
     let (right_listed, wrong_listed) = (listed(&right_root), listed(&wrong_root));
-    assert!(right_listed.contains("\"10\"") && right_listed.contains("\"30\""));
-    assert!(!right_listed.contains("\"100\"") && !right_listed.contains("\"300\""));
-    assert!(wrong_listed.contains("\"100\"") && wrong_listed.contains("\"300\""));
-    assert!(!wrong_listed.contains("\"10\"") && !wrong_listed.contains("\"30\""));
+    assert!(right_listed.contains("\"12345\"") && right_listed.contains("\"12347\""));
+    assert!(!right_listed.contains("\"87651\"") && !right_listed.contains("\"87653\""));
+    assert!(wrong_listed.contains("\"87651\"") && wrong_listed.contains("\"87653\""));
+    assert!(!wrong_listed.contains("\"12345\"") && !wrong_listed.contains("\"12347\""));
 
     // Each recorded baseline holds only its own inputs and observations (no cross-talk).
     let baseline = |root: &Path, report: &Value| {

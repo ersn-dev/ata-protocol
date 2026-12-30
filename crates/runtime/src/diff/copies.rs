@@ -6,7 +6,7 @@ use std::{
     env,
     ffi::OsString,
     fs::{self, File},
-    io::{self, Read as _},
+    io::{self, Read as _, Write as _},
     path::{Component, Path, PathBuf},
     slice,
     sync::Mutex,
@@ -15,7 +15,7 @@ use std::{
 
 use ata_host::{
     folder::slash_path,
-    free_space,
+    free_space, portable_path,
     working_copy::{
         self, COARSE_TICK, Difference, Kind, Root, Source, Stamp, Stamps, differing, holds_copies,
         is_unchanged, remove_all, replace_paths,
@@ -319,6 +319,17 @@ fn stamps(folder: &Path, root: &Path, hash_since: SystemTime) -> io::Result<Stam
     working_copy::stamps_since(folder, |path| holds_copies(path, root, PREFIX), hash_since)
 }
 
+/// Per-input files staged into a [`ProjectCopy`] before a run.
+#[derive(Debug)]
+pub(super) struct Staged {
+    /// Stamps of `around` immediately after staging, used as the baseline for detecting what the
+    /// program itself changed.
+    stamps: Stamps,
+    /// Staged file contents keyed by path relative to `around` (matching `Stamps` keys), used
+    /// to detect whether a program modified a staged file on the same coarse mtime tick.
+    bytes: BTreeMap<PathBuf, Vec<u8>>,
+}
+
 /// One copy of the project, in a folder of its own.
 #[derive(Debug)]
 pub(super) struct ProjectCopy {
@@ -367,30 +378,195 @@ impl ProjectCopy {
             .map_err(|err| format!("the project folder could not be copied: {err}"))
     }
 
+    /// Stage per-input `files` into this copy before launching a program. Returns `None` when
+    /// `files` is empty.
+    pub(super) fn stage_files(
+        &mut self,
+        copies: &Copies,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<Option<Staged>, String> {
+        if files.is_empty() {
+            return Ok(None);
+        }
+        let failed = |rel: &Path, err: io::Error| format!("input file {}: {err}", slash_path(rel));
+        let root_meta = fs::metadata(&self.folder).map_err(|err| failed(Path::new("."), err))?;
+        if !root_meta.is_dir() {
+            return Err("project copy folder is not a directory".into());
+        }
+        let mut resolved = Vec::with_capacity(files.len());
+        for (rel_str, content) in files {
+            let rel = portable_path(rel_str)
+                .map_err(|err| format!("input file {rel_str:?} is invalid: {err}"))?;
+            if is_ignored(&rel) {
+                return Err(format!(
+                    "input file {rel_str:?}: cannot stage into an ignored folder"
+                ));
+            }
+            resolved.push((rel, content));
+        }
+        // Pre-validate every parent component and target before touching disk so a symlink or
+        // collision fails without partial writes or escaping the copy.
+        for (rel, _) in &resolved {
+            let mut cur = self.folder.clone();
+            let mut rel_dir = PathBuf::new();
+            if let Some(parent) = rel.parent() {
+                for component in parent.components() {
+                    cur.push(component);
+                    rel_dir.push(component);
+                    match fs::symlink_metadata(&cur) {
+                        Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+                        Ok(meta) if meta.is_symlink() => {
+                            return Err(format!(
+                                "input file {}: parent {} is a symlink",
+                                slash_path(rel),
+                                slash_path(&rel_dir),
+                            ));
+                        }
+                        Ok(meta) if meta.is_dir() => {}
+                        Ok(_) => {
+                            return Err(format!(
+                                "input file {}: parent {} is not a directory",
+                                slash_path(rel),
+                                slash_path(&rel_dir),
+                            ));
+                        }
+                        Err(err) => return Err(failed(rel, err)),
+                    }
+                }
+            }
+            let dest = self.folder.join(rel);
+            match fs::symlink_metadata(&dest) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Ok(meta) if meta.is_symlink() => {
+                    return Err(format!(
+                        "input file {} cannot write through a symlink",
+                        slash_path(rel),
+                    ));
+                }
+                Ok(meta) if meta.is_dir() => {
+                    return Err(format!(
+                        "input file {} collides with a directory",
+                        slash_path(rel),
+                    ));
+                }
+                Ok(meta) if meta.is_file() => {}
+                Ok(_) => {
+                    return Err(format!(
+                        "input file {} collides with a non-regular file",
+                        slash_path(rel),
+                    ));
+                }
+                Err(err) => return Err(failed(rel, err)),
+            }
+        }
+        self.ready = false;
+        let mut bytes_by_key = BTreeMap::new();
+        for (rel, content) in resolved {
+            let mut cur = self.folder.clone();
+            let mut rel_dir = PathBuf::new();
+            if let Some(parent) = rel.parent() {
+                for component in parent.components() {
+                    cur.push(component);
+                    rel_dir.push(component);
+                    match fs::symlink_metadata(&cur) {
+                        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                            fs::create_dir(&cur).map_err(|err| failed(&rel, err))?;
+                        }
+                        Ok(meta) if meta.is_dir() && !meta.is_symlink() => {}
+                        Ok(meta) if meta.is_symlink() => {
+                            return Err(format!(
+                                "input file {}: parent {} is a symlink",
+                                slash_path(&rel),
+                                slash_path(&rel_dir),
+                            ));
+                        }
+                        Ok(_) => {
+                            return Err(format!(
+                                "input file {}: parent {} is not a directory",
+                                slash_path(&rel),
+                                slash_path(&rel_dir),
+                            ));
+                        }
+                        Err(err) => return Err(failed(&rel, err)),
+                    }
+                }
+            }
+            let dest = self.folder.join(&rel);
+            match fs::symlink_metadata(&dest) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Ok(meta) if meta.is_file() && !meta.is_symlink() => {
+                    remove_regular_file(&dest).map_err(|err| failed(&rel, err))?;
+                }
+                Ok(meta) if meta.is_symlink() => {
+                    return Err(format!(
+                        "input file {} cannot write through a symlink",
+                        slash_path(&rel),
+                    ));
+                }
+                Ok(meta) if meta.is_dir() => {
+                    return Err(format!(
+                        "input file {} collides with a directory",
+                        slash_path(&rel),
+                    ));
+                }
+                Ok(_) => {
+                    return Err(format!(
+                        "input file {} collides with a non-regular file",
+                        slash_path(&rel),
+                    ));
+                }
+                Err(err) => return Err(failed(&rel, err)),
+            }
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&dest)
+                .map_err(|err| failed(&rel, err))?;
+            file.write_all(content).map_err(|err| failed(&rel, err))?;
+            file.flush().map_err(|err| failed(&rel, err))?;
+            bytes_by_key.insert(Path::new(&copies.name).join(&rel), content.clone());
+        }
+        let staged_stamps = stamps(&self.around, &copies.root.path, copies.started)
+            .map_err(|err| format!("could not scan staged input files: {err}"))?;
+        Ok(Some(Staged {
+            stamps: staged_stamps,
+            bytes: bytes_by_key,
+        }))
+    }
+
     /// What the last run changed. That is then put back, or the next run gets a new copy.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn changes(&mut self, copies: &Copies) -> io::Result<FileChanges> {
-        self.changes_with(copies, true)
+        self.changes_with(copies, true, None)
     }
 
     /// What the last run changed; records project-relative changed file paths when
     /// `record_observed` is true (including `--ignore-file` and `--read-with` matches).
+    /// Untouched `staged` per-input files are excluded from the reported changes and cleaned up
+    /// when restoring the copy to the clean project state.
     pub(super) fn changes_with(
         &mut self,
         copies: &Copies,
         record_observed: bool,
+        staged: Option<&Staged>,
     ) -> io::Result<FileChanges> {
         self.ready = false;
         let after_stamps = stamps(&self.around, &copies.root.path, copies.started)?;
-        let differing = differing(&self.before, &after_stamps);
-        if differing.is_empty() {
-            self.ready = true;
+        let baseline = staged.map_or(&self.before, |s| &s.stamps);
+        let run_diff = differing(baseline, &after_stamps);
+        if run_diff.is_empty() {
+            if staged.is_some() {
+                let restore = differing(&self.before, &after_stamps);
+                self.ready = self.put_back(copies, &restore).unwrap_or(false);
+            } else {
+                self.ready = true;
+            }
             return Ok(FileChanges::new());
         }
         let mut changes = FileChanges::new();
         let mut room = MAX_CAPTURE;
         let mut by_command = BTreeMap::new();
-        for (path, before, after) in &differing {
+        for (path, before, after) in &run_diff {
             let inside_project = path.strip_prefix(&copies.name).ok();
             let shown = match inside_project {
                 Some(path) => path.to_owned(),
@@ -398,7 +574,12 @@ impl ProjectCopy {
             };
             let was = before.as_ref().map(|stamp| stamp.kind);
             let now = after.as_ref().map(|stamp| stamp.kind);
-            let same = || is_unchanged(&self.around, slice::from_ref(&copies.project), path);
+            let same = || -> io::Result<bool> {
+                if let Some(expected) = staged.and_then(|s| s.bytes.get(path)) {
+                    return Ok(fs::read(self.around.join(path))? == *expected);
+                }
+                is_unchanged(&self.around, slice::from_ref(&copies.project), path)
+            };
             if record_observed
                 && let Some(rel) = inside_project
                 && !is_ignored(rel)
@@ -412,7 +593,7 @@ impl ProjectCopy {
                     Some(Kind::File) | Some(Kind::Link) => was != now || !same()?,
                     Some(Kind::Folder) => was != Some(Kind::Folder) && !has_child(&after_stamps),
                     Some(Kind::Other) => true,
-                    None => was != Some(Kind::Folder) || !has_child(&self.before),
+                    None => was != Some(Kind::Folder) || !has_child(baseline),
                 };
                 if is_changed_entry {
                     copies.record_observed(rel);
@@ -428,7 +609,7 @@ impl ProjectCopy {
                 && let Some(reader) = copies.reader_for(&database)
             {
                 if !copies.ignores(&database) {
-                    by_command.insert(database, (reader, self.before.contains_key(&inner)));
+                    by_command.insert(database, (reader, baseline.contains_key(&inner)));
                 }
                 continue;
             }
@@ -470,7 +651,12 @@ impl ProjectCopy {
             changes.insert(shown, change);
         }
         if by_command.is_empty() {
-            self.ready = self.put_back(copies, &differing).unwrap_or(false);
+            let restore = if staged.is_some() {
+                differing(&self.before, &after_stamps)
+            } else {
+                run_diff
+            };
+            self.ready = self.put_back(copies, &restore).unwrap_or(false);
             return Ok(changes);
         }
         // Last, because a command may change files as well: one for a database can leave others.
@@ -596,6 +782,26 @@ impl ProjectCopy {
             // Copy 1 is not copy 10.
             after.first().is_some_and(u8::is_ascii_digit)
         })
+    }
+}
+
+fn remove_regular_file(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+            #[cfg(windows)]
+            {
+                let mut perms = fs::symlink_metadata(path)?.permissions();
+                if perms.readonly() {
+                    #[allow(clippy::permissions_set_readonly_false)]
+                    perms.set_readonly(false);
+                    fs::set_permissions(path, perms)?;
+                    return fs::remove_file(path);
+                }
+            }
+            Err(err)
+        }
+        Err(err) => Err(err),
     }
 }
 
@@ -921,5 +1127,80 @@ mod tests {
             .map(str::to_owned)
             .collect();
         assert_eq!(copies.observed_files(), expected);
+    }
+
+    #[test]
+    fn staged_input_files_are_hidden_when_untouched_reported_when_modified_and_restored() {
+        let (_around, project) = project();
+        let copies = Copies::new(&project, &[], Vec::new()).unwrap();
+        copies.lend(|copy| {
+            let staged_files: BTreeMap<String, Vec<u8>> = [
+                ("inputs/rules.txt".into(), b"allow 10\n".to_vec()),
+                ("data/a.txt".into(), b"overwritten\n".to_vec()),
+            ]
+            .into();
+
+            // 1. Untouched staged files: no FileChanges, no observed_files, cleanly restored.
+            copy.prepare(&copies).unwrap();
+            let staged = copy.stage_files(&copies, &staged_files).unwrap();
+            assert_eq!(
+                fs::read(copy.folder.join("inputs/rules.txt")).unwrap(),
+                b"allow 10\n"
+            );
+            assert_eq!(
+                fs::read(copy.folder.join("data/a.txt")).unwrap(),
+                b"overwritten\n"
+            );
+            let changes = copy.changes_with(&copies, true, staged.as_ref()).unwrap();
+            assert!(changes.is_empty(), "{changes:?}");
+            assert!(copies.observed_files().is_empty());
+            copy.prepare(&copies).unwrap();
+            assert!(!copy.folder.join("inputs/rules.txt").exists());
+            assert_eq!(fs::read(copy.folder.join("data/a.txt")).unwrap(), b"a");
+
+            // 2. Program modifies one staged file, removes another, and creates a sibling.
+            let staged = copy.stage_files(&copies, &staged_files).unwrap();
+            fs::write(copy.folder.join("inputs/rules.txt"), "edited\n").unwrap();
+            fs::write(copy.folder.join("inputs/out.txt"), "new\n").unwrap();
+            fs::remove_file(copy.folder.join("data/a.txt")).unwrap();
+            let changes = copy.changes_with(&copies, true, staged.as_ref()).unwrap();
+            assert_eq!(
+                changes.get(Path::new("inputs/rules.txt")),
+                Some(&FileChange::Modified(content("edited\n")))
+            );
+            assert_eq!(
+                changes.get(Path::new("inputs/out.txt")),
+                Some(&FileChange::Added(content("new\n")))
+            );
+            assert_eq!(
+                changes.get(Path::new("data/a.txt")),
+                Some(&FileChange::Removed)
+            );
+            // Parent dir created by staging is not reported as added.
+            assert!(!changes.contains_key(Path::new("inputs")));
+            // Restored cleanly for the next run.
+            copy.prepare(&copies).unwrap();
+            assert!(!copy.folder.join("inputs").exists());
+            assert_eq!(fs::read(copy.folder.join("data/a.txt")).unwrap(), b"a");
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stage_files_rejects_symlinked_directory_and_never_writes_outside_copy() {
+        use std::os::unix::fs::symlink;
+
+        let (around, project) = project();
+        let outside = around.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        symlink(&outside, project.join("escape")).unwrap();
+        let copies = Copies::new(&project, &[], Vec::new()).unwrap();
+        copies.lend(|copy| {
+            let files: BTreeMap<String, Vec<u8>> =
+                [("escape/pwned.txt".into(), b"nope".to_vec())].into();
+            let err = copy.stage_files(&copies, &files).unwrap_err();
+            assert!(err.contains("is a symlink"), "{err}");
+            assert!(!outside.join("pwned.txt").exists());
+        });
     }
 }

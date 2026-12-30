@@ -306,13 +306,13 @@ fn too_few_possible_inputs_are_all_made() {
         request(vec![input("f", json!([true, true]))], 30),
     )
     .unwrap();
-    assert_eq!(batch.entries.len(), 3);
+    assert_eq!(batch.entries.len(), 2);
     assert!(batch.exhausted);
 }
 
 #[test]
 fn inputs_that_cannot_be_varied_give_an_empty_exhausted_batch() {
-    for inputs in [Vec::new(), vec![input("f", json!([null]))]] {
+    for inputs in [Vec::new(), vec![input("f", json!([]))]] {
         let fake = Fake::new(same);
         let runs = Rc::clone(&fake.runs);
         let batch = make(fake, request(inputs, 30)).unwrap();
@@ -325,11 +325,56 @@ fn inputs_that_cannot_be_varied_give_an_empty_exhausted_batch() {
 #[test]
 fn the_only_input_that_varies_is_found_among_many() {
     let mut inputs: Vec<Scenario> = (0..400)
-        .map(|n| input(&format!("f{n}"), json!([null])))
+        .map(|n| input(&format!("f{n}"), json!([])))
         .collect();
     inputs.push(input("f", json!([true])));
     let batch = make(Fake::new(same), request(inputs, 1)).unwrap();
     assert_eq!(batch.entries.len(), 1);
+}
+
+#[test]
+fn input_maker_respects_fixed_marks_on_run_scenarios() {
+    use std::collections::BTreeMap;
+
+    use ata_host::multiply::RunMarks;
+    use ata_types::value::{Data, Value};
+
+    let seed = Scenario::from_body(json!({
+        "steps": [{
+            "action": "run",
+            "input": {
+                "$map": [
+                    ["args", ["fixed-arg", "42"]]
+                ]
+            }
+        }],
+        "points": {"after": {"after_step": 0, "components": ["result", "stdout"]}}
+    }))
+    .unwrap();
+    let mut marks = BTreeMap::new();
+    marks.insert(
+        seed.scenario_id.clone(),
+        RunMarks {
+            fixed_args: BTreeSet::from([0]),
+            ..RunMarks::default()
+        },
+    );
+    let mut maker = Fake::new(same)
+        .maker(CheckBudget::new(Duration::ZERO), MakeLimits::default())
+        .with_marks(marks);
+    let batch = maker.make(request(vec![seed], 10)).unwrap();
+    assert_eq!(batch.entries.len(), 10);
+    for entry in &batch.entries {
+        let val = Value::from_json(&entry.scenario.body["steps"][0]["input"]).unwrap();
+        let Data::Map(entries) = val.data else {
+            panic!("map");
+        };
+        let Data::List(args) = &entries[0].1.data else {
+            panic!("args");
+        };
+        assert!(matches!(&args[0].data, Data::String(s) if s == "fixed-arg"));
+        assert!(matches!(&args[1].data, Data::String(s) if s != "42"));
+    }
 }
 
 #[test]

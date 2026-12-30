@@ -18,11 +18,12 @@ if not args:
     sys.stderr.write("usage: greet NAME\n")
     sys.exit(2)
 if args == ["--show"]:
-    sys.stdout.write(open("greeting.txt").read())
+    sys.stdout.buffer.write(open("greeting.txt", "rb").read())
     sys.exit(0)
-text = os.environ.get("GREETING", "hello") + " " + " ".join(args) + sys.stdin.read() + "\n"
-open("greeting.txt", "w").write(text)
-sys.stdout.write(text)
+head = (os.environ.get("GREETING", "hello") + " " + " ".join(args)).encode("utf-8")
+data = head + sys.stdin.buffer.read() + b"\n"
+open("greeting.txt", "wb").write(data)
+sys.stdout.buffer.write(data)
 "#;
 
 const PORT: &str = r#"from os import environ
@@ -35,12 +36,12 @@ def main(params):
         print("usage: greet NAME", file=stderr)
         exit(2)
     if len(params) == 1 and params[0] == "--show":
-        stdout.write(store.read_text())
+        stdout.buffer.write(store.read_bytes())
         return
     prefix = environ.get("GREETING", "hello")
-    line = f"{prefix} {' '.join(params)}{stdin.read()}\n"
-    store.write_text(line)
-    stdout.write(line)
+    payload = f"{prefix} {' '.join(params)}".encode("utf-8") + stdin.buffer.read() + b"\n"
+    store.write_bytes(payload)
+    stdout.buffer.write(payload)
 
 main(argv[1:])
 "#;

@@ -41,6 +41,7 @@ pub struct RecordedInput {
 
 /// What the programs are given for one recorded input.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum InputBody {
     /// One run of a program, with its marks.
     Program(ProgramInput),

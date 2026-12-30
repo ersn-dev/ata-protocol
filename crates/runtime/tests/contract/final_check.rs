@@ -540,6 +540,8 @@ for line in sys.stdin:
     assert!(ujson.get("hidden_not_counted").is_some());
     assert!(ujson.get("event").is_some());
     assert!(ujson.get("tool").is_some());
+    assert!(ujson.get("fixed_positions").is_none());
+    assert!(u.fixed_positions.is_empty());
 
     // 2. Propose --ignore-stderr under default `ask` mode -> waits for decision.
     let proposed = runtime
@@ -780,4 +782,147 @@ for line in sys.stdin:
             "{unit_json}"
         );
     }
+}
+
+#[test]
+fn final_check_surfaces_explicit_fixed_positions_in_report_and_json() {
+    use ata_host::store::FsStore;
+    use ata_runtime::{
+        InitOptions, ToolSource,
+        work::{Marks, SavedDiff},
+    };
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("project");
+    fs::create_dir_all(root.join("old")).unwrap();
+    fs::create_dir_all(root.join("new")).unwrap();
+    fs::create_dir_all(root.join("tool")).unwrap();
+    fs::write(
+        root.join("old/app.py"),
+        "import sys\nprint(','.join(sys.argv[1:]))\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("new/app.py"),
+        "import sys\nprint(','.join(sys.argv[1:]))\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("tool/discover.py"),
+        "import json, sys\njson.load(sys.stdin)\nprint(json.dumps({'ok': {'units': [{'id': 'app', 'source': 'old'}]}}))\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("tool/prepare.py"),
+        "import json, sys\njson.load(sys.stdin)\nprint(json.dumps({'ok': {'artifacts': {'new': 'app.py'}}}))\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("tool/driver.py"),
+        r#"import base64, json, os, subprocess, sys
+script = None
+for line in sys.stdin:
+    if not line.strip(): continue
+    req = json.loads(line)
+    rid, method, params = req["id"], req["method"], req.get("params", {})
+    if method == "initialize":
+        b = params.get("bindings", {})
+        script = b["artifacts"]["new"] if "artifacts" in b and "new" in b["artifacts"] else os.path.join(b["original_files"]["old"], "app.py")
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"protocol": "ata-driver-batch/0", "name": "mini", "version": "1.0.0", "execution": "batch", "observations": ["stdout"]}}), flush=True)
+    elif method == "execute":
+        obs = []
+        for sc in params["scenarios"]:
+            inp = dict(sc["body"]["steps"][0]["input"]["$map"])
+            args = inp.get("args", [])
+            p = subprocess.run([sys.executable, script, *args], capture_output=True)
+            obs.append({"schema": "urn:ata-protocol:schema:scenario:0", "scenario_id": sc["scenario_id"], "point": "end", "observation": {"stdout": {"$bytes": base64.b64encode(p.stdout).decode("ascii")}}})
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": {"observations": obs, "failures": []}}), flush=True)
+    elif method == "shutdown":
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, "result": None}), flush=True)
+        break
+"#,
+    )
+    .unwrap();
+    let sc = Scenario::from_body(json!({
+        "steps": [{"action": "run", "input": {"$map": [["args", ["locked", "42"]]]}}],
+        "points": {"end": {"after_step": 0, "components": ["stdout"]}}
+    }))
+    .unwrap();
+    fs::write(
+        root.join("tool/pool.jsonl"),
+        format!("{}\n", canonical_json(&sc.to_json()).unwrap()),
+    )
+    .unwrap();
+    let manifest = json!({
+        "schema": "urn:ata-protocol:schema:manifest:0",
+        "name": "mini-fixed",
+        "version": "1.0.0",
+        "files": {"discover": "discover.py", "prepare": "prepare.py", "driver": "driver.py", "pool": "pool.jsonl"},
+        "original_files": {"old": "old"},
+        "scenario_pools": {"app": "pool"},
+        "operations": {"discover": {"mode": "default", "command": ["python3", "discover.py"]}},
+        "sources": {"old": {"driver": {"name": "mini", "version": "1.0.0", "execution": "batch", "command": ["python3", "driver.py"], "files": ["driver"], "inputs": {"original_files": ["old"]}, "slots": {"observations": ["stdout"]}}}},
+        "targets": {"new": {"prepare": {"mode": "default", "command": ["python3", "prepare.py"]}, "policy": {"copy_scan": {"enabled": false}}, "driver": {"name": "mini", "version": "1.0.0", "execution": "batch", "command": ["python3", "driver.py"], "files": ["driver"], "inputs": {"artifacts": ["new"]}, "slots": {"observations": ["stdout"]}}}}
+    });
+    fs::write(
+        root.join("tool/ata-tool.json"),
+        canonical_json(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    let config = ata_runtime::RuntimeConfig {
+        key_dir: Some(temp.path().join("keys")),
+        check_budget: Duration::ZERO,
+        ..Default::default()
+    };
+    let mut runtime = Runtime::init(
+        root.clone(),
+        InitOptions {
+            tool: ToolSource::Manifest("tool/ata-tool.json".into()),
+            source: None,
+            target: Some("new".into()),
+            workspace: "new".into(),
+            snapshot: false,
+        },
+        config,
+    )
+    .unwrap();
+    runtime.record(RecordRequest { units: None }).unwrap();
+
+    let store = FsStore::with_key_dir(root.clone(), temp.path().join("keys"));
+    let mut saved = SavedDiff {
+        old: "python3 old/app.py".into(),
+        new: "python3 new/app.py".into(),
+        timeout_seconds: 10,
+        ..SavedDiff::default()
+    };
+    saved.marks.insert(
+        sc.scenario_id.clone(),
+        Marks {
+            fixed_args: vec![0],
+            fixed_stdin: true,
+            fixed_files: BTreeSet::from(["rules.txt".into()]),
+            fixed_env: BTreeSet::from(["MODE".into()]),
+            ..Marks::default()
+        },
+    );
+    saved.write(&store).unwrap();
+
+    let report = runtime
+        .final_check(
+            vec!["app".into()],
+            GateEnvironment::Local,
+            VerificationMode::Default,
+            false,
+        )
+        .unwrap();
+    let expected = vec![
+        "args[0]".to_owned(),
+        "env[\"MODE\"]".to_owned(),
+        "files[\"rules.txt\"]".to_owned(),
+        "stdin".to_owned(),
+    ];
+    assert_eq!(report.units[0].fixed_positions, expected);
+    let unit_json = &response::final_report(&report)["units"][0];
+    assert_eq!(unit_json["fixed_positions"], json!(expected));
 }

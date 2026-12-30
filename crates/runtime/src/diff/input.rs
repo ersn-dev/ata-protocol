@@ -6,7 +6,13 @@ use std::{
     path::{MAIN_SEPARATOR, Path, PathBuf},
 };
 
-use ata_host::{STRIPPED_ENV, search_path};
+pub(super) use ata_host::multiply::option_name;
+pub(crate) use ata_host::multiply::value_start;
+use ata_host::{
+    STRIPPED_ENV,
+    multiply::{RunMarks, arg_varies, env_varies, file_varies, stdin_varies},
+    portable_path, search_path,
+};
 use ata_types::{
     api::ApiError,
     json::{
@@ -17,7 +23,7 @@ use ata_types::{
     value::{Data, Value},
 };
 
-use super::{copies::leaves, invalid};
+use super::{IGNORED, MAX_CAPTURE, copies::leaves, invalid};
 
 /// What a program is given for one run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -28,13 +34,26 @@ pub struct ProgramInput {
     pub args: Vec<String>,
     /// Bytes given on stdin.
     pub stdin: Vec<u8>,
+    /// Per-input files staged into the run's working directory before launching.
+    pub files: BTreeMap<String, Vec<u8>>,
     /// Environment variables added for this run.
     pub env: BTreeMap<String, String>,
-    /// Indexes in `args` whose value ATA may change. It cannot know which values are safe to
-    /// change, so whoever writes the input says it.
+    /// Indexes in `args` explicitly marked `vary` (mutated even if auto-fixed).
     pub vary: Vec<usize>,
-    /// Whether ATA may change stdin. A sample needs no mark of its own.
+    /// Indexes in `args` explicitly marked `fixed` (locked even if auto-varied).
+    pub fixed: Vec<usize>,
+    /// Whether `stdin` was explicitly marked `vary`.
     pub vary_stdin: bool,
+    /// Whether `stdin` was explicitly marked `fixed`.
+    pub fixed_stdin: bool,
+    /// Per-input file paths explicitly marked `vary`.
+    pub vary_files: BTreeSet<String>,
+    /// Per-input file paths explicitly marked `fixed`.
+    pub fixed_files: BTreeSet<String>,
+    /// Environment variable names explicitly marked `vary`.
+    pub vary_env: BTreeSet<String>,
+    /// Environment variable names explicitly marked `fixed`.
+    pub fixed_env: BTreeSet<String>,
 }
 
 impl ProgramInput {
@@ -61,6 +80,19 @@ impl ProgramInput {
                     input.args = args.into_iter().map(text).collect::<Option<_>>()?;
                 }
                 ("stdin", Data::Bytes(bytes)) => input.stdin = bytes,
+                ("stdin", Data::String(s)) => input.stdin = s.into_bytes(),
+                ("files", Data::Map(files)) => {
+                    let files = files.into_iter().map(|(path, content)| {
+                        let path = text(path)?;
+                        let bytes = match content.data {
+                            Data::Bytes(bytes) => bytes,
+                            Data::String(s) => s.into_bytes(),
+                            _ => return None,
+                        };
+                        Some((path, bytes))
+                    });
+                    input.files = files.collect::<Option<_>>()?;
+                }
                 ("env", Data::Map(env)) => {
                     let env = env.into_iter();
                     let env = env.map(|(name, value)| Some((text(name)?, text(value)?)));
@@ -72,73 +104,162 @@ impl ProgramInput {
         Some(input)
     }
 
-    /// Whether the author marked something that ATA may change. A sample is not marked by that.
-    pub(super) fn is_marked(&self) -> bool {
-        !self.vary.is_empty() || (self.vary_stdin && self.sample.is_none())
+    /// Convert explicit `vary` and `fixed` marks into [`RunMarks`].
+    pub fn run_marks(&self) -> RunMarks {
+        RunMarks {
+            vary_args: self.vary.iter().copied().collect(),
+            fixed_args: self.fixed.iter().copied().collect(),
+            vary_stdin: self.vary_stdin,
+            fixed_stdin: self.fixed_stdin,
+            vary_files: self.vary_files.clone(),
+            fixed_files: self.fixed_files.clone(),
+            vary_env: self.vary_env.clone(),
+            fixed_env: self.fixed_env.clone(),
+        }
+    }
+
+    /// Names of all per-input staged files.
+    pub(crate) fn file_names(&self) -> BTreeSet<String> {
+        self.files.keys().cloned().collect()
+    }
+
+    /// Whether `args[index]` may vary after applying marks on top of auto-vary defaults.
+    pub(crate) fn arg_varies(&self, index: usize) -> bool {
+        arg_varies(&self.args, index, &self.file_names(), &self.run_marks())
+    }
+
+    /// Whether `stdin` may vary after applying marks.
+    pub(crate) fn stdin_varies(&self) -> bool {
+        stdin_varies(&self.stdin, &self.run_marks())
+    }
+
+    /// Whether per-input file `path` may vary after applying marks.
+    pub(crate) fn file_varies(&self, path: &str) -> bool {
+        file_varies(path, &self.run_marks())
+    }
+
+    /// Whether environment variable `name` may vary after applying marks.
+    pub(crate) fn env_varies(&self, name: &str) -> bool {
+        env_varies(name, &self.run_marks())
+    }
+
+    /// Whether this input has at least one variable spot (auto-varied or explicitly marked).
+    pub(crate) fn has_variable_spot(&self) -> bool {
+        let file_names = self.file_names();
+        let marks = self.run_marks();
+        (0..self.args.len()).any(|index| arg_varies(&self.args, index, &file_names, &marks))
+            || stdin_varies(&self.stdin, &marks)
+            || self.files.keys().any(|path| file_varies(path, &marks))
+            || self.env.keys().any(|name| env_varies(name, &marks))
+    }
+
+    /// Whether this input carries any explicit `vary`/`fixed` mark or sample origin to persist.
+    pub(crate) fn has_marks(&self) -> bool {
+        !self.vary.is_empty()
+            || !self.fixed.is_empty()
+            || self.vary_stdin
+            || self.fixed_stdin
+            || !self.vary_files.is_empty()
+            || !self.fixed_files.is_empty()
+            || !self.vary_env.is_empty()
+            || !self.fixed_env.is_empty()
+            || self.sample.is_some()
     }
 
     /// How much there is to read in this input; the smallest one becomes the example.
     pub(super) fn size(&self) -> usize {
         let args = self.args.iter().map(|arg| arg.len() + 1).sum::<usize>();
+        let files = self
+            .files
+            .iter()
+            .map(|(path, bytes)| path.len() + bytes.len() + 1)
+            .sum::<usize>();
         let env = self
             .env
             .iter()
-            .map(|(name, value)| name.len() + value.len() + 1);
-        args + self.stdin.len() + env.sum::<usize>()
+            .map(|(name, value)| name.len() + value.len() + 1)
+            .sum::<usize>();
+        args + self.stdin.len() + files + env
     }
 
     /// Whether all of it can be typed on any keyboard.
     pub(super) fn is_ascii(&self) -> bool {
         self.stdin.is_ascii()
             && self.args.iter().all(|arg| arg.is_ascii())
+            && self
+                .files
+                .iter()
+                .all(|(path, bytes)| path.is_ascii() && bytes.is_ascii())
             && self.env.values().all(|value| value.is_ascii())
     }
 
     /// Whether a program is given the same, whatever is marked.
     pub(super) fn runs_like(&self, other: &Self) -> bool {
-        (&self.args, &self.stdin, &self.env) == (&other.args, &other.stdin, &other.env)
+        (&self.args, &self.stdin, &self.files, &self.env)
+            == (&other.args, &other.stdin, &other.files, &other.env)
     }
 
     /// The input in the form [`read_inputs`] accepts, with its marks and without empty optional
     /// members.
     pub fn to_json(&self) -> Json {
-        let mark = |value: Json, marked| match marked {
-            true => json!({ "vary": value }),
-            false => value,
+        let mark = |value: Json, vary: bool, fixed: bool| {
+            if fixed {
+                json!({ "fixed": value })
+            } else if vary {
+                json!({ "vary": value })
+            } else {
+                value
+            }
         };
         let args = self.args.iter().enumerate();
         let args: Vec<_> = args
-            .map(|(index, argument)| mark(json!(argument), self.vary.contains(&index)))
+            .map(|(index, argument)| {
+                mark(
+                    json!(argument),
+                    self.vary.contains(&index),
+                    self.fixed.contains(&index),
+                )
+            })
             .collect();
         let mut members = Map::new();
         members.insert("args".into(), json!(args));
-        if !self.stdin.is_empty() {
-            let stdin = mark(text_or_bytes(&self.stdin), self.vary_stdin);
+        if !self.stdin.is_empty() || self.vary_stdin || self.fixed_stdin {
+            let stdin = mark(
+                text_or_bytes(&self.stdin),
+                self.vary_stdin,
+                self.fixed_stdin,
+            );
             members.insert("stdin".into(), stdin);
         }
+        if !self.files.is_empty() {
+            let mut files = Map::new();
+            for (path, bytes) in &self.files {
+                files.insert(
+                    path.clone(),
+                    mark(
+                        text_or_bytes(bytes),
+                        self.vary_files.contains(path),
+                        self.fixed_files.contains(path),
+                    ),
+                );
+            }
+            members.insert("files".into(), Json::Object(files));
+        }
         if !self.env.is_empty() {
-            members.insert("env".into(), json!(self.env));
+            let mut env = Map::new();
+            for (name, value) in &self.env {
+                env.insert(
+                    name.clone(),
+                    mark(
+                        json!(value),
+                        self.vary_env.contains(name),
+                        self.fixed_env.contains(name),
+                    ),
+                );
+            }
+            members.insert("env".into(), Json::Object(env));
         }
         Json::Object(members)
-    }
-}
-
-/// The name of an option such as `-v` or `--size=10`; `None` for a value, a negative number or
-/// a single `-`.
-pub(super) fn option_name(argument: &str) -> Option<&str> {
-    // `-inf` parses as a number, but is more likely `-i -n -f`.
-    let is_number =
-        argument.contains(|digit: char| digit.is_ascii_digit()) && argument.parse::<f64>().is_ok();
-    let is_option = argument.len() > 1 && argument.starts_with('-') && !is_number;
-    is_option.then(|| argument.split('=').next().unwrap_or(argument))
-}
-
-/// Where the value in an argument starts: at 0, or after the `=` of `--name=value`. `None` for
-/// an option without a value.
-pub(crate) fn value_start(argument: &str) -> Option<usize> {
-    match option_name(argument) {
-        Some(name) => (name.len() < argument.len()).then_some(name.len() + 1),
-        None => Some(0),
     }
 }
 
@@ -167,7 +288,6 @@ pub fn read_samples(directory: &Path) -> Result<Vec<ProgramInput>, ApiError> {
             Ok(ProgramInput {
                 sample: Some(name.to_string_lossy().replace(MAIN_SEPARATOR, "/")),
                 stdin,
-                vary_stdin: true,
                 ..ProgramInput::default()
             })
         })
@@ -227,46 +347,117 @@ pub(crate) fn read_input(line: &str) -> Result<ProgramInput, String> {
                 has_args = true;
                 let args = value.as_array().ok_or(ARGS)?;
                 for (index, argument) in args.iter().enumerate() {
-                    let marked = marked(argument);
-                    let text = plain_text(marked.unwrap_or(argument)).ok_or(ARGS)?;
-                    if marked.is_some() {
-                        if value_start(&text).is_none() {
-                            return Err(format!(
-                                "{text} is an option; mark a value with vary, not an option"
-                            ));
+                    match parse_mark(argument)? {
+                        Mark::None(raw) => {
+                            let text = plain_text(raw).ok_or(ARGS)?;
+                            input.args.push(text);
                         }
-                        input.vary.push(index);
+                        Mark::Vary(raw) => {
+                            let text = plain_text(raw).ok_or(ARGS)?;
+                            if value_start(&text).is_none() {
+                                return Err(format!(
+                                    "{text} is an option; mark a value with vary, not an option"
+                                ));
+                            }
+                            input.vary.push(index);
+                            input.args.push(text);
+                        }
+                        Mark::Fixed(raw) => {
+                            let text = plain_text(raw).ok_or(ARGS)?;
+                            input.fixed.push(index);
+                            input.args.push(text);
+                        }
                     }
-                    input.args.push(text);
                 }
             }
             "stdin" => {
-                let marked = marked(value);
-                input.vary_stdin = marked.is_some();
-                let value = marked.unwrap_or(value);
-                input.stdin = match Value::from_json(value).map(|value| value.data) {
-                    Ok(Data::String(text)) => text.into_bytes(),
-                    Ok(Data::Bytes(bytes)) => bytes,
-                    _ => {
-                        return Err(
-                            "stdin must be a string or {\"$bytes\": \"<base64>\"}; {\"vary\": …} around it lets ATA change it"
-                                .into(),
-                        );
+                let raw = match parse_mark(value)? {
+                    Mark::None(raw) => raw,
+                    Mark::Vary(raw) => {
+                        input.vary_stdin = true;
+                        raw
+                    }
+                    Mark::Fixed(raw) => {
+                        input.fixed_stdin = true;
+                        raw
                     }
                 };
+                input.stdin = bytes_from_json(raw).ok_or(
+                    "stdin must be a string or {\"$bytes\": \"<base64>\"}; {\"vary\": …} or {\"fixed\": …} around it overrides auto-vary",
+                )?;
+            }
+            "files" => {
+                let files = value.as_object().ok_or(
+                    "files must map relative file paths to strings or {\"$bytes\": \"<base64>\"}",
+                )?;
+                let mut total_bytes: usize = 0;
+                let mut resolved_paths = BTreeSet::new();
+                for (path, entry) in files {
+                    let rel =
+                        portable_path(path).map_err(|err| format!("files path {path:?}: {err}"))?;
+                    if rel
+                        .iter()
+                        .any(|part| IGNORED.iter().any(|ignored| part == *ignored))
+                    {
+                        return Err(format!(
+                            "files path {path:?}: cannot stage into an ignored folder"
+                        ));
+                    }
+                    let raw = match parse_mark(entry)? {
+                        Mark::None(raw) => raw,
+                        Mark::Vary(raw) => {
+                            input.vary_files.insert(path.clone());
+                            raw
+                        }
+                        Mark::Fixed(raw) => {
+                            input.fixed_files.insert(path.clone());
+                            raw
+                        }
+                    };
+                    let bytes = bytes_from_json(raw).ok_or_else(|| {
+                        format!("files[{path:?}] must be a string or {{\"$bytes\": \"<base64>\"}}")
+                    })?;
+                    total_bytes = total_bytes.saturating_add(bytes.len());
+                    if total_bytes > MAX_CAPTURE {
+                        return Err(format!("files total size exceeds {MAX_CAPTURE} bytes"));
+                    }
+                    resolved_paths.insert(rel);
+                    input.files.insert(path.clone(), bytes);
+                }
+                // In BTreeSet order, any nested path immediately follows its prefix.
+                let mut pairs = resolved_paths.iter().zip(resolved_paths.iter().skip(1));
+                if let Some((parent, inner)) =
+                    pairs.find(|(parent, inner)| inner.starts_with(parent))
+                {
+                    return Err(format!(
+                        "files overlap: {} is inside {}",
+                        inner.display(),
+                        parent.display()
+                    ));
+                }
             }
             "env" => {
-                input.env = value
+                let env = value
                     .as_object()
-                    .and_then(|env| {
-                        env.iter()
-                            .map(|(name, value)| {
-                                let valid = !name.is_empty() && !name.contains(['=', '\0']);
-                                valid.then(|| Some((name.clone(), plain_text(value)?)))?
-                            })
-                            .collect()
-                    })
                     .ok_or("env must map variable names to strings")?;
+                for (var_name, entry) in env {
+                    if var_name.is_empty() || var_name.contains(['=', '\0']) {
+                        return Err("env must map variable names to strings".into());
+                    }
+                    let raw = match parse_mark(entry)? {
+                        Mark::None(raw) => raw,
+                        Mark::Vary(raw) => {
+                            input.vary_env.insert(var_name.clone());
+                            raw
+                        }
+                        Mark::Fixed(raw) => {
+                            input.fixed_env.insert(var_name.clone());
+                            raw
+                        }
+                    };
+                    let text = plain_text(raw).ok_or("env must map variable names to strings")?;
+                    input.env.insert(var_name.clone(), text);
+                }
                 let removed = |name: &&String| {
                     STRIPPED_ENV
                         .iter()
@@ -287,14 +478,39 @@ pub(crate) fn read_input(line: &str) -> Result<ProgramInput, String> {
     Ok(input)
 }
 
-/// What stands in `{"vary": …}`.
-fn marked(value: &Json) -> Option<&Json> {
-    let members = value.as_object().filter(|members| members.len() == 1)?;
-    members.get("vary")
+enum Mark<'a> {
+    None(&'a Json),
+    Vary(&'a Json),
+    Fixed(&'a Json),
 }
 
-const ARGS: &str =
-    "args must be a list of strings without NUL; {\"vary\": \"2.5\"} marks a value ATA may change";
+fn parse_mark(value: &Json) -> Result<Mark<'_>, String> {
+    let Some(members) = value.as_object() else {
+        return Ok(Mark::None(value));
+    };
+    if members.contains_key("vary") && members.contains_key("fixed") {
+        return Err("cannot mark a value with both vary and fixed".into());
+    }
+    if members.len() == 1 {
+        if let Some(inner) = members.get("vary") {
+            return Ok(Mark::Vary(inner));
+        }
+        if let Some(inner) = members.get("fixed") {
+            return Ok(Mark::Fixed(inner));
+        }
+    }
+    Ok(Mark::None(value))
+}
+
+fn bytes_from_json(value: &Json) -> Option<Vec<u8>> {
+    match Value::from_json(value).map(|value| value.data) {
+        Ok(Data::String(text)) => Some(text.into_bytes()),
+        Ok(Data::Bytes(bytes)) => Some(bytes),
+        _ => None,
+    }
+}
+
+const ARGS: &str = "args must be a list of strings without NUL; {\"vary\": \"2.5\"} or {\"fixed\": \"2.5\"} overrides auto-vary";
 
 fn plain_text(value: &Json) -> Option<String> {
     let text = value.as_str()?;
@@ -558,10 +774,68 @@ mod tests {
             ),
             (r#"{"args":[],"args":[]}"#, "inputs line 1: "),
             ("not json", "inputs line 1: "),
+            (
+                r#"{"args":[{"vary":"1","fixed":"1"}]}"#,
+                "inputs line 1: cannot mark a value with both vary and fixed",
+            ),
+            (
+                r#"{"args":[],"files":{".git/config":"x"}}"#,
+                "inputs line 1: files path \".git/config\": cannot stage into an ignored folder",
+            ),
+            (
+                r#"{"args":[],"files":{".ata/x":"y"}}"#,
+                "inputs line 1: files path \".ata/x\": cannot stage into an ignored folder",
+            ),
+            (
+                r#"{"args":[],"files":{"../escape.txt":"x"}}"#,
+                "inputs line 1: files path \"../escape.txt\":",
+            ),
+            (
+                r#"{"args":[],"files":{"a":"x","a/b":"y"}}"#,
+                "inputs line 1: files overlap:",
+            ),
         ] {
             let message = read_inputs(broken).unwrap_err().message;
             assert!(message.starts_with(expected), "{broken:?}: {message}");
         }
+    }
+
+    #[test]
+    fn empty_stdin_with_vary_mark_round_trips() {
+        let line = r#"{"args":[],"stdin":{"vary":""}}"#;
+        let parsed = read_input(line).unwrap();
+        assert!(parsed.stdin.is_empty());
+        assert!(parsed.vary_stdin);
+        assert!(parsed.stdin_varies());
+        assert_eq!(parse_strict(line).unwrap(), parsed.to_json());
+    }
+
+    #[test]
+    fn files_and_fixed_vary_marks_round_trip_and_enforce_size_limit() {
+        let line = concat!(
+            r#"{"args":[{"fixed":"sub"},{"vary":"2.5"}],"#,
+            r#""stdin":{"fixed":"abc"},"#,
+            r#""files":{"a.txt":{"fixed":"hi"},"bin":{"vary":{"$bytes":"/w=="}}},"#,
+            r#""env":{"MODE":{"fixed":"1"},"TAG":{"vary":"v1"}}}"#,
+        );
+        let parsed = read_input(line).unwrap();
+        assert_eq!(parsed.args, ["sub", "2.5"]);
+        assert_eq!(parsed.fixed, [0]);
+        assert_eq!(parsed.vary, [1]);
+        assert!(parsed.fixed_stdin);
+        assert_eq!(parsed.files["a.txt"], b"hi");
+        assert_eq!(parsed.files["bin"], [0xff]);
+        assert!(parsed.fixed_files.contains("a.txt"));
+        assert!(parsed.vary_files.contains("bin"));
+        assert!(parsed.fixed_env.contains("MODE"));
+        assert!(parsed.vary_env.contains("TAG"));
+        assert_eq!(parse_strict(line).unwrap(), parsed.to_json());
+
+        // Total files size > MAX_CAPTURE is rejected.
+        let big = "a".repeat(MAX_CAPTURE + 1);
+        let over = format!(r#"{{"args":[],"files":{{"big.txt":"{big}"}}}}"#);
+        let err = read_input(&over).unwrap_err();
+        assert!(err.contains("exceeds"), "{err}");
     }
 
     #[test]

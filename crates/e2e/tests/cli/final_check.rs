@@ -147,9 +147,10 @@ fn new_program(factor_expr: &str) -> String {
         r#"import os, sys
 
 raw = sys.argv[1] if len(sys.argv) > 1 else ""
-if not raw.lstrip("-").isdigit():
+try:
+    qty = int(raw)
+except ValueError:
     raise SystemExit("not a number")
-qty = int(raw)
 if abs(qty) > 1000:
     raise SystemExit("out of range")
 scale = {factor_expr}
@@ -381,10 +382,11 @@ sys.exit(compute(sys.argv))
 
 def handle_request():
     token = sys.argv[1] if len(sys.argv) > 1 else ""
-    if not token or not token.lstrip("-").isdigit():
+    try:
+        val = int(token)
+    except ValueError:
         print("new panic: bad input", file=sys.stderr)
         raise SystemExit(1)
-    val = int(token)
     if val < 0 or val > 100:
         print(f"new panic: out of bounds ({val})", file=sys.stderr)
         raise SystemExit(1)
@@ -603,4 +605,111 @@ fn final_tty_person_report_and_ask_again() {
         0,
         "{unit}"
     );
+}
+
+#[test]
+fn cli_auto_vary_and_fixed_lock_work_in_diff_and_final() {
+    let project = Project::new();
+    let old = r#"import sys
+
+mode = sys.argv[1] if len(sys.argv) > 1 else ""
+raw = sys.argv[2] if len(sys.argv) > 2 else ""
+if mode != "double":
+    print("other")
+    raise SystemExit(0)
+try:
+    n = int(raw)
+except ValueError:
+    raise SystemExit("bad number")
+print(n * 2)
+"#;
+    // Matches `old` for `mode == "double"` when `n <= 100`, diverges on `n > 100` and on
+    // any other `mode`. Written independently so copy_scan passes.
+    let buggy = r#"from sys import argv, stderr, exit
+
+def run_target(action, text, add_bug):
+    if action != "double":
+        print("wrong-mode")
+        return 0
+    try:
+        amount = int(text)
+    except ValueError:
+        print("bad number", file=stderr)
+        return 1
+    result = amount + amount
+    if add_bug and amount > 100:
+        result += 1
+    print(result)
+    return 0
+
+exit(run_target(argv[1] if len(argv) > 1 else "", argv[2] if len(argv) > 2 else "", True))
+"#;
+    let fixed_number_only = buggy.replace(", True))", ", False))");
+    project.write("src/old.py", old);
+    project.write("port/new.py", buggy);
+    project.write("data/seed.txt", "1");
+
+    // Start with an input where `args[0]` is explicitly locked and `args[1]` is unmarked.
+    project.write(
+        "inputs.jsonl",
+        "{\"args\":[{\"fixed\":\"double\"},\"5\"]}\n",
+    );
+    project.run_json(
+        &[
+            "start",
+            "--old",
+            "python3 src/old.py",
+            "--new",
+            "python3 port/new.py",
+            "--shared",
+            "data",
+            "--inputs",
+            "inputs.jsonl",
+        ],
+        &[],
+        0,
+    );
+
+    // Without any `vary` mark, `ata diff` auto-varies `args[1]` and catches the `n > 100` bug,
+    // while keeping `args[0]` locked to `"double"` (never hitting `"wrong-mode"`).
+    let diff = project.run_json(&["diff"], &[], 1);
+    assert!(diff["made"].as_u64().unwrap() > 0, "{diff}");
+    let groups = diff["groups"].as_array().unwrap();
+    for group in groups {
+        let actual = group["example"]["new"]["stdout"].as_str().unwrap_or("");
+        assert!(
+            !actual.contains("wrong-mode"),
+            "locked args[0] must not vary in ata diff: {diff}"
+        );
+        for item in group["inputs"].as_array().unwrap() {
+            let args = item["input"]["args"].as_array().unwrap();
+            let first = args[0]
+                .as_str()
+                .or_else(|| args[0]["fixed"].as_str())
+                .unwrap();
+            assert_eq!(first, "double", "locked args[0] varied: {diff}");
+        }
+    }
+
+    // Once the `n > 100` bug is fixed (keeping the `mode != "double"` bug), `ata --final`
+    // passes because `args[0]` stays locked during sealed verification too, and reports
+    // `fixed_positions` in JSON and `Fixed by caller` in text.
+    project.write("port/new.py", &fixed_number_only);
+    let final_json = project.run_json(&["--final"], &[], 0);
+    assert_eq!(final_json["end_state"], "done", "{final_json}");
+    let unit = &final_json["units"][0];
+    assert_eq!(
+        unit["fixed_positions"],
+        Value::from(vec!["args[0]"]),
+        "{unit}"
+    );
+
+    #[cfg(unix)]
+    {
+        let final_text = run_in_pty(&project, &["--final"], &[], 0);
+        assert!(
+            final_text.contains("Fixed by caller (not varied): args[0]"),
+            "{final_text}"
+        );
+    }
 }

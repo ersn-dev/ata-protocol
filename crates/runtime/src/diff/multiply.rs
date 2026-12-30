@@ -1,8 +1,10 @@
 //! Makes new inputs from the given ones. Each is a given input, or one made before, with one
 //! change, so most of it stays valid. The same inputs always give the same new ones.
 //!
-//! ATA cannot know what an input means, and a program may delete files. So only what is marked
-//! with `vary` changes: never another argument, an option, a variable or another stdin.
+//! Uses [`ata_host::multiply`] so `ata diff` and `ata --final` share one exact set of auto-vary
+//! rules and cross-language edge-case mutators: CLI flags, subcommands, filenames matching
+//! per-input `files`, and explicit `fixed` marks stay fixed while other args, stdin, files, and
+//! env values vary automatically.
 
 use std::{
     collections::HashSet,
@@ -11,9 +13,13 @@ use std::{
     ops::Range,
 };
 
-use ata_host::fuzzer::Rng;
+use ata_host::multiply::{
+    DATES, LARGE_INPUT, LINE_CHANGES, NUMBER_CHANGES, Rng, WORD_CHANGES, change_bytes,
+    change_lines, change_numbers, change_text, change_token, dates, ends_with_digit, tokens,
+    value_start,
+};
 
-use super::input::{ProgramInput, value_start};
+use super::input::ProgramInput;
 
 /// How often a change may give a known input before the given inputs count as used up.
 const TRIES: usize = 200;
@@ -22,8 +28,6 @@ const TRIES: usize = 200;
 const NUMBERS: usize = 3;
 const WORDS: usize = 3;
 
-/// An input with more on stdin than this is not changed, and none larger is made.
-const LARGE: usize = 256 << 10;
 /// What is needed to make the next input.
 pub(super) struct Maker<'a> {
     given: &'a [ProgramInput],
@@ -50,11 +54,12 @@ impl<'a> Maker<'a> {
         }
     }
 
-    /// How many given inputs are too large to be changed, although something in them is marked.
+    /// How many given inputs are too large to be changed, although something in them can vary.
     pub(super) fn too_large(&self) -> usize {
-        let marked = |input: &&ProgramInput| input.vary_stdin || !input.vary.is_empty();
-        let large = self.given.iter().filter(|input| is_large(input));
-        large.filter(marked).count()
+        self.given
+            .iter()
+            .filter(|input| is_large(input) && input.has_variable_spot())
+            .count()
     }
 
     /// `made` when it is new and not too large.
@@ -94,12 +99,12 @@ impl<'a> Maker<'a> {
 /// A hash of what a program is given.
 fn hash(input: &ProgramInput) -> u64 {
     let mut hasher = DefaultHasher::new();
-    (&input.args, &input.stdin, &input.env).hash(&mut hasher);
+    (&input.args, &input.stdin, &input.files, &input.env).hash(&mut hasher);
     hasher.finish()
 }
 
 fn is_large(input: &ProgramInput) -> bool {
-    input.stdin.len() > LARGE
+    input.stdin.len() > LARGE_INPUT || input.files.values().any(|bytes| bytes.len() > LARGE_INPUT)
 }
 
 /// The parts of all given inputs.
@@ -114,23 +119,37 @@ fn all_parts(given: &[ProgramInput]) -> Vec<(usize, Part)> {
         .collect()
 }
 
+#[derive(Clone)]
+enum Target {
+    /// An argument whose value starts at this byte.
+    Arg(usize, usize),
+    /// Standard input.
+    Stdin,
+    /// A per-input file by path.
+    File(String),
+    /// An environment variable by name.
+    Env(String),
+}
+
+enum LineTarget {
+    Stdin,
+    File(String),
+}
+
 /// A part of a given input that gets every kind of change.
 enum Part {
-    /// A number or a word, in stdin or in an argument whose value starts at this byte.
+    /// A number or a word in a variable target.
     Token {
-        argument: Option<(usize, usize)>,
+        target: Target,
         at: Range<usize>,
         is_number: bool,
     },
     /// All numbers at once: some mistakes need more than one to be large or negative.
     Numbers,
-    /// A date such as `2024-01-31` in stdin or in an argument.
-    Date {
-        argument: Option<(usize, usize)>,
-        at: Range<usize>,
-    },
-    /// The lines of stdin.
-    Lines,
+    /// A date such as `2024-01-31` in a variable target.
+    Date { target: Target, at: Range<usize> },
+    /// The lines of stdin or a per-input UTF-8 file.
+    Lines(LineTarget),
 }
 
 impl Part {
@@ -142,131 +161,145 @@ impl Part {
             Self::Token { .. } => WORD_CHANGES,
             Self::Numbers => 3,
             Self::Date { .. } => DATES.len(),
-            Self::Lines => LINE_CHANGES,
+            Self::Lines(_) => LINE_CHANGES,
         }
     }
 
     fn change(&self, base: &ProgramInput, kind: usize) -> Option<ProgramInput> {
         match self {
-            Self::Token { argument, at, .. } => edit(base, *argument, |text| {
+            Self::Token { target, at, .. } => edit(base, target, |text| {
                 change_token(text, at.clone(), kind);
             }),
-            Self::Date { argument, at } => edit(base, *argument, |text| {
+            Self::Date { target, at } => edit(base, target, |text| {
                 text.replace_range(at.clone(), DATES[kind]);
             }),
             Self::Numbers => {
                 let mut made = base.clone();
-                for (index, start) in marked_values(base) {
+                for (index, start) in variable_args(base) {
                     let text = change_numbers(&base.args[index][start..], kind);
                     made.args[index].replace_range(start.., &text);
                     if value_start(&made.args[index]) != Some(start) {
                         return None;
                     }
                 }
-                if base.vary_stdin
+                if base.stdin_varies()
                     && let Ok(text) = std::str::from_utf8(&base.stdin)
                 {
                     made.stdin = change_numbers(text, kind).into();
                 }
+                for (path, bytes) in &base.files {
+                    if base.file_varies(path)
+                        && let Ok(text) = std::str::from_utf8(bytes)
+                    {
+                        made.files
+                            .insert(path.clone(), change_numbers(text, kind).into());
+                    }
+                }
+                for (name, val) in &base.env {
+                    if base.env_varies(name) {
+                        let next = change_numbers(val, kind);
+                        if !next.contains('\0') {
+                            made.env.insert(name.clone(), next);
+                        }
+                    }
+                }
                 Some(made)
             }
-            Self::Lines => {
+            Self::Lines(LineTarget::Stdin) => {
                 let mut made = base.clone();
                 let text = std::str::from_utf8(&base.stdin).ok()?;
                 let middle = text.split_inclusive('\n').count() / 2;
                 made.stdin = change_lines(text, kind, middle);
                 Some(made)
             }
+            Self::Lines(LineTarget::File(path)) => {
+                let mut made = base.clone();
+                let bytes = base.files.get(path)?;
+                let text = std::str::from_utf8(bytes).ok()?;
+                let middle = text.split_inclusive('\n').count() / 2;
+                made.files
+                    .insert(path.clone(), change_lines(text, kind, middle));
+                Some(made)
+            }
         }
     }
 }
 
-/// `base` with a change in an argument whose value starts at a byte, or in stdin. `None` when
-/// the argument became an option.
+/// `base` with a change in `target`. `None` when an argument became an option or env got NUL.
 fn edit(
     base: &ProgramInput,
-    argument: Option<(usize, usize)>,
+    target: &Target,
     change: impl FnOnce(&mut String),
 ) -> Option<ProgramInput> {
     let mut made = base.clone();
-    if let Some((index, start)) = argument {
-        change(&mut made.args[index]);
-        (value_start(&made.args[index]) == Some(start)).then_some(made)
-    } else {
-        let mut text = String::from_utf8(mem::take(&mut made.stdin)).ok()?;
-        change(&mut text);
-        made.stdin = text.into();
-        Some(made)
-    }
-}
-
-/// Days that programs count wrong: no leap year in 1900, a leap day, the first day of Unix
-/// time, a day in summer time, the last day of a year, and one that does not exist.
-const DATES: [&str; 6] = [
-    "1900-03-01",
-    "2024-02-29",
-    "1970-01-01",
-    "2024-07-15",
-    "2024-12-31",
-    "2023-02-30",
-];
-
-/// The dates `YYYY-MM-DD` in `text`.
-fn dates(text: &str) -> Vec<Range<usize>> {
-    let bytes = text.as_bytes();
-    let is_date = |date: &[u8]| {
-        date.iter().enumerate().all(|(at, byte)| match at {
-            4 | 7 => *byte == b'-',
-            _ => byte.is_ascii_digit(),
-        })
-    };
-    let digit = |at: usize| bytes.get(at).is_some_and(u8::is_ascii_digit);
-    (0..bytes.len().saturating_sub(9))
-        .filter(|&at| is_date(&bytes[at..at + 10]))
-        .filter(|&at| !digit(at + 10) && (at == 0 || !digit(at - 1)))
-        .map(|at| at..at + 10)
-        .collect()
-}
-
-/// Make every number in `text` large, negative or zero.
-fn change_numbers(text: &str, kind: usize) -> String {
-    let mut made = text.to_owned();
-    for token in tokens(text).into_iter().rev() {
-        let number = &text[token.clone()];
-        if ends_with_digit(number) {
-            let changed = match kind {
-                0 => "9999999999".into(),
-                1 => change_number(number, NEGATED),
-                _ => "0".into(),
-            };
-            made.replace_range(token, &changed);
+    match target {
+        Target::Arg(index, start) => {
+            change(&mut made.args[*index]);
+            (value_start(&made.args[*index]) == Some(*start)).then_some(made)
+        }
+        Target::Stdin => {
+            let mut text = String::from_utf8(mem::take(&mut made.stdin)).ok()?;
+            change(&mut text);
+            made.stdin = text.into();
+            Some(made)
+        }
+        Target::File(path) => {
+            let bytes = made.files.remove(path)?;
+            let mut text = String::from_utf8(bytes).ok()?;
+            change(&mut text);
+            made.files.insert(path.clone(), text.into());
+            Some(made)
+        }
+        Target::Env(name) => {
+            let val = made.env.get_mut(name)?;
+            change(val);
+            (!val.contains('\0')).then_some(made)
         }
     }
-    made
 }
 
 /// What gets every kind of change in an input.
 fn parts(input: &ProgramInput) -> Vec<Part> {
-    let stdin = match input.vary_stdin {
+    let stdin = match input.stdin_varies() {
         true => std::str::from_utf8(&input.stdin).unwrap_or_default(),
         false => "",
     };
-    let arguments = marked_values(input);
-    let texts = arguments
-        .iter()
-        .map(|&(index, start)| (Some((index, start)), &input.args[index][start..], start))
-        .chain([(None, stdin, 0)]);
+    let arguments = variable_args(input);
+    let mut texts: Vec<(Target, &str, usize)> = Vec::new();
+    for &(index, start) in &arguments {
+        texts.push((
+            Target::Arg(index, start),
+            &input.args[index][start..],
+            start,
+        ));
+    }
+    if !stdin.is_empty() {
+        texts.push((Target::Stdin, stdin, 0));
+    }
+    for (path, bytes) in &input.files {
+        if input.file_varies(path)
+            && let Ok(text) = std::str::from_utf8(bytes)
+            && !text.is_empty()
+        {
+            texts.push((Target::File(path.clone()), text, 0));
+        }
+    }
+    for (name, val) in &input.env {
+        if input.env_varies(name) && !val.is_empty() {
+            texts.push((Target::Env(name.clone()), val.as_str(), 0));
+        }
+    }
     let (mut numbers, mut words, mut parts) = (Vec::new(), Vec::new(), Vec::new());
-    for (argument, text, start) in texts {
+    for (target, text, start) in texts {
         let moved = |token: Range<usize>| start + token.start..start + token.end;
         for token in tokens(text) {
             let is_number = ends_with_digit(&text[token.clone()]);
             let found = if is_number { &mut numbers } else { &mut words };
-            found.push((argument, moved(token), is_number));
+            found.push((target.clone(), moved(token), is_number));
         }
         if parts.len() < NUMBERS {
             parts.extend(dates(text).into_iter().take(NUMBERS).map(|at| Part::Date {
-                argument,
+                target: target.clone(),
                 at: moved(at),
             }));
         }
@@ -282,29 +315,31 @@ fn parts(input: &ProgramInput) -> Vec<Part> {
         parts.extend(
             found
                 .into_iter()
-                .map(|(argument, at, is_number)| Part::Token {
-                    argument,
+                .map(|(target, at, is_number)| Part::Token {
+                    target,
                     at,
                     is_number,
                 }),
         );
     }
     if !stdin.is_empty() {
-        parts.push(Part::Lines);
+        parts.push(Part::Lines(LineTarget::Stdin));
+    }
+    for (path, bytes) in &input.files {
+        if input.file_varies(path) && std::str::from_utf8(bytes).is_ok_and(|text| !text.is_empty())
+        {
+            parts.push(Part::Lines(LineTarget::File(path.clone())));
+        }
     }
     parts
 }
 
-/// The arguments marked with `vary` and where the value in each starts.
-fn marked_values(input: &ProgramInput) -> Vec<(usize, usize)> {
-    let marked = input.vary.iter();
-    marked
-        .filter_map(|&index| Some((index, value_start(&input.args[index])?)))
+/// The variable arguments and where the value in each starts.
+fn variable_args(input: &ProgramInput) -> Vec<(usize, usize)> {
+    (0..input.args.len())
+        .filter(|&index| input.arg_varies(index))
+        .filter_map(|index| Some((index, value_start(&input.args[index])?)))
         .collect()
-}
-
-fn ends_with_digit(token: &str) -> bool {
-    token.ends_with(|last: char| last.is_ascii_digit())
 }
 
 impl Iterator for Maker<'_> {
@@ -341,17 +376,30 @@ enum Spot {
     /// The value of this argument, which starts at this byte.
     Argument(usize, usize),
     Stdin,
+    File(String),
+    Env(String),
 }
 
 /// `input` with one change, or `None` when nothing in it can change.
 fn multiply(input: &ProgramInput, rng: &mut Rng) -> Option<ProgramInput> {
-    let marked = marked_values(input).into_iter();
-    let mut spots: Vec<_> = marked
+    let mut spots: Vec<_> = variable_args(input)
+        .into_iter()
         .map(|(index, start)| Spot::Argument(index, start))
         .collect();
-    if input.vary_stdin && !input.stdin.is_empty() {
+    let arg_count = spots.len();
+    if input.stdin_varies() {
         // As likely as all arguments together: it often holds most of the input.
-        spots.extend((0..spots.len().max(1)).map(|_| Spot::Stdin));
+        spots.extend((0..arg_count.max(1)).map(|_| Spot::Stdin));
+    }
+    for path in input.files.keys() {
+        if input.file_varies(path) {
+            spots.push(Spot::File(path.clone()));
+        }
+    }
+    for name in input.env.keys() {
+        if input.env_varies(name) {
+            spots.push(Spot::Env(name.clone()));
+        }
     }
     if spots.is_empty() {
         return None;
@@ -367,299 +415,49 @@ fn multiply(input: &ProgramInput, rng: &mut Rng) -> Option<ProgramInput> {
             }
         }
         Spot::Stdin => {
-            made.stdin = match String::from_utf8(made.stdin) {
-                Ok(text) if rng.usize(4) == 0 => {
-                    let index = rng.usize(text.split_inclusive('\n').count());
-                    change_lines(&text, rng.usize(LINE_CHANGES), index)
-                }
-                Ok(text) => change_text(&text, rng).into_bytes(),
-                Err(bytes) => change_bytes(bytes.into_bytes(), rng),
-            };
+            made.stdin = mutate_bytes(made.stdin, rng);
+        }
+        Spot::File(path) => {
+            let bytes = made.files.remove(&path)?;
+            made.files.insert(path, mutate_bytes(bytes, rng));
+        }
+        Spot::Env(name) => {
+            let current = made.env.get(&name)?;
+            let next = change_text(current, rng);
+            if next.contains('\0') {
+                return None;
+            }
+            made.env.insert(name, next);
         }
     }
     Some(made)
 }
 
-/// Change one number or word in `text`, or sometimes `text` as a whole.
-fn change_text(text: &str, rng: &mut Rng) -> String {
-    let tokens = tokens(text);
-    if tokens.is_empty() || rng.usize(5) == 0 {
-        return match rng.usize(6) {
-            0 => String::new(),
-            1 => format!(" {text}"),
-            2 => format!("{text} "),
-            3 => format!("{text}{text}"),
-            4 => format!("{text}\""),
-            _ => "abc".into(),
-        };
+fn mutate_bytes(bytes: Vec<u8>, rng: &mut Rng) -> Vec<u8> {
+    if bytes.is_empty() {
+        return b"a\n".to_vec();
     }
-    let token = tokens[rng.usize(tokens.len())].clone();
-    let mut made = text.to_owned();
-    change_token(&mut made, token, rng.usize(NUMBER_CHANGES * WORD_CHANGES));
-    made
-}
-
-/// Change the number or word at `at` in the way `kind` picks.
-fn change_token(text: &mut String, at: Range<usize>, kind: usize) {
-    let token = &text[at.clone()];
-    let is_number = ends_with_digit(token);
-    let is_repeated = if is_number {
-        kind % NUMBER_CHANGES == NUMBER_REPEATED
-    } else {
-        kind % WORD_CHANGES == WORD_REPEATED
-    };
-    let changed = if is_repeated {
-        let Some(separator) = separator(text, &at) else {
-            return;
-        };
-        format!("{token}{separator}{token}")
-    } else if is_number {
-        change_number(token, kind % NUMBER_CHANGES)
-    } else if kind % WORD_CHANGES == NULL
-        && text[..at.start].ends_with('"')
-        && text[at.end..].starts_with('"')
-    {
-        // In JSON, a text becomes null only without its quotes.
-        text.replace_range(at.start - 1..at.end + 1, "null");
-        return;
-    } else {
-        change_word(token, kind % WORD_CHANGES)
-    };
-    text.replace_range(at, &changed);
-}
-
-/// What stands between the token at `at` and the next one on its line, or else the one before.
-fn separator(text: &str, at: &Range<usize>) -> Option<char> {
-    let after = text[at.end..].chars().next();
-    let before = text[..at.start].chars().next_back();
-    let separates = |character: &char| {
-        !character.is_alphanumeric() && !matches!(character, '\r' | '\n' | '"' | '\'')
-    };
-    after.filter(separates).or(before.filter(separates))
-}
-
-/// The numbers (`12`, `-0.5`) and words in `text`. A `-` is a sign only where a number starts,
-/// so `2024-01-31` holds three numbers.
-fn tokens(text: &str) -> Vec<Range<usize>> {
-    let mut tokens = Vec::new();
-    let mut rest = text.char_indices().peekable();
-    let mut before = None;
-    while let Some((start, first)) = rest.next() {
-        let mut end = start + first.len_utf8();
-        let mut last = first;
-        let follows = |at: usize| text[at..].starts_with(|next: char| next.is_ascii_digit());
-        let signed = first == '-' && follows(end) && !before.is_some_and(char::is_alphanumeric);
-        if first.is_ascii_digit() || signed {
-            let mut fraction = false;
-            while let Some((at, next)) = rest.next_if(|&(at, next)| {
-                next.is_ascii_digit() || (next == '.' && !fraction && follows(at + 1))
-            }) {
-                fraction |= next == '.';
-                last = next;
-                end = at + 1;
-            }
-            tokens.push(start..end);
-        } else if first.is_alphabetic() {
-            while let Some((at, next)) = rest.next_if(|(_, next)| next.is_alphabetic()) {
-                last = next;
-                end = at + next.len_utf8();
-            }
-            tokens.push(start..end);
+    match String::from_utf8(bytes) {
+        Ok(text) if rng.usize(4) == 0 => {
+            let count = text.split_inclusive('\n').count().max(1);
+            change_lines(&text, rng.usize(LINE_CHANGES), rng.usize(count))
         }
-        before = Some(last);
+        Ok(text) => change_text(&text, rng).into_bytes(),
+        Err(bytes) => change_bytes(bytes.into_bytes(), rng),
     }
-    tokens
-}
-
-const NUMBER_CHANGES: usize = 30;
-/// The kind that gives a number twice, with the character that separates it from its neighbor.
-/// Some functions split or replace only once, others every time.
-const NUMBER_REPEATED: usize = 29;
-/// The kind of [`change_number`] that changes the sign.
-const NEGATED: usize = 1;
-
-/// A number near `number`, or one that languages treat differently: how they round and divide,
-/// how large their numbers get, and which ways to write a number they accept.
-fn change_number(number: &str, kind: usize) -> String {
-    let (sign, digits) = match number.strip_prefix('-') {
-        Some(digits) => ("-", digits),
-        None => ("", number),
-    };
-    let (whole, fraction) = match digits.split_once('.') {
-        Some((whole, fraction)) => (whole, format!(".{fraction}")),
-        None => (digits, String::new()),
-    };
-    let step = |by: i128| {
-        let width = whole.len();
-        match whole
-            .parse::<i128>()
-            .ok()
-            .and_then(|whole| whole.checked_add(by))
-        {
-            Some(-1) => format!("-1{fraction}"),
-            Some(next) => format!("{sign}{next:0width$}{fraction}"),
-            None => format!("{sign}{whole}{whole}{fraction}"),
-        }
-    };
-    match kind {
-        0 => "0".into(),
-        // Division and remainder of negative numbers go down or towards zero.
-        1 if sign.is_empty() => format!("-{digits}"),
-        1 => digits.into(),
-        // Halves are rounded up, away from zero or to even.
-        2 => format!("{sign}{whole}.5"),
-        // One more than 32 bits, a double without loss, and 64 bits hold.
-        3 => "2147483648".into(),
-        4 => "9007199254740993".into(),
-        5 => "9223372036854775808".into(),
-        6 => step(1),
-        7 => step(-1),
-        8 if fraction.is_empty() => format!("{number}.0"),
-        8 => format!("{sign}{whole}"),
-        9 => String::new(),
-        10 => format!("{number}abc"),
-        11 => format!("{number}0"),
-        12 => "1".into(),
-        13 => "-0".into(),
-        14 => format!("{sign}0{digits}"),
-        15 => format!("{sign}{whole}e3"),
-        16 => format!("+{digits}"),
-        17 => format!(" {number}"),
-        18 => "1_000".into(),
-        19 => "0x10".into(),
-        20 => "NaN".into(),
-        21 => "1e400".into(),
-        22 => format!("{sign}{whole},5"),
-        23 => ".5".into(),
-        24 => "0.1".into(),
-        // Exactly between two numbers with two decimals, and not quite.
-        25 => "0.125".into(),
-        26 => "1.005".into(),
-        // A digit, but not an ASCII one.
-        27 => "٣".into(),
-        // One digit less: sorted as text, 95 comes after 120.
-        _ => format!("{sign}{}{fraction}", &whole[..whole.len() - 1]),
-    }
-}
-
-const WORD_CHANGES: usize = 15;
-/// The kind that gives a word twice, as [`NUMBER_REPEATED`] does.
-const WORD_REPEATED: usize = 14;
-/// The kind of [`change_word`] that gives `null`.
-const NULL: usize = 11;
-
-/// A word that languages treat differently: how they count characters, change their case and
-/// split at spaces.
-fn change_word(word: &str, kind: usize) -> String {
-    match kind {
-        0 => String::new(),
-        // Length 1, 2 or 4, counted in characters, UTF-16 or bytes.
-        1 => format!("{word}😀"),
-        2 => format!("{word}é"),
-        3 => word.to_uppercase(),
-        4 => word.to_lowercase(),
-        // The same letter as `é`, written as two characters.
-        5 => format!("{word}e\u{301}"),
-        // Their other case has another length.
-        6 => format!("{word}İß"),
-        7 => format!("{word}\u{a0}{word}"),
-        8 => format!("{word}{word}"),
-        9 => word.chars().take(1).collect(),
-        10 => "0".into(),
-        NULL => "null".into(),
-        12 => "é".into(),
-        _ => "True".into(),
-    }
-}
-
-const LINE_CHANGES: usize = 16;
-
-/// Change which lines there are, how they end, or put something in line `index` that languages
-/// read differently.
-fn change_lines(text: &str, kind: usize, index: usize) -> Vec<u8> {
-    let mut lines: Vec<_> = text.split_inclusive('\n').collect();
-    let index = index.min(lines.len() - 1);
-    let line = lines[index];
-    let end = line.trim_end_matches(['\r', '\n']).len();
-    let with = |before: &str, after: &str| {
-        let (line, end) = line.split_at(end);
-        format!("{before}{line}{after}{end}")
-    };
-    let changed;
-    match kind {
-        0 => return text.replace("\r\n", "\n").replace('\n', "\r\n").into(),
-        1 => {
-            return match text.strip_suffix('\n') {
-                Some(text) => text.into(),
-                None => format!("{text}\n").into(),
-            };
-        }
-        2 => lines.insert(index, "\n"),
-        3 => return Vec::new(),
-        4 => drop(lines.remove(index)),
-        5 => lines.insert(index, line),
-        6 => lines.swap(0, index),
-        7 => return format!("\u{feff}{text}").into(),
-        8 => {
-            changed = with("  ", "\t");
-            lines[index] = &changed;
-        }
-        9 => {
-            changed = with("\0", "");
-            lines[index] = &changed;
-        }
-        // Some languages end a line at these too.
-        10 => {
-            changed = with("", "\u{2028}x\x0cx\rx");
-            lines[index] = &changed;
-        }
-        11 => return text.replace(' ', "\t").into(),
-        // More lines, so that sorting and grouping have something to do.
-        12 => {
-            let end = if text.ends_with('\n') { "" } else { "\n" };
-            return format!("{text}{end}").repeat(8).into();
-        }
-        13 => lines.swap(index, index.saturating_sub(1)),
-        // Longer than the buffer some programs read a line into.
-        14 => {
-            changed = with("", &"x".repeat(70_000));
-            lines[index] = &changed;
-        }
-        // Not UTF-8.
-        _ => return [text.as_bytes(), b"\xff"].concat(),
-    }
-    lines.concat().into()
-}
-
-fn change_bytes(mut bytes: Vec<u8>, rng: &mut Rng) -> Vec<u8> {
-    let index = rng.usize(bytes.len());
-    match rng.usize(3) {
-        0 => bytes[index] ^= 1 << rng.usize(8),
-        1 => bytes.truncate(index),
-        _ => drop(bytes.remove(index)),
-    }
-    bytes
 }
 
 #[cfg(test)]
 mod tests {
+    use ata_host::multiply::change_number;
+
     use super::*;
 
-    /// Arguments that stay and a stdin that may change.
     fn input(args: &[&str], stdin: &str) -> ProgramInput {
         ProgramInput {
             args: args.iter().map(|&arg| arg.to_owned()).collect(),
             stdin: stdin.into(),
-            vary_stdin: true,
             ..ProgramInput::default()
-        }
-    }
-
-    /// Arguments of which the last may change.
-    fn marked(args: &[&str], stdin: &str) -> ProgramInput {
-        ProgramInput {
-            vary: vec![args.len() - 1],
-            ..input(args, stdin)
         }
     }
 
@@ -669,7 +467,7 @@ mod tests {
 
     #[test]
     fn made_inputs_are_new_and_the_same_every_time() {
-        let given = [marked(&["2.5", "ab"], ""), input(&[], "1 2\n3\n")];
+        let given = [input(&["2.5", "ab"], ""), input(&[], "1 2\n3\n")];
         let first = made(&given, 100);
         assert_eq!(first.len(), 100);
         assert_eq!(first, made(&given, 100));
@@ -679,7 +477,7 @@ mod tests {
 
     #[test]
     fn what_languages_treat_differently_is_always_tried() {
-        let numbers = made(&[marked(&["7"], "")], 60);
+        let numbers = made(&[input(&["7"], "")], 60);
         for number in [
             "0",
             "-7",
@@ -710,9 +508,9 @@ mod tests {
             "1.005",
             "٣",
         ] {
-            assert!(numbers.contains(&marked(&[number], "")), "{number:?}");
+            assert!(numbers.contains(&input(&[number], "")), "{number:?}");
         }
-        let words = made(&[marked(&["len", "Abc"], "")], 60);
+        let words = made(&[input(&["len", "Abc"], "")], 60);
         for word in [
             "",
             "Abc😀",
@@ -729,7 +527,7 @@ mod tests {
             "é",
             "True",
         ] {
-            assert!(words.contains(&marked(&["len", word], "")), "{word:?}");
+            assert!(words.contains(&input(&["len", word], "")), "{word:?}");
         }
         let lines = made(&[input(&[], "a b\nc d\n")], 80);
         for stdin in [
@@ -766,17 +564,16 @@ mod tests {
             &[input(&[], "3\n4\n")],
             &input(&[], "9999999999\n9999999999\n"),
         );
-        let sum = |args: &[&str]| ProgramInput {
-            vary: vec![1, 2],
-            ..input(args, "")
-        };
-        holds(&[sum(&["sum", "3", "4"])], &sum(&["sum", "-3", "-4"]));
+        holds(
+            &[input(&["sum", "3", "4"], "")],
+            &input(&["sum", "-3", "-4"], ""),
+        );
         // A separator that comes twice, and a number that sorts differently as text.
         holds(&[input(&[], "a=b\n")], &input(&[], "a=a=b\n"));
         holds(&[input(&[], "port=80\n")], &input(&[], "port=80=80\n"));
         holds(&[input(&[], "120 95\n")], &input(&[], "12 95\n"));
         // Dates, null in JSON, more lines and a very long one.
-        holds(&[marked(&["2023-03-01"], "")], &marked(&["1900-03-01"], ""));
+        holds(&[input(&["2023-03-01"], "")], &input(&["1900-03-01"], ""));
         holds(
             &[input(&[], "[{\"a\":\"x\"}]")],
             &input(&[], "[{\"a\":null}]"),
@@ -790,46 +587,56 @@ mod tests {
     }
 
     #[test]
-    fn only_what_is_marked_changes() {
-        for args in [
-            &["undelete"][..],
-            &["--delete", "0", "keep.txt"],
-            &["--dry-run", "1"],
-            &["7", "2.5"],
-        ] {
-            let mut given = input(args, "a 1\n");
-            given.env = [("DRY_RUN".to_owned(), "1".to_owned())].into();
-            for made in made(&[given.clone(), input(&["--all"], "b\n")], 150) {
-                assert!(
-                    made.args == given.args || made.args == ["--all"],
-                    "{:?}",
-                    made.args
-                );
-                assert_eq!(made.env.is_empty(), made.args == ["--all"]);
-                assert!(made.env.is_empty() || made.env == given.env);
-            }
+    fn auto_vary_preserves_flags_subcommands_filenames_and_fixed_marks() {
+        let mut given = input(&["eval", "--dry-run", "rules.txt", "-7"], "a 1\n");
+        given
+            .files
+            .insert("rules.txt".into(), b"allow 10\n".to_vec());
+        given.env.insert("MODE".into(), "fast".into());
+        given.fixed.push(3);
+        given.fixed_stdin = true;
+        given.fixed_env.insert("MODE".into());
+
+        let found = made(&[given.clone()], 60);
+        assert!(found.len() >= 30);
+        for candidate in &found {
+            assert_eq!(candidate.args, given.args);
+            assert_eq!(candidate.stdin, given.stdin);
+            assert_eq!(candidate.env, given.env);
+            assert_ne!(candidate.files["rules.txt"], given.files["rules.txt"]);
         }
-        let found = made(&[marked(&["undelete", "--dry-run", "1", "-7"], "")], 150);
-        assert!(found.len() > 50);
-        for made in found {
-            assert_eq!(made.args[..3], ["undelete", "--dry-run", "1"]);
-            assert_eq!(made.args.len(), 4);
-            // A value never becomes an option.
-            assert_eq!(value_start(&made.args[3]), Some(0), "{:?}", made.args);
-        }
-        for made in made(&[marked(&["--size=10"], "")], 60) {
-            assert!(made.args[0].starts_with("--size="), "{:?}", made.args);
-        }
-        let mut kept = marked(&["2.5", "7"], "{\"dry_run\": true, \"id\": 500}");
-        kept.vary_stdin = false;
-        let found = made(&[kept.clone()], 100);
-        assert!(found.len() > 50);
-        assert!(found.iter().all(|made| made.stdin == kept.stdin));
-        kept.vary.clear();
-        assert_eq!(made(&[kept], 5), []);
-        // Nothing to change ends the search instead of repeating it.
-        assert_eq!(made(&[input(&["-v", "7"], "")], 5), []);
+
+        // Fixed file leaves nothing to vary -> empty output.
+        let mut all_fixed = given;
+        all_fixed.fixed_files.insert("rules.txt".into());
+        assert_eq!(made(&[all_fixed], 5), []);
+
+        // Option without value or empty input -> nothing to vary.
+        assert_eq!(made(&[input(&["-v"], "")], 5), []);
         assert_eq!(made(&[input(&[], "")], 5), []);
+    }
+
+    #[test]
+    fn explicit_vary_overrides_auto_fixed_subcommand() {
+        let mut given = input(&["eval", "7"], "");
+        given.vary.push(0);
+        given.fixed.push(1);
+        let found = made(&[given.clone()], 30);
+        assert!(!found.is_empty());
+        assert!(
+            found
+                .iter()
+                .all(|m| m.args[0] != "eval" && m.args[1] == "7")
+        );
+    }
+
+    #[test]
+    fn env_auto_varies_when_not_fixed() {
+        let mut given = input(&[], "");
+        given.env.insert("COUNT".into(), "10".into());
+        let found = made(&[given], 30);
+        assert!(found.len() >= 20);
+        assert!(found.iter().all(|m| m.env["COUNT"] != "10"));
     }
 
     #[test]
@@ -842,7 +649,7 @@ mod tests {
         assert_eq!(maker.too_large(), 1);
         let made: Vec<_> = maker.by_ref().take(100).collect();
         assert_eq!(made.len(), 100);
-        assert!(made.iter().all(|made| made.stdin.len() <= LARGE));
+        assert!(made.iter().all(|made| made.stdin.len() <= LARGE_INPUT));
         assert!(
             !made
                 .iter()
@@ -863,7 +670,7 @@ mod tests {
 
     #[test]
     fn many_given_inputs_share_the_kinds() {
-        let many: Vec<_> = (100..200).map(|n| marked(&[&n.to_string()], "")).collect();
+        let many: Vec<_> = (100..200).map(|n| input(&[&n.to_string()], "")).collect();
         let made: Vec<_> = made(&many, 80)
             .iter()
             .map(|made| made.args.concat())
@@ -886,10 +693,20 @@ mod tests {
     }
 
     #[test]
+    fn empty_stdin_with_explicit_vary_produces_mutations() {
+        let given = ProgramInput {
+            vary_stdin: true,
+            ..ProgramInput::default()
+        };
+        let found = made(&[given], 10);
+        assert!(found.len() >= 5, "{found:?}");
+        assert!(found.iter().any(|m| !m.stdin.is_empty()));
+    }
+
+    #[test]
     fn bytes_that_are_not_text_change_too() {
         let given = ProgramInput {
             stdin: vec![0xff, 0xfe, 0x00],
-            vary_stdin: true,
             ..ProgramInput::default()
         };
         assert_eq!(made(&[given], 10).len(), 10);

@@ -169,10 +169,10 @@ fn a_missing_or_damaged_working_file_is_explained() {
     project.start(&["--ignore-stderr"], 0);
     fs::remove_dir_all(project.path(".ata/work")).unwrap();
     let rebuilt = project.ata(&["diff"], 0);
-    // The mark is gone with the file.
+    // The mark is gone with the file, yet auto-vary still makes extra inputs.
     assert_eq!(
         (&rebuilt["given"], &rebuilt["made"]),
-        (&json!(3), &json!(0))
+        (&json!(3), &json!(100))
     );
     let notes = rebuilt["notes"].to_string();
     assert!(notes.contains("first ata start command again"), "{notes}");
@@ -573,10 +573,11 @@ fn added_inputs_and_marks_are_used_from_then_on() {
     let project = Project::new();
     project.write("inputs.jsonl", "{\"args\":[\"2\"]}\n");
     project.start(&[], 0);
-    // Wrong only above every recorded input.
+    // Wrong only above every recorded input; with --extra 0 it passes, and auto-vary catches it.
     let wrong = RIGHT.replace("* value)", "* value + (value > 1000))");
     project.write("port/new.py", &wrong);
-    assert_eq!(project.ata(&["diff"], 0)["made"], 0);
+    assert_eq!(project.ata(&["diff", "--extra", "0"], 0)["made"], 0);
+    assert_eq!(project.ata(&["diff"], 1)["made"], 100);
 
     let lines = format!(
         "{{\"args\":[\"8\"]}}\n{}{{\"args\":[\"8\"]}}\n{{\"args\":[\"2\"]}}\n",
@@ -593,7 +594,7 @@ fn added_inputs_and_marks_are_used_from_then_on() {
         (&json!(2), &json!(1), &json!(1), &json!("ata diff")),
         "{added}"
     );
-    assert_eq!(project.ata(&["diff"], 0)["given"], 3);
+    assert_eq!(project.ata(&["diff", "--extra", "0"], 0)["given"], 3);
 
     // A mark for a known input.
     let marked = project.add("{\"args\":[{\"vary\":\"2\"}]}\n");
@@ -646,7 +647,8 @@ fn samples_that_were_recorded_are_not_changed_without_being_asked() {
     project.write("samples/a.txt", "4 5");
     let start = [&START[..7], &["--samples", "samples"]].concat();
     project.ata(&start, 0);
-    let plain = project.ata(&["diff"], 0);
+    // Recorded samples auto-vary by default; --extra 0 keeps only the sample.
+    let plain = project.ata(&["diff", "--extra", "0"], 0);
     assert_eq!((&plain["given"], &plain["made"]), (&json!(1), &json!(0)));
     assert_eq!(
         project.ata(&["diff", "--extra", "5", "--ignore-stderr"], 0)["made"],
@@ -676,7 +678,7 @@ fn a_generator_gives_more_inputs_and_its_failures_are_errors() {
     let found = project.ata(&["diff", "--extra", "4"], 1);
     assert_eq!(
         (&found["given"], &found["generated"], &found["made"]),
-        (&json!(1), &json!(4), &json!(0)),
+        (&json!(1), &json!(4), &json!(4)),
         "{found}"
     );
     let group = &found["groups"][0];
@@ -685,7 +687,9 @@ fn a_generator_gives_more_inputs_and_its_failures_are_errors() {
     assert!(found["notes"].to_string().contains("ata add FILE"));
     let shown = project.shown(&["diff"]);
     assert!(
-        shown.starts_with("Compared 1 recorded input and 100 from the generator: "),
+        shown.starts_with(
+            "Compared 1 recorded input, 100 made from it and 100 from the generator: "
+        ),
         "{shown}"
     );
     assert!(
@@ -817,7 +821,10 @@ pub(super) struct Hiding {
 
 /// The inputs that no answer may show, and what a shown one holds as well.
 pub(super) struct Secrets {
-    hidden: Vec<Value>,
+    /// The actual hidden pool input(s): both IDs and text values must stay absent.
+    pool_hidden: Vec<Value>,
+    /// Unspent sealed inputs: IDs must stay absent, and text values not overlapping visible words.
+    unused: Vec<Value>,
     shown: Vec<String>,
     pub(super) visible: BTreeSet<String>,
 }
@@ -878,7 +885,8 @@ impl Hiding {
     /// Before the first final check any recorded input can become the hidden one.
     pub(super) fn undrawn(&self) -> Secrets {
         Secrets {
-            hidden: self.pool.clone(),
+            pool_hidden: self.pool.clone(),
+            unused: Vec::new(),
             shown: Vec::new(),
             visible: BTreeSet::new(),
         }
@@ -891,7 +899,11 @@ impl Hiding {
         project.ata(&["reproduce"], 0);
         let secrets = self.secrets();
         // The hidden one, and many that are stored but no check has used.
-        assert!(secrets.hidden.len() > 11, "{}", secrets.hidden.len());
+        assert!(
+            secrets.pool_hidden.len() + secrets.unused.len() > 11,
+            "{}",
+            secrets.pool_hidden.len() + secrets.unused.len()
+        );
         secrets
     }
 
@@ -924,16 +936,16 @@ impl Hiding {
             .map(|scenario| scenario.scenario_id)
             .collect();
         let is_secret = |one: &Value| !visible.contains(one["scenario_id"].as_str().unwrap());
-        let mut hidden = self.pool.clone();
-        hidden.retain(is_secret);
-        assert_eq!(hidden.len(), 1);
-        assert_eq!(texts(&hidden[0]).len(), 2);
+        let mut pool_hidden = self.pool.clone();
+        pool_hidden.retain(is_secret);
+        assert_eq!(pool_hidden.len(), 1);
+        assert_eq!(texts(&pool_hidden[0]).len(), 2);
         let mut unused = Vec::new();
         scenarios(&project.config.path().join("authority"), &mut unused);
         unused.retain(is_secret);
-        hidden.append(&mut unused);
         Secrets {
-            hidden,
+            pool_hidden,
+            unused,
             shown,
             visible,
         }
@@ -944,14 +956,32 @@ impl Secrets {
     /// Look for every id and value as a whole. What a shown input or its output holds as well is
     /// no secret.
     pub(super) fn assert_absent(&self, answers: &[String]) {
-        assert!(!self.hidden.is_empty());
-        for scenario in &self.hidden {
+        assert!(!self.pool_hidden.is_empty());
+        for scenario in &self.pool_hidden {
             let id = scenario["scenario_id"].as_str().unwrap();
             let mut words = texts(scenario);
             words.retain(|word| !self.shown.contains(word));
             for answer in answers {
                 assert!(!answer.contains(id), "{id:?} in {answer}");
                 let found = words.iter().find(|word| contains_token(answer, word));
+                assert!(found.is_none(), "{found:?} in {answer}");
+            }
+        }
+        for scenario in &self.unused {
+            let id = scenario["scenario_id"].as_str().unwrap();
+            let mut words = texts(scenario);
+            words.retain(|word| {
+                !self.shown.contains(word) && !self.shown.iter().any(|s| contains_token(s, word))
+            });
+            for answer in answers {
+                assert!(!answer.contains(id), "{id:?} in {answer}");
+                let found = words.iter().find(|word| {
+                    // JSON-escape so a mutated value like `700001"` does not falsely match the
+                    // closing quote of visible `"700001"` in JSON output.
+                    let escaped = json!(word).to_string();
+                    let inner = &escaped[1..escaped.len() - 1];
+                    contains_token(answer, inner)
+                });
                 assert!(found.is_none(), "{found:?} in {answer}");
             }
         }
@@ -1151,4 +1181,89 @@ fn diff_opens_proposal_when_saved_folder_or_pattern_sees_a_new_path() {
     );
     let gate = project.ata(&["--final"], 0);
     assert_eq!(gate["units"][0]["event"]["passed"], true, "{gate}");
+}
+
+#[test]
+fn file_based_cli_inputs_work_across_start_add_diff_and_final() {
+    let project = Project::new();
+    let old = r#"import sys
+
+cmd, path = sys.argv[1], sys.argv[2]
+if cmd != "eval":
+    raise SystemExit("unknown command")
+with open(path, "r", encoding="utf-8", errors="replace") as handle:
+    lines = [line.strip() for line in handle if line.strip()]
+for line in lines:
+    print(line.upper())
+"#;
+    let right_new = r#"from pathlib import Path
+from sys import argv, stderr, exit
+
+def evaluate(verb, target_file):
+    if verb != "eval":
+        print("unknown command", file=stderr)
+        return 1
+    content = Path(target_file).read_bytes().decode("utf-8", errors="replace")
+    normalized = content.replace("\r\n", "\n").replace("\r", "\n")
+    for entry in normalized.split("\n"):
+        cleaned = entry.strip()
+        if cleaned:
+            print(cleaned.upper())
+    return 0
+
+exit(evaluate(argv[1], argv[2]))
+"#;
+    let buggy = right_new.replace(
+        "print(cleaned.upper())",
+        "print('ALLOW-BUG' if cleaned.startswith('deny') else cleaned.upper())",
+    );
+    project.write("src/old.py", old);
+    project.write("port/new.py", right_new);
+    project.write(
+        "inputs.jsonl",
+        "{\"args\":[\"eval\",\"rules.txt\"],\"files\":{\"rules.txt\":\"allow 10.0.0.0/8\\n\"}}\n",
+    );
+
+    let start = [
+        "start",
+        "--old",
+        "python3 src/old.py",
+        "--new",
+        "python3 port/new.py",
+        "--shared",
+        "data",
+        "--inputs",
+        "inputs.jsonl",
+    ];
+    let started = project.ata(&start, 0);
+    assert_eq!(started["recording"]["recorded"][0]["unit"], "main");
+
+    let added = project.add(
+        "{\"args\":[\"eval\",\"extra.txt\"],\"files\":{\"extra.txt\":\"deny 192.168.0.0/16\\n\"}}\n",
+    );
+    assert_eq!(added["added"], 1, "{added}");
+
+    // Matching new program has no differences and no false changed_files noise on input files.
+    let clean = project.ata(&["diff"], 0);
+    assert_eq!(clean["given"], 2, "{clean}");
+    assert_eq!(clean["different"], 0, "{clean}");
+    assert!(clean["made"].as_u64().unwrap() > 0, "{clean}");
+
+    // Buggy new program fails in stdout only (not files) on the staged input file.
+    project.write("port/new.py", &buggy);
+    let caught = project.ata(&["diff"], 1);
+    let groups = caught["groups"].as_array().unwrap();
+    assert!(!groups.is_empty(), "{caught}");
+    for group in groups {
+        assert_eq!(group["differs"], json!(["stdout"]), "{group}");
+    }
+
+    // Restored new program passes `ata --final` end-to-end.
+    project.write("port/new.py", right_new);
+    let final_check = project.ata(&["--final"], 0);
+    assert_eq!(final_check["end_state"], "done", "{final_check}");
+    assert_eq!(
+        final_check["units"][0]["event"]["passed"], true,
+        "{final_check}"
+    );
 }
