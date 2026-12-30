@@ -498,6 +498,14 @@ fn final_unit(unit: &FinalUnitReport) -> Value {
     if !unit.fixed_positions.is_empty() {
         obj["fixed_positions"] = json!(unit.fixed_positions);
     }
+    if !unit.generators.is_empty() {
+        obj["generators"] = json!(
+            unit.generators
+                .iter()
+                .map(|entry| json!({ "command": entry.command, "digest": entry.digest }))
+                .collect::<Vec<_>>()
+        );
+    }
     if let Some(next) = &unit.next {
         obj["next"] = json!(next);
     }

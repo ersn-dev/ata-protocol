@@ -519,15 +519,15 @@ fn plain_text(value: &Json) -> Option<String> {
 
 /// One side's command line, ready to launch without a shell.
 #[derive(Debug)]
-pub(super) struct Program {
-    pub(super) side: &'static str,
-    pub(super) executable: PathBuf,
-    pub(super) arguments: Vec<String>,
+pub(crate) struct Program {
+    pub(crate) side: &'static str,
+    pub(crate) executable: PathBuf,
+    pub(crate) arguments: Vec<String>,
 }
 
 impl Program {
     /// Split `line` and find its executable: a bare name on `PATH`, a path from `directory`.
-    pub(super) fn resolve(
+    pub(crate) fn resolve(
         side: &'static str,
         line: &str,
         directory: &Path,

@@ -24,7 +24,7 @@ CORE_FILTERED = [
         ["--lib", "--test", "contract"],
         ["store::", "prerequisite::", "process::", "folder::", "working_copy::", "multiply::"],
     ),
-    ("ata-runtime", ["--lib"], ["diff::"]),
+    ("ata-runtime", ["--lib"], ["diff::", "generator::"]),
 ]
 CROSS_TARGETS = [
     "x86_64-pc-windows-msvc",

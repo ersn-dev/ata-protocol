@@ -88,9 +88,13 @@ pub(crate) fn show(out: &mut impl Write, report: &AddReport) -> io::Result<()> {
             out,
             "Removed the generator for {part}. Inputs that ata diff made with it before were never recorded."
         )?,
+        None if report.next.starts_with("ata --final") => writeln!(
+            out,
+            "Saved the generator for {part}. ata --final will run it."
+        )?,
         None => writeln!(
             out,
-            "Saved the generator for {part}. ata diff runs it; the final check does not."
+            "Saved the generator for {part}. ata diff and ata --final will run it."
         )?,
     }
     for note in &report.notes {

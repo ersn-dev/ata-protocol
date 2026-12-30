@@ -930,7 +930,8 @@ fn read_string(path: &Path) -> Result<Option<String>, ApiError> {
         .transpose()
 }
 
-pub(crate) fn entropy(bytes: &mut [u8]) -> Result<(), ApiError> {
+/// Fill `bytes` with operating-system cryptographic randomness.
+pub fn entropy(bytes: &mut [u8]) -> Result<(), ApiError> {
     getrandom::fill(bytes)
         .map_err(|err| error(ErrorCode::StorageFailure, format!("OS randomness: {err}")))
 }

@@ -660,6 +660,14 @@ fn write_technical_details(out: &mut impl Write, unit: &FinalUnitReport) -> io::
     if let Some(target_rev) = &gate.event.target_revision {
         writeln!(out, "  target revision: {target_rev}")?;
     }
+    for generator in &unit.generators {
+        writeln!(
+            out,
+            "  generator: {} ({})",
+            plain_text(&generator.command, true),
+            generator.digest
+        )?;
+    }
     if let Some(plan) = &gate.event.plan_digest {
         writeln!(out, "  plan: {plan}")?;
     }
@@ -784,6 +792,17 @@ fn write_person_unit(
             .map(|item| printable(item).into_owned())
             .collect();
         writeln!(out, "Fixed by caller (not varied): {}", items.join(", "))?;
+    }
+    if !unit.generators.is_empty() {
+        writeln!(out, "generators:")?;
+        for generator in &unit.generators {
+            writeln!(
+                out,
+                "  {} ({})",
+                plain_text(&generator.command, verbose),
+                generator.digest
+            )?;
+        }
     }
     write_independence(out, unit, verbose)?;
     write_differences(out, &gate.event.unit, &unit.differences, verbose)?;
@@ -980,6 +999,7 @@ mod tests {
                 never_tried: vec!["no input sent data on stdin".into()],
             },
             fixed_positions: Vec::new(),
+            generators: Vec::new(),
             hidden_not_counted: false,
         }
     }
@@ -1326,6 +1346,47 @@ mod tests {
                 r#"Fixed by caller (not varied): args[1], files["rules\u{1b}.txt"], stdin"#
             ),
             "missing fixed positions line in:\n{person_fixed}"
+        );
+    }
+
+    #[test]
+    fn generators_and_generator_batch_are_rendered() {
+        let empty = FinalReport {
+            units: vec![sample_unit(EndState::Done)],
+            end_state: EndState::Done,
+            tool_use: None,
+            not_shared: None,
+        };
+        let without = render(&empty, Audience::Person, false);
+        assert!(!without.contains("generators:"), "{without}");
+
+        let mut unit = sample_unit(EndState::Done);
+        unit.generators = vec![ata_runtime::generator::GeneratorIdentity {
+            command: "python3 gen.py".into(),
+            digest: DIGEST_1.into(),
+        }];
+        unit.gate.sealed.batches.push(SealedBatchSummary {
+            made_from: MadeFrom::Generator,
+            count: 30,
+            failed: 0,
+            changing: 0,
+            exhausted: false,
+        });
+        let with_gen = FinalReport {
+            units: vec![unit],
+            end_state: EndState::Done,
+            tool_use: None,
+            not_shared: None,
+        };
+        let rendered = render(&with_gen, Audience::Person, false);
+        assert!(rendered.contains("generators:\n"), "{rendered}");
+        assert!(
+            rendered.contains(&format!("  python3 gen.py ({DIGEST_1})\n")),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("    from generator: 30 ran\n"),
+            "{rendered}"
         );
     }
 }

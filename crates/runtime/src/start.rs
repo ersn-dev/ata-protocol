@@ -206,7 +206,7 @@ impl StartReport {
             guide.extend([
                 "After each part, compare both programs on the recorded inputs: ata diff".into(),
                 "Add more inputs at any time: ata add FILE. Each line of FILE is one input: {\"args\": [\"round\", \"2.5\"], \"stdin\": \"text\"}. Give inputs at every limit in the old program.".into(),
-                "For many inputs, give a script that prints them: ata add \"python3 more.py\" --as generator. Only ata diff uses them, so record the ones that matter with ata add FILE.".into(),
+                "For many inputs, give a script that prints them: ata add \"python3 more.py\" --as generator. Both ata diff and ata --final run saved generators.".into(),
                 "Write {\"vary\": \"2.5\"} instead of \"2.5\", and ata diff tries other values there as well.".into(),
                 "Mark only what can do no harm whatever stands there: no file name, no record number, no limit for deleting.".into(),
             ]);
@@ -214,6 +214,7 @@ impl StartReport {
             guide.extend([
                 "After each part, compare it with what was recorded: ata diff".into(),
                 "Add more inputs at any time: ata add FILE. Each line of FILE is a scenario body; ata add --help shows some.".into(),
+                "For many inputs, give a script that prints scenario bodies: ata add \"python3 more.py\" --as generator. ata --final runs saved generators.".into(),
             ]);
         }
         guide.push("When nothing differs any more, run the final check: ata --final".into());

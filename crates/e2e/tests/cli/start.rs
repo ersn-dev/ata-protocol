@@ -669,9 +669,9 @@ fn a_manifest_that_exists_is_started_as_it_is() {
         "{answer}"
     );
     assert_eq!(answer["folders"], Value::Null);
-    // Generators are refused for a manifest that ATA did not write.
+    // Generators are supported on hand-written manifests too (used by ata --final).
     assert!(
-        !answer["guide"].to_string().contains("generator"),
+        answer["guide"].to_string().contains("--as generator"),
         "{answer}"
     );
     assert!(!project.path("ata").exists());

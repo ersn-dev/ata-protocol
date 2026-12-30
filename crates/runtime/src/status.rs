@@ -96,7 +96,7 @@ pub struct UnitOverview {
     pub inputs: Option<u64>,
     /// What no visible input ever tried, short.
     pub never_tried: Vec<String>,
-    /// The generators that `ata diff` runs.
+    /// The saved generators that `ata diff` and `ata --final` run.
     pub generators: Vec<String>,
     /// The latest final check, current or not.
     pub last_check: Option<LastCheck>,
