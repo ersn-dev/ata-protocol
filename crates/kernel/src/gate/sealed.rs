@@ -97,12 +97,12 @@ impl Kernel {
         }
         let stored = store.batches.len();
         let mut nothing = "no recorded input can be varied any further".to_owned();
-        for made_from in [MadeFrom::Start, MadeFrom::Added] {
+        for made_from in [MadeFrom::Start, MadeFrom::Added, MadeFrom::Generator] {
             let (mut kept, mut exhausted) = (0, false);
             for batch in &store.batches {
                 // A later addition asks for a batch of its own.
                 if batch.made_from == made_from
-                    && (made_from == MadeFrom::Start || batch.baseline_digest == baseline.digest)
+                    && (made_from != MadeFrom::Added || batch.baseline_digest == baseline.digest)
                 {
                     kept += batch.entries.len() as u64;
                     exhausted |= batch.exhausted;
@@ -111,10 +111,32 @@ impl Kernel {
             if kept >= minimum || exhausted {
                 continue;
             }
-            let inputs = baseline.inputs(made_from);
-            if inputs.is_empty() {
-                continue;
-            }
+            let inputs = match made_from {
+                MadeFrom::Start | MadeFrom::Added => {
+                    let inputs = baseline.inputs(made_from);
+                    if inputs.is_empty() {
+                        continue;
+                    }
+                    inputs
+                }
+                MadeFrom::Generator => {
+                    if let Some(why) = cannot_make {
+                        if kept > 0 {
+                            let reason = format!("too few sealed inputs are stored, and {why}");
+                            return Ok(Sealed::TooFew(reason, store));
+                        }
+                        continue;
+                    }
+                    if !self
+                        .sealed_inputs
+                        .as_ref()
+                        .is_some_and(|maker| maker.has_generators(&unit.id))
+                    {
+                        continue;
+                    }
+                    Vec::new()
+                }
+            };
             if let Some(why) = cannot_make {
                 if kept > 0 {
                     let reason = format!("too few sealed inputs are stored, and {why}");
@@ -130,6 +152,7 @@ impl Kernel {
                     unit: unit.id.clone(),
                     source: unit.source.clone(),
                     revision: baseline.set.revision.clone(),
+                    made_from,
                     inputs,
                     known_ids,
                     contract: contract.clone(),

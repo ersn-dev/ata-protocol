@@ -148,11 +148,17 @@ pub(crate) struct Maker {
     /// What the next requests are answered with; once empty, nothing can be varied.
     pub(crate) answers: VecDeque<MadeBatch>,
     pub(crate) asked: Vec<MakeBatch>,
+    /// Whether `has_generators` reports registered generators for every unit.
+    pub(crate) generators: bool,
 }
 
 struct FakeMaker(Rc<RefCell<Maker>>);
 
 impl SealedInputs for FakeMaker {
+    fn has_generators(&self, _unit: &str) -> bool {
+        self.0.borrow().generators
+    }
+
     fn make(&mut self, request: MakeBatch) -> Result<MadeBatch, SideError> {
         let mut maker = self.0.borrow_mut();
         maker.asked.push(request);
@@ -487,6 +493,11 @@ impl Calc {
     /// Every request for sealed inputs so far.
     pub(crate) fn asked(&self) -> Vec<MakeBatch> {
         self.maker.borrow().asked.clone()
+    }
+
+    /// Enable or disable registered custom generators on the scripted maker.
+    pub(crate) fn set_generators(&self, enabled: bool) {
+        self.maker.borrow_mut().generators = enabled;
     }
 
     /// Approve a policy with these members beside schema, unit and revision.

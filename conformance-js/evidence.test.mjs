@@ -138,7 +138,7 @@ test('api exchanges carry comparisons and decisions to validate', () => {
 });
 
 const sealedStatuses = ['pass', 'fail', 'not-run', 'unavailable'];
-const madeFrom = ['start', 'added'];
+const madeFrom = ['start', 'added', 'generator'];
 const isolationMethods = ['temp-dir', 'separate', 'none'];
 const copyScanStatuses = ['pass', 'fail', 'not-run', 'not-applicable'];
 const copyMatchKinds = ['contiguous', 'windows'];
@@ -250,6 +250,7 @@ test('evidence: independence.sealed valid shapes', () => {
       batches: [
         startBatch,
         { made_from: 'added', count: 12, failed: 0, changing: 0, exhausted: true, 'x-tag': 1 },
+        { made_from: 'generator', count: 30, failed: 0, changing: 0, exhausted: false },
       ],
       revealed_digest: digest,
       'x-tag': 1,

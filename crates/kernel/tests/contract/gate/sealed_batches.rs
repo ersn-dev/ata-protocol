@@ -7,7 +7,7 @@ use ata_types::api::*;
 use ata_types::json::serde_json::{Value as Json, json};
 use ata_types::policy::{ToolPolicyDefaults, ToolSealedDefaults};
 use ata_types::sealed::{BaselineKind, SealedEntry};
-use ata_types::sides::{MadeBatch, MakeBatch};
+use ata_types::sides::{MadeBatch, MadeFrom, MakeBatch};
 use ata_types::state::GateEvent;
 
 use super::sealed::schema_validators;
@@ -630,4 +630,52 @@ fn a_new_requirement_is_neither_made_nor_run_as_sealed() {
     assert_eq!(ran_sealed(&h, &gate), ids(&[11]));
     h.gate_again();
     assert!(h.asked().pop().unwrap().known_ids.contains(&id(10)));
+}
+
+#[test]
+fn generators_get_an_independent_batch_without_thinning_start_or_added() {
+    let h = Calc::new(&[1]);
+    h.add(&[2]).unwrap();
+    h.set_generators(true);
+    h.queue(entries(&h, &[10, 11]));
+    h.queue(entries(&h, &[20, 21]));
+    h.queue(entries(&h, &[30, 31]));
+    let gate = h.gate();
+    assert!(gate.passed, "{:?}", gate.reasons);
+
+    let asked = h.asked();
+    assert_eq!(asked.len(), 3);
+    assert_eq!(asked[0].made_from, MadeFrom::Start);
+    assert_eq!(varied(&asked[0]), ids(&[1]));
+    assert_eq!(asked[1].made_from, MadeFrom::Added);
+    assert_eq!(varied(&asked[1]), ids(&[2]));
+    assert_eq!(asked[2].made_from, MadeFrom::Generator);
+    assert!(asked[2].inputs.is_empty());
+    assert!(
+        asked[2]
+            .known_ids
+            .is_superset(&ids(&[1, 2, 10, 11, 20, 21]))
+    );
+
+    assert_eq!(ran_sealed(&h, &gate), ids(&[10, 11, 20, 21, 30, 31]));
+    let report = sealed(&h, &gate);
+    assert_eq!(report["status"], "pass");
+    assert_eq!(report["batch_size"], 6);
+    assert_eq!(origins(&report), vec!["added", "generator", "start"]);
+}
+
+#[test]
+fn generator_batch_runs_even_when_start_inputs_cannot_be_varied() {
+    let h = Calc::new(&[1]);
+    h.set_generators(true);
+    // Start batch cannot vary anything; generator batch still produces sealed inputs.
+    h.queue(Vec::new());
+    h.queue(entries(&h, &[40, 41]));
+    let gate = h.gate();
+    assert!(gate.passed, "{:?}", gate.reasons);
+    assert_eq!(ran_sealed(&h, &gate), ids(&[40, 41]));
+    let report = sealed(&h, &gate);
+    assert_eq!(report["status"], "pass");
+    assert_eq!(report["batch_size"], 2);
+    assert_eq!(origins(&report), vec!["generator"]);
 }

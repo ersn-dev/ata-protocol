@@ -8,7 +8,7 @@ use ata_types::{
     json::serde_json::{Value as Json, json},
     scenario::{ExecutionReply, Failure, Observation, PointObservation, Scenario},
     sides::{
-        DiscoveredUnit, MadeBatch, MakeBatch, OriginalSide, SealedInputs as _, SideError,
+        DiscoveredUnit, MadeBatch, MadeFrom, MakeBatch, OriginalSide, SealedInputs as _, SideError,
         SideIdentity,
     },
 };
@@ -164,6 +164,7 @@ fn request(inputs: Vec<Scenario>, minimum: u64) -> MakeBatch {
         unit: "unit".into(),
         source: "source".into(),
         revision: REVISION.into(),
+        made_from: MadeFrom::Start,
         inputs,
         known_ids: BTreeSet::new(),
         contract: Contract::implicit("unit"),

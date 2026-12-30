@@ -111,7 +111,11 @@ impl Baseline {
 
     /// The inputs of `set` that a sealed batch of this origin is made from.
     pub(super) fn inputs(&self, made_from: MadeFrom) -> Vec<Scenario> {
-        let added = made_from == MadeFrom::Added;
+        let added = match made_from {
+            MadeFrom::Start => false,
+            MadeFrom::Added => true,
+            MadeFrom::Generator => return Vec::new(),
+        };
         let scenarios = self.set.scenarios.iter();
         scenarios
             .filter(|scenario| self.later.contains(&scenario.scenario_id) == added)

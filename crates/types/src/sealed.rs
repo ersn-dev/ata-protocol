@@ -305,6 +305,7 @@ impl SealedBatch {
         let made_from = match string(members, "made_from")? {
             "start" => MadeFrom::Start,
             "added" => MadeFrom::Added,
+            "generator" => MadeFrom::Generator,
             other => {
                 return Err(error("$.made_from", format!("invalid made_from {other:?}")));
             }
@@ -493,6 +494,7 @@ mod tests {
             entries: vec![entry],
         };
         let marker = SealedBatch {
+            made_from: MadeFrom::Generator,
             exhausted: true,
             entries: Vec::new(),
             ..made.clone()
@@ -508,6 +510,7 @@ mod tests {
         assert_eq!(parsed.root, 3);
         assert_eq!(parsed.batches[0].made_from, MadeFrom::Added);
         assert_eq!(parsed.batches[0].failed, 2);
+        assert_eq!(parsed.batches[1].made_from, MadeFrom::Generator);
         assert!(parsed.batches[1].exhausted);
         assert_eq!(parsed.entries().count(), 1);
 
