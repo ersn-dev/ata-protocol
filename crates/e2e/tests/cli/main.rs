@@ -3,6 +3,7 @@
 //! - `cli_surface`: command grouping, auto-discover, multi-unit defaults, and `Next:` hints.
 //! - `command_driver`: the shipped `command` driver.
 //! - `concurrent_migrations`: two separate folders running `ata` concurrently under one authority dir.
+//! - `custom_generator`: custom generators in `ata --final` (CLI and HTTP manifests) with digest binding.
 //! - `decide_card`: what `ata decide` shows of the differences that a proposal covers.
 //! - `diff`: `ata diff OLD NEW` without a session.
 //! - `final_check`: `ata --final` reports, end states, cache/`--again`, PTY mode, and crash stderr.
@@ -29,6 +30,7 @@
 mod cli_surface;
 mod command_driver;
 mod concurrent_migrations;
+mod custom_generator;
 mod decide_card;
 mod default_operations;
 mod diff;
