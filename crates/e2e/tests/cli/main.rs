@@ -14,6 +14,7 @@
 //! - `inputs`: adding and removing inputs, changed originals, and unstable results.
 //! - `killed_driver`: the programs of a driver that is killed.
 //! - `list_inputs`: `ata inputs`, removing a generator, and what daily commands hide.
+//! - `record_capture`: `ata add --record` HTTP reverse proxy and CLI shim input capture.
 //! - `recovery`: `ata start` after `ata recover`.
 //! - `reproduce_and_env`: `ata reproduce`, environments, and the copy scan.
 //! - `run_folder`: programs that run in copies of the project files a manifest names.
@@ -41,6 +42,7 @@ mod independence;
 mod inputs;
 mod killed_driver;
 mod list_inputs;
+mod record_capture;
 mod recovery;
 mod reproduce_and_env;
 #[cfg(unix)]
