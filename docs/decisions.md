@@ -287,7 +287,7 @@ Revised 2026-12-23 ([#159](https://github.com/ersn-dev/ata-protocol/issues/159))
 Separates ATA into reusable, language-neutral migration infrastructure and a minimal, closed verification kernel that sees only scenario/point IDs, canonical observations, and bound evidence. Rejects putting execution shapes or domain rules into the kernel or turning it into a passive attestation hub so new domains never touch kernel trust logic.
 
 ### <a id="adr-025"></a>ADR-025: Tool protocol, configuration and session scope
-- **Status:** Accepted (revised 2026-12-06, 2026-12-11, 2026-12-12, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-18, 2026-12-23, 2026-12-27)
+- **Status:** Accepted (revised 2026-12-06, 2026-12-11, 2026-12-12, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-18, 2026-12-23, 2026-12-27, 2026-12-30)
 - **Spec:** [tool-protocol.md](spec/tool-protocol.md)
 
 Makes a manifest-defined tool the logical integration unit with `default`/`refine`/`own` operation modes, per-tool session-scoped composition, and tool-managed ecosystem dependencies, superseding [ADR-003](#adr-003) and [ADR-014](#adr-014). Rejects target-blind role splits, language-specific SDKs, an ATA package manager, and a universal hook system; trade-off: session scope separates configuration, not security privileges.
@@ -335,6 +335,8 @@ Revised 2026-12-23 ([#159](https://github.com/ersn-dev/ata-protocol/issues/159))
 Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180)): a manifest may hold a `note` of at most 1000 characters for the agent, which `ata` shows as text from the manifest. It carries a short hint without a `context` command. A generated manifest may have one, and `ata start --again` keeps it. Rejects a note outside the manifest, because it would not be bound and could change unnoticed.
 
 Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180)): a manifest's `operations` are `discover` alone, and each target has `prepare`; `context` is removed ([ADR-018](#adr-018), [ADR-028](#adr-028)). Guidance of a tool for the agent goes into its `note`.
+
+Revised 2026-12-30 ([#127](https://github.com/ersn-dev/ata-protocol/issues/127)): `ata fuzzer default` now runs the unified `multiply` input maker (`ata_host::multiply`) instead of the retired random fuzzer (`fuzzer.rs`), keeping the same host-command contract ([ADR-030](#adr-030)).
 
 ### <a id="adr-026"></a>ADR-026: Cooperative scenario management
 - **Status:** Accepted (revised 2026-12-16, 2026-12-27)
@@ -393,7 +395,7 @@ Revised 2026-12-27 ([#127](https://github.com/ersn-dev/ata-protocol/issues/127),
 Revised 2026-12-27 ([#177](https://github.com/ersn-dev/ata-protocol/issues/177)): every report has `independence.copy_scan`, with `not-run` when no scan ran. A gate that stops early reports the configured checks it did not run as `not-run`. Older reports without `copy_scan` stay readable.
 
 ### <a id="adr-030"></a>ADR-030: Sealed fuzzed scenarios
-- **Status:** Accepted (2026-12-16, [#74](https://github.com/ersn-dev/ata-protocol/issues/74); revised 2026-12-25, 2026-12-26, 2026-12-27)
+- **Status:** Accepted (2026-12-16, [#74](https://github.com/ersn-dev/ata-protocol/issues/74); revised 2026-12-25, 2026-12-26, 2026-12-27, 2026-12-30)
 - **Spec:** [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md), [data-model.md](spec/data-model.md), [tool-protocol.md](spec/tool-protocol.md)
 
 Introduces sealed fuzzed scenarios, made in the final check and revealed on use, to catch agent reward hacking and overfitting:
@@ -430,6 +432,13 @@ What is lost: the expected results of sealed scenarios no longer predate the por
 Rejected: a sealed batch for every addition while recording (slow, and most would never be used); one batch from all inputs together (many added inputs would thin out the check of the first ones, or the other way round); reporting too few inputs without failing (an original that fails on nearly every made input would pass unchecked).
 
 Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180)): revealed sealed scenarios are shown by `ata inputs`, and the gate is run by `ata --final` in place of `ata gate`.
+
+Revised 2026-12-30 ([#127](https://github.com/ersn-dev/ata-protocol/issues/127)):
+
+- **Unified `multiply` input maker:** `ata diff`, `ata --final`, and `ata fuzzer default` share one structure-aware input maker (`ata_host::multiply`), retiring the older random fuzzer (`crates/host/src/fuzzer.rs`). Sealed inputs continue to draw a fresh OS CSPRNG secret seed per batch and omit the seed from provenance.
+- **Structure-aware HTTP mutation:** preserves `method`, `bind`, `{placeholder}` / `{{placeholder}}` templates, static route segments, and structural headers (`content-type`, `accept`, `host`, `content-length`, `authorization`, `connection`), mutating query values, numeric/ID path segments, JSON body values, and custom headers.
+- **CLI auto-vary with `fixed` / `vary` marks:** preserves option/flag names, likely subcommands, and arguments matching per-input `files` paths while automatically varying data values; optional `fixed` and `vary` marks override defaults per position. `ata --final` honestly lists explicitly `fixed` positions as the caller's choice.
+- **Per-input CLI `files`:** `action: "run"` step `input` accepts optional `"files"` (`$map` from portable relative path to `$bytes`), staged into the run directory before the step, excluded from `changed_files` unless altered or deleted by the program, cleaned up between scenarios, and failing per scenario on invalid paths or oversize entries ([data-model.md](spec/data-model.md) §2.7).
 
 ### <a id="adr-031"></a>ADR-031: Gate without the original, copy scan, and independence facts
 - **Status:** Accepted (2026-12-16, [#80](https://github.com/ersn-dev/ata-protocol/issues/80); revised 2026-12-27)
