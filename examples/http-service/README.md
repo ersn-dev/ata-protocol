@@ -1,7 +1,7 @@
 # HTTP Service Example
 
 > [!NOTE]
-> - **HTTP final checks are experimental** and do not yet count as independent evidence until [#127](https://github.com/ersn-dev/ata-protocol/issues/127) lands (`ata-tool.json` sets `policy.sealed.batch_size: 0` until HTTP sealed fuzzing is implemented).
+> - `ata-tool.json` sets `policy.sealed.batch_size: 0` so the single-scenario `500 -> 422` rule in `contract.json` stays scoped to the recorded scenarios; real HTTP migrations omit that override to run sealed `multiply` batches in `ata --final`.
 > - `targets/p1.py`–`p6.py`, `stage.py`, and `run_targets.py` are **evaluation harnesses** used to test ATA's detection of specific defects; a real migration only needs `ata-tool.json`, its scenario pool, and the target service.
 > - `targets/k.py` passes `ata --final drafts` cleanly (exit `0`, including `copy_scan`).
 

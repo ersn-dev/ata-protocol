@@ -155,7 +155,7 @@ fn manifest() -> Value {
                 json!({"artifacts": ["app"], "shared_files": ["db"]}),
                 json!({"artifact": "app"}),
             ),
-            // The default input maker cannot vary requests into valid ones yet (#127).
+            // This test checks file-observation snapshots, not sealed batch generation.
             "policy": {"sealed": {"batch_size": 0}},
         }},
         "files": {"pool": "pool.jsonl"},

@@ -6,7 +6,7 @@
 | --- | --- |
 | [`cli-quickstart/`](cli-quickstart/) | Zero-manifest CLI workflow: `ata start --old ... --new ... --build ...`, `ata diff`, `ata --final` |
 | [`manifest-checker/`](manifest-checker/) | Hand-written `ata-tool.json` using default `discover`/`prepare`, `ata driver command`, and a custom static checker (`checker-request:0`) |
-| [`http-service/`](http-service/) | Stateful multi-step HTTP service with contracts via `ata driver http-sequence` (experimental until [#127](https://github.com/ersn-dev/ata-protocol/issues/127)) |
+| [`http-service/`](http-service/) | Stateful multi-step HTTP service with contracts via `ata driver http-sequence` |
 
 > [!TIP]
 > For daily command-line migrations, you do not need to write a manifest: `ata start --old ... --new ...` generates one for you.
@@ -135,8 +135,6 @@ Both built-in drivers are part of `ata`: the manifest binds no driver file, and 
 The host sends one scenario per `execute` call to a long-lived driver process and limits each call (`execute`, `begin`, `step`) to 30 seconds. A timed-out scenario fails on its own and the driver restarts; after three timeouts in a row the rest do not run.
 
 For another runtime, write a custom JSON-RPC driver: it answers `initialize`, then `execute` (batch) or `begin`/`step` (sequence), then `shutdown`. See the [driver protocol](../docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
-
-The final check does not count as evidence for HTTP services yet ([#127](https://github.com/ersn-dev/ata-protocol/issues/127)).
 
 ### The `command` driver
 
