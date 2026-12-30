@@ -27,7 +27,7 @@ pub use group::{
 };
 pub use input::{ProgramInput, read_inputs, read_samples};
 pub(crate) use input::{join, read_input, split, text_or_bytes, value_start};
-pub(crate) use kept::describe;
+pub(crate) use kept::describe_literal;
 pub(crate) use reader::{check_reader, database_of, matches};
 pub use recording::{RecordingDiff, RecordingGroup};
 pub use session::{SessionDiffRequest, diff_session};
@@ -108,7 +108,7 @@ pub struct DiffRequest {
     pub generators: Vec<String>,
     /// How many inputs to make from the given ones, and to ask each generator for. With 0 only the
     /// given inputs run, once per program: nothing is repeated or made smaller. `None` for 100
-    /// where something is marked or generated; a sample is not marked by that.
+    /// whenever any given input has a variable spot or a generator is present.
     pub extra: Option<usize>,
     /// Whether a difference in stderr alone counts as the same.
     pub ignore_stderr: bool,
@@ -855,7 +855,7 @@ impl Collector {
 /// Run both programs once per input, each run in its own copy of the project folder, and compare
 /// what they did. When more inputs are asked for, do the same with inputs made from the given
 /// ones, and look for a smaller input per group.
-pub fn diff(mut request: DiffRequest) -> Result<DiffReport, ApiError> {
+pub fn diff(request: DiffRequest) -> Result<DiffReport, ApiError> {
     if request.inputs.is_empty() {
         return Err(invalid("no inputs to compare"));
     }
@@ -900,14 +900,14 @@ pub fn diff(mut request: DiffRequest) -> Result<DiffReport, ApiError> {
         )?;
         generated.extend(inputs);
     }
-    let is_marked = request.inputs.iter().any(ProgramInput::is_marked);
-    let extra = request.extra.unwrap_or(if is_marked { EXTRA } else { 0 });
-    if request.extra.is_none() && is_marked {
-        // Nobody said that the samples may change as well.
-        for input in &mut request.inputs {
-            input.vary_stdin &= input.sample.is_none();
-        }
-    }
+    let has_variable = request.inputs.iter().any(ProgramInput::has_variable_spot);
+    let extra = request
+        .extra
+        .unwrap_or(if has_variable || !generated.is_empty() {
+            EXTRA
+        } else {
+            0
+        });
     let wanted_more = extra > 0 || !generated.is_empty();
     let mut outside = input::outside(&request.inputs, &directory);
     outside.extend(input::outside(&generated, &directory));
@@ -922,10 +922,7 @@ pub fn diff(mut request: DiffRequest) -> Result<DiffReport, ApiError> {
             stderr_ignored: request.ignore_stderr.then_some(0),
             wanted_more,
             never_changed: kept::never_changed(&request.inputs),
-            marked: request
-                .inputs
-                .iter()
-                .any(|input| input.vary_stdin || !input.vary.is_empty()),
+            marked: has_variable,
             outside,
             tried: Tried {
                 options: options.map(str::to_owned).collect(),
@@ -1075,6 +1072,7 @@ impl Program {
         memory_mb: u64,
     ) -> Result<ProgramOutput, String> {
         copy.prepare(copies)?;
+        let staged = copy.stage_files(copies, &input.files)?;
         let mut command = Command::new(copy.executable(copies, &self.executable));
         command
             .args(&self.arguments)
@@ -1091,7 +1089,7 @@ impl Program {
             MAX_CAPTURE,
             memory_bytes_of_mb(memory_mb),
         );
-        let files = copy.changes_with(copies, side != "generator");
+        let files = copy.changes_with(copies, side != "generator", staged.as_ref());
         let run = run.map_err(|err| format!("the {side} program could not run: {err}"))?;
         let (status, stdout, stderr) = match run {
             ProgramRun::Finished {

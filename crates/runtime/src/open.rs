@@ -25,7 +25,9 @@ use crate::{
     AUTHORITY_ENV, AgentRuntime, CheckBudget, InitOptions, InputMaker, MakeLimits, Runtime,
     RuntimeConfig, ToolSource, side_error,
     snapshot::{MaterializedTool, Use, materialize_active_snapshot, needs_recovery},
-    tool_session, workspace,
+    tool_session,
+    work::SavedDiff,
+    workspace,
 };
 
 /// Open the project's saved session bound strictly to the agent channel.
@@ -492,12 +494,16 @@ pub(crate) fn input_maker(
     source: Option<&str>,
     budget: &CheckBudget,
 ) -> Box<InputMaker> {
+    let marks = SavedDiff::read(&FsStore::new(root.to_owned()))
+        .ok()
+        .flatten()
+        .map(|saved| saved.run_marks())
+        .unwrap_or_default();
     let original = tool.original(tool_session(root, workspace, tool.target_name(), source));
-    Box::new(InputMaker::new(
-        Box::new(original),
-        budget.clone(),
-        MakeLimits::default(),
-    ))
+    Box::new(
+        InputMaker::new(Box::new(original), budget.clone(), MakeLimits::default())
+            .with_marks(marks),
+    )
 }
 
 pub(crate) fn kernel_for_tool(

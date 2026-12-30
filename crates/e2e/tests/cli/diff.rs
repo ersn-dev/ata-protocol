@@ -105,7 +105,7 @@ fn a_correct_copy_shows_no_difference_and_says_what_was_compared() {
     let fixture = Fixture::new(RIGHT)
         .sample("a.txt", "4 5")
         .sample("b.txt", "6");
-    let args = ["--samples", "samples", "--inputs", "-"];
+    let args = ["--samples", "samples", "--inputs", "-", "--extra", "0"];
     let output = fixture.run(&args, INPUTS);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     let shown = text(&output.stdout);
@@ -123,8 +123,8 @@ fn a_correct_copy_shows_no_difference_and_says_what_was_compared() {
 #[test]
 fn a_reader_that_stops_early_changes_nothing() {
     let fixture = Fixture::new(OLD).sample("a.txt", "1");
-    let args = ["--samples", "samples", "--json"];
-    for args in [&args[..2], &args] {
+    let args = ["--samples", "samples", "--extra", "0", "--json"];
+    for args in [&args[..4], &args] {
         let mut command = fixture.command(args);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().unwrap();
@@ -294,11 +294,11 @@ open(os.path.join(os.getcwd(), 'log'), 'w').write(str(os.getpid()))
     let inputs: String = (0..12)
         .map(|n| format!("{{\"args\":[\"f{n}\"]}}\n"))
         .collect();
-    let args = ["--inputs", "-", "--ignore-file", "log"];
+    let args = ["--inputs", "-", "--ignore-file", "log", "--extra", "0"];
     let report = fixture.json(&args, &inputs, 0);
     assert_eq!(report["same"], 12, "{report}");
     // Without it the log differs, and it says where the programs ran.
-    let report = fixture.json(&args[..2], &inputs, 1);
+    let report = fixture.json(&["--inputs", "-", "--extra", "0"], &inputs, 1);
     assert_eq!(report["groups"][0]["differs"], json!(["files"]));
     let output = &report["groups"][0]["example"]["old"];
     let real = folder.canonicalize().unwrap();
@@ -366,12 +366,14 @@ db.commit()
     let before = fs::read(folder.join("stock.db")).unwrap();
 
     let input = "{\"args\":[\"1\"]}\n{\"args\":[\"2\"]}\n";
-    let report = fixture.json(&["--inputs", "-"], input, 1);
+    let report = fixture.json(&["--inputs", "-", "--extra", "0"], input, 1);
     let notes = report["notes"].to_string();
     assert!(notes.contains("=jq -S . {}"), "{notes}");
     let args = [
         "--inputs",
         "-",
+        "--extra",
+        "0",
         "--read-with",
         "*.json=python3 -m json.tool --sort-keys",
     ];
@@ -410,7 +412,14 @@ db.commit()
         reason.contains("--read-with of stock.db: the command failed"),
         "{reason}"
     );
-    let args = ["--inputs", "-", "--read-with", "stok.db=python3 show.py"];
+    let args = [
+        "--inputs",
+        "-",
+        "--extra",
+        "0",
+        "--read-with",
+        "stok.db=python3 show.py",
+    ];
     write("new.py", "pass\n");
     let notes = fixture.json(&args, input, 0)["notes"].to_string();
     assert!(
@@ -441,7 +450,14 @@ fn a_database_that_was_not_closed_is_read_as_well() {
         "new.py",
         &program.replace("(sys.argv[1],)", "(sys.argv[1].replace('7', '8'),)"),
     );
-    let args = ["--inputs", "-", "--read-with", "stock.db=python3 show.py"];
+    let args = [
+        "--inputs",
+        "-",
+        "--extra",
+        "0",
+        "--read-with",
+        "stock.db=python3 show.py",
+    ];
     let report = fixture.json(&args, "{\"args\":[\"1\"]}\n{\"args\":[\"7\"]}\n", 1);
     assert_eq!(report["same"], 1, "{report}");
     let example = &report["groups"][0]["example"];
@@ -454,7 +470,14 @@ fn a_database_that_was_not_closed_is_read_as_well() {
         "much.py",
         "import sys\nprint('x' * (5 << 20), len(open(sys.argv[1] + '-wal', 'rb').read()), sys.argv[1])\nprint(open(sys.argv[1] + '-wal', 'rb').read())\n",
     );
-    let much = ["--inputs", "-", "--read-with", "stock.db=python3 much.py"];
+    let much = [
+        "--inputs",
+        "-",
+        "--extra",
+        "0",
+        "--read-with",
+        "stock.db=python3 much.py",
+    ];
     let notes = fixture.json(&much, "{\"args\":[\"7\"]}\n", 1)["notes"].to_string();
     assert!(notes.contains("Let it show less"), "{notes}");
     // One that is left out stays so.
@@ -475,7 +498,11 @@ fn a_database_that_was_not_closed_is_read_as_well() {
     write("old.py", &old);
     write("new.py", &new);
     // The files beside the database are never suggested to be left out.
-    let report = fixture.json(&["--inputs", "-"], "{\"args\":[\"7\"]}\n", 1);
+    let report = fixture.json(
+        &["--inputs", "-", "--extra", "0"],
+        "{\"args\":[\"7\"]}\n",
+        1,
+    );
     let notes = report["notes"].to_string();
     assert!(
         notes.contains("--read-with \\\"stock.db=sqlite3 {} .dump"),
@@ -704,8 +731,8 @@ fn only_the_given_inputs_run_unless_more_are_asked_for() {
     let folder = tempfile::tempdir().unwrap();
     let log = folder.path().join("runs");
     let input = input.replace("/dev/null", log.to_str().unwrap());
-    // The programs differ, and still each runs once.
-    files_after(counts, &input, &[], &[]);
+    // The programs differ, and still each runs once when --extra 0 is given.
+    files_after(counts, &input, &["--extra", "0"], &[]);
     assert_eq!(fs::read_to_string(&log).unwrap(), "xx");
 }
 
@@ -718,32 +745,42 @@ fn arguments_change_only_when_one_is_marked() {
     )
     .unwrap();
     let args = ["--inputs", "-", "--ignore-stderr", "--extra", "40"];
+    // Unmarked CLI arguments auto-vary by default.
     let plain = "{\"args\":[\"7\"]}\n";
-    let report = fixture.json(&args, plain, 0);
-    assert_eq!(report["made"], 0);
-    assert_eq!(report["never_changed"], json!([{"input": {"args": ["7"]}}]));
+    let report = fixture.json(&args, plain, 1);
+    assert_eq!(report["made"], 40, "{report}");
+    assert_eq!(report["never_changed"], json!([]), "{report}");
+    // Explicit {"fixed": ...} locks an argument from varying.
+    let locked = "{\"args\":[{\"fixed\":\"7\"}]}\n";
+    let report = fixture.json(&args, locked, 0);
+    assert_eq!(report["made"], 0, "{report}");
+    assert_eq!(
+        report["never_changed"],
+        json!([{"input": {"args": [{"fixed": "7"}]}}]),
+        "{report}"
+    );
     let note = report["notes"][1].as_str().unwrap();
     assert!(
         note.starts_with("Never changed, apart from what … stands for: 7. "),
         "{note}"
     );
     let how = "{\"vary\":\"2.5\"}";
-    assert!(report["next"].as_str().unwrap().contains(how));
+    assert!(report["next"].as_str().unwrap().contains(how), "{report}");
     // The same is said before anyone asks for more.
-    let report = fixture.json(&args[..3], plain, 0);
-    assert!(report["next"].as_str().unwrap().contains(how));
-    // A stdin needs a mark as well, and a mark in one input does not hide the other.
-    let one = "{\"args\":[{\"vary\":\"7\"}]}\n{\"args\":[],\"stdin\":\"1 2\"}\n";
+    let report = fixture.json(&args[..3], locked, 0);
+    assert!(report["next"].as_str().unwrap().contains(how), "{report}");
+    // A stdin marked fixed stays fixed, and a mark in one input does not hide the other.
+    let one = "{\"args\":[\"7\"]}\n{\"args\":[],\"stdin\":{\"fixed\":\"1 2\"}}\n";
     let report = fixture.json(&args, one, 1);
-    let kept = json!([{"input": {"args": [], "stdin": "1 2"}}]);
-    assert_eq!(report["never_changed"], kept);
+    let kept = json!([{"input": {"args": [], "stdin": {"fixed": "1 2"}}}]);
+    assert_eq!(report["never_changed"], kept, "{report}");
     let stdin = report["groups"].to_string();
     assert!(!stdin.contains("stdin\":{\"vary"), "{report}");
 
+    // An explicit vary mark still works and the example can be given back with its mark.
     let report = fixture.json(&args, "{\"args\":[{\"vary\":\"7\"}]}\n", 1);
-    assert_eq!(report["made"], 40);
-    assert_eq!(report["never_changed"], json!([]));
-    // The example can be given back with its mark.
+    assert_eq!(report["made"], 40, "{report}");
+    assert_eq!(report["never_changed"], json!([]), "{report}");
     let example = &report["groups"][0]["example"]["input"];
     assert!(example["args"][0]["vary"].is_string(), "{report}");
     let again = fixture.json(&args[..3], &example.to_string(), 1);
@@ -754,6 +791,7 @@ fn arguments_change_only_when_one_is_marked() {
 fn a_mark_asks_for_more_inputs_and_a_sample_does_not() {
     let fixture = Fixture::new(RIGHT).sample("a.txt", "4 5");
     let marked = "{\"args\":[{\"vary\":\"7\"}]}\n";
+    let fixed = "{\"args\":[{\"fixed\":\"7\"}]}\n";
     let made = |args: &[&str], stdin| {
         let report = fixture.json(&[args, &["--ignore-stderr"]].concat(), stdin, 0);
         report["made"].as_u64().unwrap()
@@ -762,15 +800,18 @@ fn a_mark_asks_for_more_inputs_and_a_sample_does_not() {
     let samples = ["--samples", "samples"];
     assert_eq!(made(&inputs, marked), 100);
     assert_eq!(made(&[&inputs[..], &["--extra", "0"]].concat(), marked), 0);
-    assert_eq!(made(&inputs, "{\"args\":[\"7\"]}\n"), 0);
-    assert_eq!(made(&samples, ""), 0);
+    // Unmarked inputs and samples now auto-vary by default.
+    assert_eq!(made(&inputs, "{\"args\":[\"7\"]}\n"), 100);
+    assert_eq!(made(&inputs, fixed), 0);
+    assert_eq!(made(&samples, ""), 100);
+    assert_eq!(made(&[&samples[..], &["--extra", "0"]].concat(), ""), 0);
     assert_eq!(made(&[&samples[..], &["--extra", "3"]].concat(), ""), 3);
 
-    // The mark of another input does not let ATA change a sample.
+    // An auto-varied sample leaves nothing in never_changed.
     let both = [&inputs[..], &samples].concat();
     let report = fixture.json(&[&both[..], &["--ignore-stderr"]].concat(), marked, 0);
     assert_eq!(report["made"], 100);
-    assert_eq!(report["never_changed"][0]["sample"], "a.txt", "{report}");
+    assert_eq!(report["never_changed"], json!([]), "{report}");
 }
 
 #[test]
@@ -808,7 +849,7 @@ fn a_mistake_no_given_input_shows_is_found_and_made_small() {
     let example = &report["groups"][0]["example"];
     assert_eq!(example["made"], true);
     // One number and hardly more is left of two lines, and it shows the difference alone.
-    let small = example["input"]["stdin"]["vary"].as_str().unwrap();
+    let small = example["input"]["stdin"].as_str().unwrap();
     assert!(small.len() <= 21, "{small:?}");
     let again = ["--inputs", "-", "--ignore-stderr", "--extra", "0"];
     let again = fixture.json(&again, &example["input"].to_string(), 1);

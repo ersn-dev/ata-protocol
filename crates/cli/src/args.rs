@@ -100,31 +100,30 @@ files and does not say that there is no difference.
 found from the current folder, also with --project:
   {\"args\": [\"--sum\", \"1\", \"2\"]}
   {\"args\": [], \"stdin\": \"text\\n\", \"env\": {\"LANG\": \"C\"}}
-Write a stdin that is not UTF-8 as {\"$bytes\": \"<base64>\"}.
+  {\"args\": [\"eval\", \"rules.txt\"], \"files\": {\"rules.txt\": \"...\"}}
+Write stdin or file content that is not UTF-8 as {\"$bytes\": \"<base64>\"}.
+Per-input `files` are copied into the run folder before each run.
 
-Without a mark (see below) only the given inputs run, once per program. When you
-mark something, ATA also makes 100 inputs from them; --extra 300 makes 300, and
---extra 0 none. Each is a given one with a change in what you mark, such as
-another number, an empty word or a missing line. This finds many mistakes that
-the given inputs do not show. The same inputs always give the same new ones.
-For the first groups of differences ATA then looks for a smaller input. No
-difference is not proof: a limit such as 2000 may never be tried, so give
-inputs at such limits yourself.
+ATA auto-varies data values by default (numbers, option values, stdin and
+per-input file contents) while keeping structural tokens fixed (flag names,
+subcommands and paths matching per-input `files`). When inputs have variable
+values, ATA also makes 100 extra inputs from them; --extra 300 makes 300, and
+--extra 0 runs only the given inputs. For the first groups of differences ATA
+then looks for a smaller input. No difference is not proof: a limit such as
+2000 may never be tried, so give inputs at such limits yourself.
 
-A mark says: whatever stands here does no harm. ATA cannot know that, and the
-programs really run. It changes only what you mark, also when it looks for a
-smaller input:
-  {\"args\": [\"round\", \"--dry-run\", \"1\", {\"vary\": \"2.5\"}]}
-  {\"args\": [{\"vary\": \"--size=10\"}], \"stdin\": {\"vary\": \"a 1\\nb 2\\n\"}}
-Here 2.5, 10 and the second stdin change, and nothing else. Before you mark
-something, ask: could 0, an empty text or the number of another record here
-delete, overwrite or send something? Then do not mark it. That is often so for
-subcommands, switches, names of files, record numbers and limits such as
---older-than 30. An option itself cannot be marked, only its value. The answer
-names what was never changed.
+Optional marks override auto-vary for a single value (the programs really run,
+and ATA cannot know which values are dangerous):
+  {\"args\": [\"round\", {\"fixed\": \"1\"}, {\"vary\": \"2.5\"}]}
+  {\"args\": [{\"vary\": \"--size=10\"}], \"stdin\": {\"fixed\": \"a 1\\nb 2\\n\"}}
+{\"fixed\": ...} locks a value so ATA never changes it; {\"vary\": ...} lets
+ATA vary a value it would otherwise keep fixed. Before allowing a value to
+vary, ask: could 0, an empty text or the number of another record here delete,
+overwrite or send something? Then mark it `fixed`. An option itself cannot be
+marked, only its value. The answer names what was never changed.
 
-With --samples, --extra is the mark: ATA then changes the content of every
-sample. Without --extra it changes none.
+With --samples, non-empty sample contents auto-vary by default; use --extra 0
+to run only the given samples unchanged.
 
 stdout, stderr and the exit code are compared exactly, up to 4 MiB each. Error
 texts often differ between languages: with --ignore-stderr they do not count,
@@ -158,8 +157,10 @@ missing, the answer names it, and nothing is set up.
 --samples gives every file in the folder and its subfolders on stdin.
   {\"args\": [\"--sum\", \"1\", \"2\"]}
   {\"args\": [], \"stdin\": \"text\\n\", \"env\": {\"LANG\": \"C\"}}
-  {\"args\": [\"round\", {\"vary\": \"2.5\"}]}
-vary marks a value that ata diff may change; ata diff --help explains it.
+  {\"args\": [\"eval\", \"rules.txt\"], \"files\": {\"rules.txt\": \"...\"}}
+  {\"args\": [\"round\", {\"fixed\": \"1\"}, {\"vary\": \"2.5\"}]}
+Data values auto-vary by default; optional {\"fixed\": ...} and {\"vary\": ...}
+override auto-vary (ata diff --help explains them).
 
 For an HTTP service, function calls or several steps, write a manifest and give
 it with --manifest or --tool, and the folder of the new program with
@@ -199,10 +200,12 @@ Examples:
 
 FILE holds one JSON object per line; - reads the lines from stdin:
   {\"args\": [\"--sum\", \"1\", \"2\"]}
-  {\"args\": [\"round\", {\"vary\": \"2.5\"}], \"stdin\": \"text\\n\"}
-ata diff --help explains vary. The old program runs on every new input, and
-ata diff and the final check use them from then on. An input that is known is
-not recorded again, but its marks are kept.
+  {\"args\": [\"eval\", \"rules.txt\"], \"files\": {\"rules.txt\": \"...\"}}
+  {\"args\": [\"round\", {\"fixed\": \"1\"}, {\"vary\": \"2.5\"}], \"stdin\": \"text\\n\"}
+Data values auto-vary by default; optional {\"fixed\": ...} and {\"vary\": ...}
+override auto-vary (ata diff --help explains them). The old program runs on
+every new input, and ata diff and the final check use them from then on. An
+input that is known is not recorded again, but its marks are kept.
 
 A line can also be a scenario body; a migration set up with --manifest or --tool
 takes only these. ATA computes the id. A body has steps, which run in order, and
@@ -236,7 +239,7 @@ Examples:
   ata inputs main --json
 
 Prints each recorded input with its full id, which ata remove-inputs takes, and
-with the marks (vary) that ata add and ata start were given. One run of a program
+with any marks (fixed/vary) that ata add and ata start were given. One run of a program
 is printed as an args line, anything else as a scenario body. ata add takes these
 lines again, but in a migration set up with --manifest or --tool it takes only
 scenario bodies, not args lines. A long line is cut and says how many characters

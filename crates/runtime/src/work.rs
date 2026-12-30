@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-use ata_host::{DEFAULT_MEMORY_MB, MAX_MEMORY_MB, store::FsStore};
+use ata_host::{DEFAULT_MEMORY_MB, MAX_MEMORY_MB, multiply::RunMarks, store::FsStore};
 use ata_types::{
     api::{AgentInputs, ApiError, ErrorCode},
     json::{
@@ -71,26 +71,94 @@ impl Default for SavedDiff {
 /// What the author of an input said about it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Marks {
-    /// Indexes of the arguments that ATA may change.
+    /// Indexes of the arguments explicitly marked `vary`.
     pub args: Vec<usize>,
-    /// Whether ATA may change stdin.
+    /// Indexes of the arguments explicitly marked `fixed`.
+    pub fixed_args: Vec<usize>,
+    /// Whether `stdin` was explicitly marked `vary`.
     pub stdin: bool,
+    /// Whether `stdin` was explicitly marked `fixed`.
+    pub fixed_stdin: bool,
+    /// Per-input file paths explicitly marked `vary`.
+    pub vary_files: BTreeSet<String>,
+    /// Per-input file paths explicitly marked `fixed`.
+    pub fixed_files: BTreeSet<String>,
+    /// Environment variable names explicitly marked `vary`.
+    pub vary_env: BTreeSet<String>,
+    /// Environment variable names explicitly marked `fixed`.
+    pub fixed_env: BTreeSet<String>,
     /// The sample file that stdin was read from.
     pub sample: Option<String>,
 }
 
 impl Marks {
-    /// Add what is marked in `input`, which is the same input. Only a sample that nobody marked
-    /// keeps its name here.
+    /// Add what is marked in `input`, which is the same input. Re-adding a position with the
+    /// opposite mark (`vary` vs `fixed`) clears the conflicting mark. Only a sample that nobody
+    /// marked keeps its name here.
     pub(crate) fn add(&mut self, input: &ProgramInput) {
-        self.args.extend(&input.vary);
+        for &index in &input.vary {
+            self.fixed_args.retain(|&fixed| fixed != index);
+            if !self.args.contains(&index) {
+                self.args.push(index);
+            }
+        }
+        for &index in &input.fixed {
+            self.args.retain(|&vary| vary != index);
+            if !self.fixed_args.contains(&index) {
+                self.fixed_args.push(index);
+            }
+        }
         self.args.sort_unstable();
-        self.args.dedup();
+        self.fixed_args.sort_unstable();
         if input.vary_stdin {
             let is_known_sample = !self.stdin || self.sample.is_some();
             self.sample = input.sample.clone().filter(|_| is_known_sample);
             self.stdin = true;
+            self.fixed_stdin = false;
+        } else if input.fixed_stdin {
+            self.fixed_stdin = true;
+            self.stdin = false;
+        } else if input.sample.is_some() && self.sample.is_none() && !self.stdin {
+            self.sample.clone_from(&input.sample);
         }
+        for path in &input.vary_files {
+            self.fixed_files.remove(path);
+            self.vary_files.insert(path.clone());
+        }
+        for path in &input.fixed_files {
+            self.vary_files.remove(path);
+            self.fixed_files.insert(path.clone());
+        }
+        for name in &input.vary_env {
+            self.fixed_env.remove(name);
+            self.vary_env.insert(name.clone());
+        }
+        for name in &input.fixed_env {
+            self.vary_env.remove(name);
+            self.fixed_env.insert(name.clone());
+        }
+    }
+
+    /// Convert persisted marks to [`RunMarks`] for [`ata_host::multiply`].
+    pub fn to_run_marks(&self) -> RunMarks {
+        RunMarks {
+            vary_args: self.args.iter().copied().collect(),
+            fixed_args: self.fixed_args.iter().copied().collect(),
+            vary_stdin: self.stdin,
+            fixed_stdin: self.fixed_stdin,
+            vary_files: self.vary_files.clone(),
+            fixed_files: self.fixed_files.clone(),
+            vary_env: self.vary_env.clone(),
+            fixed_env: self.fixed_env.clone(),
+        }
+    }
+
+    /// Whether any position is explicitly marked `fixed`.
+    pub fn has_fixed(&self) -> bool {
+        !self.fixed_args.is_empty()
+            || self.fixed_stdin
+            || !self.fixed_files.is_empty()
+            || !self.fixed_env.is_empty()
     }
 }
 
@@ -143,10 +211,52 @@ impl SavedDiff {
                 argument.is_some_and(|argument| value_start(argument).is_some())
             };
             input.vary = marks.args.iter().filter(has_value).copied().collect();
+            input.fixed = marks
+                .fixed_args
+                .iter()
+                .filter(|&&index| index < input.args.len())
+                .copied()
+                .collect();
             input.vary_stdin = marks.stdin;
+            input.fixed_stdin = marks.fixed_stdin;
+            input.vary_files = marks
+                .vary_files
+                .iter()
+                .filter(|path| input.files.contains_key(*path))
+                .cloned()
+                .collect();
+            input.fixed_files = marks
+                .fixed_files
+                .iter()
+                .filter(|path| input.files.contains_key(*path))
+                .cloned()
+                .collect();
+            input.vary_env = marks
+                .vary_env
+                .iter()
+                .filter(|name| input.env.contains_key(*name))
+                .cloned()
+                .collect();
+            input.fixed_env = marks
+                .fixed_env
+                .iter()
+                .filter(|name| input.env.contains_key(*name))
+                .cloned()
+                .collect();
             input.sample.clone_from(&marks.sample);
         }
         Some(input)
+    }
+
+    /// Saved `RunMarks` keyed by `scenario_id`, for [`ata_host::multiply::generate_secret_with_marks`].
+    pub(crate) fn run_marks(&self) -> BTreeMap<String, RunMarks> {
+        self.marks
+            .iter()
+            .filter_map(|(id, marks)| {
+                let run_marks = marks.to_run_marks();
+                (!run_marks.is_empty()).then(|| (id.clone(), run_marks))
+            })
+            .collect()
     }
 
     /// Forget the marks of inputs that are not in `shown`: an id here must not tell of a hidden
@@ -181,8 +291,29 @@ impl SavedDiff {
 
     fn to_json(&self) -> Json {
         let marks = self.marks.iter().map(|(id, marks)| {
-            let marks = json!({"args": marks.args, "stdin": marks.stdin, "sample": marks.sample});
-            (id.clone(), marks)
+            let mut obj = Map::new();
+            obj.insert("args".into(), json!(marks.args));
+            obj.insert("stdin".into(), json!(marks.stdin));
+            obj.insert("sample".into(), json!(marks.sample));
+            if !marks.fixed_args.is_empty() {
+                obj.insert("fixed_args".into(), json!(marks.fixed_args));
+            }
+            if marks.fixed_stdin {
+                obj.insert("fixed_stdin".into(), json!(true));
+            }
+            if !marks.vary_files.is_empty() {
+                obj.insert("vary_files".into(), json!(marks.vary_files));
+            }
+            if !marks.fixed_files.is_empty() {
+                obj.insert("fixed_files".into(), json!(marks.fixed_files));
+            }
+            if !marks.vary_env.is_empty() {
+                obj.insert("vary_env".into(), json!(marks.vary_env));
+            }
+            if !marks.fixed_env.is_empty() {
+                obj.insert("fixed_env".into(), json!(marks.fixed_env));
+            }
+            (id.clone(), Json::Object(obj))
         });
         json!({
             "old": self.old,
@@ -202,12 +333,34 @@ impl SavedDiff {
             Json::Null => Some(None),
             value => value.as_str().map(|text| Some(text.to_owned())),
         };
+        let optional_usizes = |value: Option<&Json>| match value {
+            None => Some(Vec::new()),
+            Some(value) => value
+                .as_array()?
+                .iter()
+                .map(|index| usize::try_from(index.as_u64()?).ok())
+                .collect(),
+        };
+        let optional_string_set = |value: Option<&Json>| match value {
+            None => Some(BTreeSet::new()),
+            Some(value) => Some(strings(value)?.into_iter().collect()),
+        };
         let marks = json["marks"].as_object()?.iter().map(|(id, marks)| {
-            let args = marks["args"].as_array()?.iter();
-            let args = args.map(|index| usize::try_from(index.as_u64()?).ok());
+            let args = optional_usizes(Some(&marks["args"]))?;
+            let fixed_args = optional_usizes(marks.get("fixed_args"))?;
+            let fixed_stdin = match marks.get("fixed_stdin") {
+                None => false,
+                Some(value) => value.as_bool()?,
+            };
             let marks = Marks {
-                args: args.collect::<Option<_>>()?,
+                args,
+                fixed_args,
                 stdin: marks["stdin"].as_bool()?,
+                fixed_stdin,
+                vary_files: optional_string_set(marks.get("vary_files"))?,
+                fixed_files: optional_string_set(marks.get("fixed_files"))?,
+                vary_env: optional_string_set(marks.get("vary_env"))?,
+                fixed_env: optional_string_set(marks.get("fixed_env"))?,
                 sample: optional(&marks["sample"])?,
             };
             Some((id.clone(), marks))
@@ -447,13 +600,20 @@ mod tests {
             saved.ignore_stderr = true;
             let marks = Marks {
                 args: vec![0, 2],
+                fixed_args: vec![1],
                 stdin: true,
+                fixed_stdin: false,
+                vary_files: BTreeSet::from(["in.txt".into()]),
+                fixed_files: BTreeSet::from(["cfg.json".into()]),
+                vary_env: BTreeSet::new(),
+                fixed_env: BTreeSet::from(["MODE".into()]),
                 sample: Some("a.txt".into()),
             };
             saved.marks.insert("sha256:1".into(), marks);
             saved.generators.insert("main".into(), vec!["gen".into()]);
         }
-        // Older diff.json without `memory_mb` defaults to DEFAULT_MEMORY_MB.
+        // Older diff.json without `memory_mb` or new `fixed_*` / `*_files` / `*_env` mark fields
+        // loads cleanly with defaults.
         let legacy = json!({
             "old": "python3 old.py",
             "new": "node new.js",
@@ -461,12 +621,22 @@ mod tests {
             "ignore_files": [],
             "readers": [],
             "ignore_stderr": false,
-            "marks": {},
+            "marks": {
+                "sha256:legacy": {"args": [1], "stdin": true, "sample": null}
+            },
             "generators": {},
         });
         store.write_work(SAVED, &legacy.to_string()).unwrap();
         let read_legacy = SavedDiff::read(&store).unwrap().unwrap();
         assert_eq!(read_legacy.memory_mb, DEFAULT_MEMORY_MB);
+        assert_eq!(
+            read_legacy.marks["sha256:legacy"],
+            Marks {
+                args: vec![1],
+                stdin: true,
+                ..Marks::default()
+            }
+        );
 
         // Values above MAX_MEMORY_MB are rejected.
         let mut over = legacy;
@@ -477,5 +647,47 @@ mod tests {
         store.write_work(SAVED, r#"{"old":1}"#).unwrap();
         let message = SavedDiff::read(&store).unwrap_err().message;
         assert!(message.contains("delete it"), "{message}");
+    }
+
+    #[test]
+    fn adding_vary_clears_conflicting_fixed_marks_and_vice_versa() {
+        let mut marks = Marks::default();
+        let locked = ProgramInput {
+            args: vec!["sub".into(), "42".into()],
+            fixed: vec![1],
+            fixed_stdin: true,
+            fixed_files: BTreeSet::from(["rules.txt".into()]),
+            fixed_env: BTreeSet::from(["MODE".into()]),
+            ..ProgramInput::default()
+        };
+        marks.add(&locked);
+        assert!(marks.has_fixed());
+        assert_eq!(marks.fixed_args, [1]);
+        assert!(marks.fixed_stdin);
+        assert!(marks.fixed_files.contains("rules.txt"));
+        assert!(marks.fixed_env.contains("MODE"));
+
+        let unlocked = ProgramInput {
+            args: vec!["sub".into(), "42".into()],
+            vary: vec![1],
+            vary_stdin: true,
+            vary_files: BTreeSet::from(["rules.txt".into()]),
+            vary_env: BTreeSet::from(["MODE".into()]),
+            ..ProgramInput::default()
+        };
+        marks.add(&unlocked);
+        assert!(!marks.has_fixed());
+        assert_eq!(marks.args, [1]);
+        assert!(marks.stdin);
+        assert!(marks.vary_files.contains("rules.txt"));
+        assert!(marks.vary_env.contains("MODE"));
+
+        // Re-fixing clears vary again.
+        marks.add(&locked);
+        assert!(marks.has_fixed());
+        assert!(marks.args.is_empty());
+        assert!(!marks.stdin);
+        assert!(marks.vary_files.is_empty());
+        assert!(marks.vary_env.is_empty());
     }
 }

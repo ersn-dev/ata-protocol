@@ -472,7 +472,9 @@ fn start_status_diff_inputs_and_final_answer_like_the_command_line() {
 
     mcp.write("port/new.py", WRONG);
     let diff = client.tool("ata_diff", json!({}), false);
-    assert_eq!(diff["different"], 2, "{diff}");
+    assert_eq!(diff["given"], 2, "{diff}");
+    assert_eq!(diff["made"], 100, "{diff}");
+    assert_eq!(diff["different"], 102, "{diff}");
     assert_same(diff, mcp.ata(&["diff"], 1));
     assert_same(client.tool("ata_status", json!({}), false), mcp.ata(&[], 0));
     assert_same(

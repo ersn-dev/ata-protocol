@@ -39,7 +39,7 @@ use crate::{
     add::{bodies_only, choose},
     changing::compare_runs,
     channel::daily,
-    diff::{ProgramInput, check_reader, describe, inside, invalid, read_input},
+    diff::{ProgramInput, check_reader, describe_literal, inside, invalid, read_input},
     open::{open, project_root, read_session, resolve_manifest_path, store_for},
     proposals::{
         ExclusionOptions, OptionProposal, changed_files_in, merge_proposals,
@@ -1061,7 +1061,7 @@ impl Inputs {
     fn add(&mut self, input: ProgramInput) -> Result<(), ApiError> {
         let scenario = scenario(&input)?;
         let id = scenario.scenario_id.clone();
-        if input.vary_stdin || !input.vary.is_empty() {
+        if input.has_marks() {
             self.marks.entry(id.clone()).or_default().add(&input);
         }
         self.add_scenario(scenario);
@@ -1086,11 +1086,7 @@ impl Inputs {
         if let Some(sample) = &input.sample {
             return format!("sample {sample}");
         }
-        let shown = describe(&ProgramInput {
-            vary: Vec::new(),
-            vary_stdin: false,
-            ..input.clone()
-        });
+        let shown = describe_literal(input);
         match shown.is_empty() {
             true => "without arguments".to_owned(),
             false => shown,
@@ -1158,6 +1154,14 @@ fn scenario(input: &ProgramInput) -> Result<Scenario, ApiError> {
     let mut members = vec![(text("args"), value(Data::List(arguments)))];
     if !input.stdin.is_empty() {
         members.push((text("stdin"), value(Data::Bytes(input.stdin.clone()))));
+    }
+    if !input.files.is_empty() {
+        let files = input
+            .files
+            .iter()
+            .map(|(path, bytes)| (text(path), value(Data::Bytes(bytes.clone()))))
+            .collect();
+        members.push((text("files"), value(Data::Map(files))));
     }
     if !input.env.is_empty() {
         let env = input.env.iter();

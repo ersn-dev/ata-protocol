@@ -1,7 +1,7 @@
 //! Final verification report: groups visible and revealed sealed differences, summarizes
 //! accepted differences and input coverage, and classifies each unit's end state and next step.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ata_types::{
     api::{AgentKernelApi as _, ApiError, GateEnvironment, GateResponse, UnitRequest},
@@ -95,6 +95,8 @@ pub struct FinalUnitReport {
     pub suggest_ignore_stderr: bool,
     /// Summary of checked inputs and untested dimensions from visible ATA data.
     pub coverage: CoverageSummary,
+    /// Caller-chosen `fixed` positions on visible inputs (e.g. `args[1]`, `stdin`, `files["a.txt"]`, `env["FOO"]`).
+    pub fixed_positions: Vec<String>,
     /// Whether hidden arm accepted-difference counts were omitted from `gate.decisions`.
     pub hidden_not_counted: bool,
 }
@@ -221,6 +223,8 @@ pub struct InputCoverage {
     pub never_tried: Vec<String>,
     /// The same in a few words each, without what concerns the marks.
     pub short: Vec<&'static str>,
+    /// Caller-chosen `fixed` positions on visible inputs.
+    pub fixed_positions: Vec<String>,
 }
 
 /// Decode a canonical JSON value string from `Diff.expected` / `Diff.actual` into a plain-text
@@ -1013,8 +1017,10 @@ impl Runtime {
             hidden_not_counted = redacted.hidden_not_counted;
         }
         let inputs = self.input_coverage(&gate.event.unit)?;
+        let fixed_positions = inputs.fixed_positions.clone();
         Ok(FinalUnitReport {
             coverage: build_coverage(&gate, inputs),
+            fixed_positions,
             gate,
             end_state,
             next,
@@ -1079,20 +1085,25 @@ impl Runtime {
         }
         let store = store_for(self.root.clone(), &self.config);
         if let Ok(Some(saved)) = SavedDiff::read(&store) {
-            let is_unmarked = |id: &&&str| {
-                let marks = saved.marks.get(**id);
-                marks.is_none_or(|marks| marks.args.is_empty() && !marks.stdin)
-            };
-            let total = runs.len();
-            match runs.iter().filter(is_unmarked).count() {
-                0 => {}
-                unmarked if unmarked == total => coverage.never_tried.push(format!(
-                    "none of the {total} visible inputs have vary marks, so ATA could not vary them"
-                )),
-                unmarked => coverage.never_tried.push(format!(
-                    "{unmarked} of {total} visible inputs have no vary marks, so ATA did not vary them"
-                )),
+            let mut fixed = BTreeSet::new();
+            for id in &runs {
+                let Some(marks) = saved.marks.get(*id) else {
+                    continue;
+                };
+                for &idx in &marks.fixed_args {
+                    fixed.insert(format!("args[{idx}]"));
+                }
+                if marks.fixed_stdin {
+                    fixed.insert("stdin".to_owned());
+                }
+                for path in &marks.fixed_files {
+                    fixed.insert(format!("files[{path:?}]"));
+                }
+                for name in &marks.fixed_env {
+                    fixed.insert(format!("env[{name:?}]"));
+                }
             }
+            coverage.fixed_positions = fixed.into_iter().collect();
         }
         Ok(coverage)
     }

@@ -58,7 +58,7 @@ pub(crate) struct Diff {
         value_parser = clap::value_parser!(u64).range(0..=MAX_MEMORY_MB))]
     memory_mb: Option<u64>,
     /// Also run N inputs made from the given ones, and make the examples smaller [default: 100 when
-    /// an input has a vary mark, otherwise 0]
+    /// inputs have variable values, otherwise 0]
     #[arg(long, value_name = "N")]
     extra: Option<usize>,
     /// Do not count differences in stderr; the answer says how many there were.
@@ -413,16 +413,26 @@ fn end(end: End) -> String {
 
 /// The sample file, or the input as the JSON line that repeats it.
 pub(crate) fn describe(input: &ProgramInput) -> String {
-    if let Some(sample) = &input.sample {
-        return format!("sample {sample}");
+    let base = match &input.sample {
+        Some(sample) => format!("sample {sample}"),
+        None => describe_json(input.to_json()),
+    };
+    if input.files.is_empty() {
+        return base;
     }
-    describe_json(input.to_json())
+    let files = input
+        .files
+        .keys()
+        .map(|name| escape_hidden(name))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("{base} (files: {files})")
 }
 
-/// JSON on one line, cut when it is long.
-pub(super) fn describe_json(value: Json) -> String {
-    let mut line = String::new();
-    for character in canonical(value).chars() {
+/// Escape invisible characters so a line stays readable and unambiguous.
+fn escape_hidden(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    for character in text.chars() {
         // Written so that it can be seen and the line still repeats the input.
         if is_hidden(character) {
             for unit in character.encode_utf16(&mut [0; 2]) {
@@ -432,6 +442,12 @@ pub(super) fn describe_json(value: Json) -> String {
             line.push(character);
         }
     }
+    line
+}
+
+/// JSON on one line, cut when it is long.
+pub(super) fn describe_json(value: Json) -> String {
+    let line = escape_hidden(&canonical(value));
     match line.char_indices().nth(INPUT_WIDTH) {
         Some((cut, _)) => format!("{}… ({} characters)", &line[..cut], line.chars().count()),
         None => line,
@@ -440,6 +456,8 @@ pub(super) fn describe_json(value: Json) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     #[test]
@@ -447,6 +465,33 @@ mod tests {
         assert_eq!(
             end(End::MemoryLimit(2048)),
             "exceeded memory limit (2048 MiB); raise it with --memory-mb"
+        );
+    }
+
+    #[test]
+    fn describe_includes_file_keys_when_present() {
+        let plain = ProgramInput {
+            args: vec!["--sum".into(), "1".into()],
+            ..ProgramInput::default()
+        };
+        assert_eq!(describe(&plain), r#"{"args":["--sum","1"]}"#);
+
+        let with_files = ProgramInput {
+            args: vec!["eval".into(), "rules.txt".into()],
+            files: BTreeMap::from([("rules.txt".into(), b"a=1\n".to_vec())]),
+            ..ProgramInput::default()
+        };
+        let shown = describe(&with_files);
+        assert!(shown.ends_with(" (files: rules.txt)"), "{shown}");
+
+        let sample_with_files = ProgramInput {
+            sample: Some("in.txt".into()),
+            files: BTreeMap::from([("b.cfg".into(), vec![]), ("a.cfg".into(), vec![])]),
+            ..ProgramInput::default()
+        };
+        assert_eq!(
+            describe(&sample_with_files),
+            "sample in.txt (files: a.cfg, b.cfg)"
         );
     }
 }

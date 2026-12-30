@@ -776,6 +776,14 @@ fn write_person_unit(
             mb => writeln!(out, "memory limit: {mb} MiB")?,
         }
     }
+    if !unit.fixed_positions.is_empty() {
+        let items: Vec<String> = unit
+            .fixed_positions
+            .iter()
+            .map(|item| printable(item).into_owned())
+            .collect();
+        writeln!(out, "Fixed by caller (not varied): {}", items.join(", "))?;
+    }
     write_independence(out, unit, verbose)?;
     write_differences(out, &gate.event.unit, &unit.differences, verbose)?;
     if unit.end_state == EndState::Fix {
@@ -970,6 +978,7 @@ mod tests {
                 short_line: "Checked 21 inputs (no stdin).".into(),
                 never_tried: vec!["no input sent data on stdin".into()],
             },
+            fixed_positions: Vec::new(),
             hidden_not_counted: false,
         }
     }
@@ -1282,5 +1291,40 @@ mod tests {
                 ),
             }
         }
+    }
+
+    #[test]
+    fn fixed_positions_are_rendered_only_when_non_empty() {
+        let empty = FinalReport {
+            units: vec![sample_unit(EndState::Done)],
+            end_state: EndState::Done,
+            tool_use: None,
+            not_shared: None,
+        };
+        let person_empty = render(&empty, Audience::Person, false);
+        assert!(
+            !person_empty.contains("Fixed by caller (not varied):"),
+            "unexpected fixed positions line in:\n{person_empty}"
+        );
+
+        let mut unit = sample_unit(EndState::Done);
+        unit.fixed_positions = vec![
+            "args[1]".into(),
+            "files[\"rules\x1b.txt\"]".into(),
+            "stdin".into(),
+        ];
+        let with_fixed = FinalReport {
+            units: vec![unit],
+            end_state: EndState::Done,
+            tool_use: None,
+            not_shared: None,
+        };
+        let person_fixed = render(&with_fixed, Audience::Person, false);
+        assert!(
+            person_fixed.contains(
+                r#"Fixed by caller (not varied): args[1], files["rules\u{1b}.txt"], stdin"#
+            ),
+            "missing fixed positions line in:\n{person_fixed}"
+        );
     }
 }

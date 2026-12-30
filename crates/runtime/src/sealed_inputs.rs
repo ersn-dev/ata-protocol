@@ -10,8 +10,8 @@ use std::{
 };
 
 use ata_host::{
-    fuzzer::{self, DEFAULT_FUZZER_NAME, DEFAULT_FUZZER_VERSION},
     host_identity_digest,
+    multiply::{self, DEFAULT_PRODUCER_NAME, DEFAULT_PRODUCER_VERSION, RunMarks},
 };
 use ata_kernel::compare::BuiltinComparator;
 use ata_types::{
@@ -100,6 +100,8 @@ pub struct InputMaker {
     original: Box<dyn OriginalSide>,
     budget: CheckBudget,
     limits: MakeLimits,
+    /// Optional caller-declared `fixed` / `vary` marks keyed by `scenario_id`.
+    marks: BTreeMap<String, RunMarks>,
     /// Computed once, because it reads a whole executable.
     producer: Option<ProducerIdentity>,
 }
@@ -111,8 +113,15 @@ impl InputMaker {
             original,
             budget,
             limits,
+            marks: BTreeMap::new(),
             producer: None,
         }
+    }
+
+    /// Respect caller-declared `RunMarks` (`fixed` / `vary`) keyed by `scenario_id`.
+    pub fn with_marks(mut self, marks: BTreeMap<String, RunMarks>) -> Self {
+        self.marks = marks;
+        self
     }
 
     fn producer(&mut self) -> Result<ProducerIdentity, SideError> {
@@ -127,8 +136,8 @@ impl InputMaker {
             })
             .map_err(|err| failure(format!("cannot compute host fuzzer identity: {err}")))?;
         let producer = ProducerIdentity {
-            name: DEFAULT_FUZZER_NAME.to_owned(),
-            version: DEFAULT_FUZZER_VERSION.to_owned(),
+            name: DEFAULT_PRODUCER_NAME.to_owned(),
+            version: DEFAULT_PRODUCER_VERSION.to_owned(),
             digest,
         };
         Ok(self.producer.insert(producer).clone())
@@ -143,7 +152,7 @@ impl InputMaker {
     ) -> Result<Vec<Scenario>, SideError> {
         let producer = self.producer()?;
         let ask = |count| {
-            fuzzer::generate_secret(inputs, count, producer.clone(), seen)
+            multiply::generate_secret_with_marks(inputs, count, producer.clone(), seen, &self.marks)
                 .map_err(|err| failure(err.message))
         };
         let mut found = ask(wanted)?;

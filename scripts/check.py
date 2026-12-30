@@ -22,7 +22,7 @@ CORE_FILTERED = [
     (
         "ata-host",
         ["--lib", "--test", "contract"],
-        ["store::", "prerequisite::", "process::", "folder::", "working_copy::"],
+        ["store::", "prerequisite::", "process::", "folder::", "working_copy::", "multiply::"],
     ),
     ("ata-runtime", ["--lib"], ["diff::"]),
 ]

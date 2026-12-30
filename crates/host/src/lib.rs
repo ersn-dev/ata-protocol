@@ -10,7 +10,7 @@
 //! - `checker`: manifest checkers and their one-shot `run_check`.
 //! - `prerequisite`: a side's `required_commands` checks and the executables they pin.
 //! - `json`: strict manifest JSON and command argument resolution.
-//! - `copy_scan`, `fuzzer`: the shipped language-neutral components.
+//! - `copy_scan`, `multiply`: the shipped language-neutral components.
 //! - `store`: the filesystem state store (`FsStore`): objects, signed history, locking and
 //!   local enrollment.
 
@@ -18,9 +18,9 @@ mod checker;
 pub mod copy_scan;
 mod driver;
 pub mod folder;
-pub mod fuzzer;
 mod json;
 mod manifest;
+pub mod multiply;
 pub mod operation;
 mod prerequisite;
 mod process;

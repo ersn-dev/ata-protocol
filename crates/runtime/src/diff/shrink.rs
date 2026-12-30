@@ -1,6 +1,6 @@
 //! Makes an input smaller while it still shows the same difference: leaves out lines and
-//! characters of what is marked with `vary`. Everything else stays, because without
-//! `--dry-run`, for example, a program may do what nobody asked for.
+//! characters of variable spots (args, stdin, per-input files, env). Flags, subcommands,
+//! filenames matching `files`, and explicitly `fixed` spots stay untouched.
 
 use std::collections::HashSet;
 
@@ -34,18 +34,19 @@ pub(super) fn shrink(
     }
 }
 
-/// Try every part once. `None` when `holds` asked to stop; `input` keeps what was reached.
+/// Try every variable part once. `None` when `holds` asked to stop; `input` keeps what was
+/// reached.
 fn pass(
     input: &mut ProgramInput,
     holds: &mut impl FnMut(&ProgramInput) -> Option<bool>,
 ) -> Option<()> {
-    let lines = |stdin: &[u8]| -> Vec<Vec<u8>> {
-        stdin
+    let lines = |bytes: &[u8]| -> Vec<Vec<u8>> {
+        bytes
             .split_inclusive(|&byte| byte == b'\n')
             .map(<[u8]>::to_vec)
             .collect()
     };
-    if input.vary_stdin {
+    if input.stdin_varies() {
         reduce(
             input,
             holds,
@@ -55,7 +56,10 @@ fn pass(
             },
         )?;
     }
-    for index in input.vary.clone() {
+    let variable_args: Vec<usize> = (0..input.args.len())
+        .filter(|&index| input.arg_varies(index))
+        .collect();
+    for index in variable_args {
         let Some(start) = value_start(&input.args[index]) else {
             continue;
         };
@@ -77,7 +81,79 @@ fn pass(
             },
         )?;
     }
-    if !input.vary_stdin {
+    let variable_files: Vec<String> = input
+        .files
+        .keys()
+        .filter(|path| input.file_varies(path))
+        .cloned()
+        .collect();
+    for path in variable_files {
+        reduce(
+            input,
+            holds,
+            |input| lines(input.files.get(&path).map_or(&[], Vec::as_slice)),
+            |input, parts| {
+                if let Some(entry) = input.files.get_mut(&path) {
+                    *entry = parts.concat();
+                }
+            },
+        )?;
+        if input
+            .files
+            .get(&path)
+            .is_some_and(|bytes| std::str::from_utf8(bytes).is_ok())
+        {
+            reduce(
+                input,
+                holds,
+                |input| {
+                    String::from_utf8_lossy(input.files.get(&path).map_or(&[], Vec::as_slice))
+                        .chars()
+                        .collect()
+                },
+                |input, text: Vec<char>| {
+                    if let Some(entry) = input.files.get_mut(&path) {
+                        *entry = text.into_iter().collect::<String>().into_bytes();
+                    }
+                },
+            )?;
+        } else {
+            reduce(
+                input,
+                holds,
+                |input| input.files.get(&path).cloned().unwrap_or_default(),
+                |input, bytes| {
+                    if let Some(entry) = input.files.get_mut(&path) {
+                        *entry = bytes;
+                    }
+                },
+            )?;
+        }
+    }
+    let variable_env: Vec<String> = input
+        .env
+        .keys()
+        .filter(|name| input.env_varies(name))
+        .cloned()
+        .collect();
+    for name in variable_env {
+        reduce(
+            input,
+            holds,
+            |input| {
+                input
+                    .env
+                    .get(&name)
+                    .map_or_else(Vec::new, |val| val.chars().collect())
+            },
+            |input, text: Vec<char>| {
+                if let Some(entry) = input.env.get_mut(&name) {
+                    *entry = text.into_iter().collect();
+                }
+            },
+        )?;
+    }
+    if !input.stdin_varies() {
         Some(())
     } else if std::str::from_utf8(&input.stdin).is_ok() {
         reduce(
@@ -137,15 +213,13 @@ mod tests {
             args: args.iter().map(|&arg| arg.to_owned()).collect(),
             stdin: stdin.into(),
             env: [("A".to_owned(), "1".to_owned())].into(),
-            vary: Vec::new(),
-            vary_stdin: true,
+            ..ProgramInput::default()
         }
     }
 
     #[test]
     fn only_what_shows_the_difference_is_left() {
-        let mut start = input(&["12.5", "7"], "one\ntwo x three\nfour\n");
-        start.vary = vec![0, 1];
+        let start = input(&["12.5", "7"], "one\ntwo x three\nfour\n");
         let small = shrink(start, 500, |input| {
             let text = String::from_utf8_lossy(&input.stdin);
             Some(text.contains('x') && input.args.iter().any(|arg| arg.contains(".5")))
@@ -156,28 +230,30 @@ mod tests {
     }
 
     #[test]
-    fn only_marked_values_get_smaller() {
-        for args in [
-            &["--out", "result", "data.txt"][..],
-            &["--dry-run", "1"],
-            &["--delete", "0"],
-            &["undelete"],
-            &["--delete=false", "7"],
-        ] {
-            let start = input(args, "text\n");
-            let small = shrink(start.clone(), 500, |_| Some(true));
-            assert!(small.stdin.is_empty());
-            assert_eq!((small.args, small.env), (start.args, start.env));
-        }
+    fn fixed_subcommands_flags_and_filenames_stay_while_variable_spots_shrink() {
         let mut start = input(
-            &["undelete", "--size=10", "a-b", "7"],
+            &["undelete", "--size=10", "a-b", "data.txt", "7"],
             "{\"dry_run\": true}",
         );
-        start.vary = vec![1, 2];
-        start.vary_stdin = false;
-        let small = shrink(start.clone(), 500, |_| Some(true));
-        assert_eq!(small.args, ["undelete", "--size=", "", "7"]);
+        start
+            .files
+            .insert("data.txt".into(), b"line1\nkeep\nline3\n".to_vec());
+        start.fixed = vec![4];
+        start.fixed_stdin = true;
+        start.fixed_env.insert("A".into());
+        let small = shrink(start.clone(), 500, |candidate| {
+            Some(
+                candidate
+                    .files
+                    .get("data.txt")
+                    .is_some_and(|b| b.windows(4).any(|w| w == b"keep")),
+            )
+        });
+        assert_eq!(small.args, ["undelete", "--size=", "", "data.txt", "7"]);
         assert_eq!(small.stdin, start.stdin);
+        assert_eq!(small.env, start.env);
+        assert_eq!(small.files["data.txt"], b"keep");
+
         // What is left never becomes an option.
         let small = shrink(start, 500, |input| {
             assert_ne!(input.args[2], "-b");

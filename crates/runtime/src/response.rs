@@ -495,6 +495,9 @@ fn final_unit(unit: &FinalUnitReport) -> Value {
         let fields = unit.checked_by_type.iter().map(type_only_json);
         obj["checked_by_type"] = fields.collect();
     }
+    if !unit.fixed_positions.is_empty() {
+        obj["fixed_positions"] = json!(unit.fixed_positions);
+    }
     if let Some(next) = &unit.next {
         obj["next"] = json!(next);
     }

@@ -392,3 +392,177 @@ fn http_service_example_runs_with_ata_cli() {
     let other_ids = ata_json(&["--final", "drafts"], 0);
     assert_eq!(other_ids["end_state"], "done", "{other_ids}");
 }
+
+#[cfg(unix)]
+#[test]
+fn http_service_sealed_batch_uses_valid_mutated_requests() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let http_service = examples.join("http-service");
+    let tools = tempfile::tempdir().unwrap();
+    let tool_dir = tools.path().join("http-service");
+    let root = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+
+    fs::create_dir_all(tool_dir.join("pools")).unwrap();
+    for file in [
+        "discover.py",
+        "prepare.py",
+        "contract.json",
+        "pools/drafts.jsonl",
+    ] {
+        fs::copy(http_service.join(file), tool_dir.join(file)).unwrap();
+    }
+    let mut manifest =
+        parse_strict(&fs::read_to_string(http_service.join("ata-tool.json")).unwrap()).unwrap();
+    manifest["targets"]["drafts"]["policy"] = json!({"sealed": {"batch_size": 12}});
+    fs::write(tool_dir.join("ata-tool.json"), manifest.to_string()).unwrap();
+
+    fs::create_dir_all(root.path().join("drafts")).unwrap();
+    fs::copy(
+        http_service.join("original/drafts_app.py"),
+        root.path().join("drafts/app.py"),
+    )
+    .unwrap();
+
+    let ata_json = |args: &[&str], exit: i32| -> Value {
+        let output = Command::new(ata_testkit::ata_bin())
+            .current_dir(root.path())
+            .env("ATA_TOOL_PATH", tools.path())
+            .env("XDG_DATA_HOME", data.path())
+            .env("ATA_AUTHORITY_DIR", data.path().join("authority"))
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(exit),
+            "{args:?}\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        parse_strict(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
+    };
+
+    let started = ata_json(
+        &["start", "--tool", "http-service", "--workspace", "migrated"],
+        0,
+    );
+    assert_eq!(started["recording"]["pending"], json!([]), "{started}");
+
+    // Match the original's rules on `x-request-id` (checked by type), without the single-scenario
+    // 500->422 rule so mutated untitled drafts match the original behavior in Phase 2.
+    let mut contract =
+        parse_strict(&fs::read_to_string(http_service.join("contract.json")).unwrap()).unwrap();
+    contract["rules"]
+        .as_object_mut()
+        .unwrap()
+        .remove("publish-rejected-status");
+    let contract_path = root.path().join("contract.json");
+    fs::write(&contract_path, contract.to_string()).unwrap();
+    let proposed = ata_json(
+        &[
+            "propose",
+            "drafts",
+            "--contract",
+            contract_path.to_str().unwrap(),
+            "--reason",
+            "check request ids by type",
+        ],
+        0,
+    );
+    let proposal_id = proposed["proposal"]["id"].as_str().unwrap();
+    let approved = ata_testkit::run_in_terminal(
+        &{
+            let mut cmd = Command::new(ata_testkit::ata_bin());
+            cmd.current_dir(root.path())
+                .env("ATA_TOOL_PATH", tools.path())
+                .env("XDG_DATA_HOME", data.path())
+                .env("ATA_AUTHORITY_DIR", data.path().join("authority"))
+                .args(["decide", proposal_id, "--approve"]);
+            cmd
+        },
+        &format!("{proposal_id}\n"),
+    );
+    assert_eq!(approved.status.code(), Some(0), "{approved:?}");
+
+    // Matching target service (k.py with untitled publish matching original 500) passes both
+    // copy_scan and Phase 2 sealed HTTP verification.
+    let target_dir = root.path().join("migrated/drafts-target");
+    fs::create_dir_all(&target_dir).unwrap();
+    let k_source = fs::read_to_string(http_service.join("targets/k.py")).unwrap();
+    let matching_k = k_source
+        .replace(
+            "return 422, {\"error\": \"draft has no title\"}, ()",
+            "return 500, {\"error\": \"draft has no title\"}, ()",
+        )
+        .replace(
+            "return 404, {\"error\": \"not found\"}, ()",
+            "return 404, {\"error\": \"no such draft\" if self.command == \"GET\" else \"not found\"}, ()",
+        );
+    fs::write(target_dir.join("app.py"), matching_k).unwrap();
+
+    let checked = ata_json(&["--final", "drafts"], 0);
+    assert_eq!(checked["end_state"], "done", "{checked}");
+    let unit = &checked["units"][0];
+    assert_eq!(unit["event"]["passed"], true, "{checked}");
+    let revealed = unit["event"]["revealed_digest"].as_str().unwrap();
+    let batch_path = root
+        .path()
+        .join(".ata/objects")
+        .join(revealed.strip_prefix("sha256:").unwrap());
+    let batch = parse_strict(&fs::read_to_string(batch_path).unwrap()).unwrap();
+    let entries = batch["entries"].as_array().unwrap();
+    assert!(entries.len() >= 12, "{batch}");
+
+    // Every generated HTTP step keeps a valid HTTP verb and preserves bound `{draft}` placeholders.
+    let seed_ids: std::collections::BTreeSet<String> =
+        fs::read_to_string(http_service.join("pools/drafts.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| {
+                parse_strict(line).unwrap()["scenario_id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+    let mut mutated_count = 0usize;
+    for entry in entries {
+        let scenario = &entry["scenario"];
+        if !seed_ids.contains(scenario["scenario_id"].as_str().unwrap()) {
+            mutated_count += 1;
+        }
+        let steps = scenario["body"]["steps"].as_array().unwrap();
+        let mut bound_draft = false;
+        for step in steps {
+            let map = step["input"]["$map"].as_array().unwrap();
+            let field = |name: &str| map.iter().find(|pair| pair[0] == name).map(|pair| &pair[1]);
+            let method = field("method").unwrap().as_str().unwrap();
+            assert!(
+                ["GET", "POST", "PATCH"].contains(&method),
+                "unexpected mutated HTTP method {method:?} in {scenario}"
+            );
+            let path = field("path").unwrap().as_str().unwrap();
+            assert!(
+                path.starts_with("/drafts"),
+                "unexpected path {path:?} in {scenario}"
+            );
+            if bound_draft {
+                assert!(
+                    path.contains("{draft}"),
+                    "lost {{draft}} placeholder in {path:?}: {scenario}"
+                );
+            }
+            if let Some(bind) = field("bind") {
+                assert_eq!(
+                    bind,
+                    &json!({"$map": [["draft", ["id"]]]}),
+                    "mutated bind declaration in {scenario}"
+                );
+                bound_draft = true;
+            }
+        }
+    }
+    assert!(mutated_count > 0, "expected mutated sealed HTTP scenarios");
+}

@@ -75,7 +75,7 @@ impl Tool {
             json!({
                 "type":"array",
                 "items":{"type":"object"},
-                "description":"One object per input, such as {\"args\":[\"round\",\"2.5\"],\"stdin\":\"text\"}, or a scenario body with `steps` and `points`. A migration set up with a manifest takes only scenario bodies.",
+                "description":"One object per input, such as {\"args\":[\"round\",\"2.5\"],\"stdin\":\"text\"} or with per-input files {\"args\":[\"eval\",\"rules.txt\"],\"files\":{\"rules.txt\":\"...\"}}, or a scenario body with `steps` and `points`. Values auto-vary by default; optional {\"fixed\":...} locks a value and {\"vary\":...} opts a fixed-looking value in. A migration set up with a manifest takes only scenario bodies.",
             })
         };
         let (description, properties, required): (_, _, &[&str]) = match self {
@@ -115,7 +115,7 @@ impl Tool {
                 "Compare the new program with the old one on the recorded inputs that may be shown. Run it after each part. It is not the final check.",
                 json!({
                     "part":text("Part of the migration, when it has several."),
-                    "extra":{"type":"integer", "minimum":0, "description":"How many inputs to make from the marked ones."},
+                    "extra":{"type":"integer", "minimum":0, "description":"How many inputs to make from inputs with variable values (auto-varied by default, with optional fixed/vary marks)."},
                     "timeout_seconds":{"type":"integer", "minimum":1},
                     "memory_mb":{"type":"integer", "minimum":0, "maximum":MAX_MEMORY_MB, "description":"Resident memory limit per process tree in MiB (default 1024; 0 disables the limit)."},
                 }),

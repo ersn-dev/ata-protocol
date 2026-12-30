@@ -7,8 +7,8 @@ use std::{
 };
 
 use ata_host::{
-    fuzzer::{self, DEFAULT_FUZZER_NAME, DEFAULT_FUZZER_VERSION},
     host_identity_digest,
+    multiply::{self, DEFAULT_PRODUCER_NAME, DEFAULT_PRODUCER_VERSION},
 };
 use ata_types::{
     api::{ApiError, ErrorCode},
@@ -67,8 +67,8 @@ fn run_default(count: usize, seed: Option<u64>) -> Result<bool, ApiError> {
         message: format!("cannot compute host fuzzer identity: {err}"),
     })?;
     let producer = ProducerIdentity {
-        name: DEFAULT_FUZZER_NAME.to_owned(),
-        version: DEFAULT_FUZZER_VERSION.to_owned(),
+        name: DEFAULT_PRODUCER_NAME.to_owned(),
+        version: DEFAULT_PRODUCER_VERSION.to_owned(),
         digest,
     };
     let seed = seed.unwrap_or_else(|| {
@@ -76,7 +76,7 @@ fn run_default(count: usize, seed: Option<u64>) -> Result<bool, ApiError> {
             .duration_since(UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos() as u64)
     });
-    let generated = fuzzer::generate(&seeds, count, seed, producer, &exclude);
+    let generated = multiply::generate(&seeds, count, seed, producer, &exclude);
     let mut lines = String::new();
     for scenario in generated {
         let text = canonical_json(&scenario.to_json()).map_err(|err| ApiError {
