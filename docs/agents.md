@@ -135,9 +135,12 @@ ata add bodies.jsonl [--part <UNIT>]    # or `-` for stdin
 ```
 
 For a migration set up with `--old` and `--new`, `ata add` also takes input lines
-(`{"args": [...], "stdin": "...", "env": {...}, "files": {...}}`) and
-`ata add CMD --as generator [--part <UNIT>]` saves a generator for `ata diff`; add `--remove` to
-remove one. The final check does not run generators.
+(`{"args": [...], "stdin": "...", "env": {...}, "files": {...}}`). For any migration (generated or
+hand-written manifest), `ata add CMD --as generator [--part <UNIT>]` saves a plain generator
+command (`--remove` removes it): ATA passes the requested count as the last argument and in
+`ATA_COUNT`, plus `ATA_SEED` (`0` in `ata diff`; a secret OS CSPRNG seed in `ata --final`). In
+`ata --final`, saved generators run in their own `generator` sealed batch alongside `multiply`,
+keeping inputs whose two original runs agree and binding the generator's content digest in evidence.
 
 - Optional per-input `"files"` maps each portable relative path to a string or `$bytes` in CLI
   input lines (and to `$bytes` in `action: "run"` steps). The driver stages them before each step,
