@@ -15,11 +15,11 @@
 use std::{
     collections::BTreeMap,
     io::{self, BufRead, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
 };
 
-use ata_host::{ProgramRun, exit_code, run_program};
+use ata_host::{ProgramRun, exit_code, folder::is_left_out, portable_path, run_program};
 use ata_types::{
     json::serde_json::{Map, Value as Json, json},
     scenario::{SCHEMA, Scenario},
@@ -253,14 +253,17 @@ impl Session {
         let steps = scenario.body["steps"].as_array().expect("validated steps");
         let runs = steps
             .iter()
-            .map(|step| read_step(step).map_err(Fault::Scenario))
+            .map(|step| read_step(step, &self.config.ignored_names).map_err(Fault::Scenario))
             .collect::<Result<Vec<_>, _>>()?;
-        let directory = self.run_directory()?;
+        let mut directory = self.run_directory()?;
+        let copy = self.copy.as_ref();
         let mut records = Vec::new();
         for (index, run) in runs.iter().enumerate() {
+            directory
+                .stage_files(copy, &run.files)
+                .map_err(Fault::Scenario)?;
             let captured = self.config.run(&directory, run, index as u64)?;
             let points = anchored.remove(&(index as u64)).unwrap_or_default();
-            let copy = self.copy.as_ref();
             let seen = self
                 .config
                 .records(id, &directory, copy, &captured, &points)?;
@@ -320,13 +323,22 @@ impl Session {
         let step = params
             .get("step")
             .ok_or_else(|| Rpc::params("step requires a step"))?;
+        let copy = self.copy.as_ref();
         let outcome = supported_points(&points)
-            .and_then(|()| read_step(step).map_err(Fault::Scenario))
-            .and_then(|run| self.config.run(&active.directory, &run, active.next))
-            .and_then(|captured| {
-                let (id, copy) = (&active.scenario_id, self.copy.as_ref());
-                self.config
-                    .records(id, &active.directory, copy, &captured, &points)
+            .and_then(|()| read_step(step, &self.config.ignored_names).map_err(Fault::Scenario))
+            .and_then(|run| {
+                active
+                    .directory
+                    .stage_files(copy, &run.files)
+                    .map_err(Fault::Scenario)?;
+                let captured = self.config.run(&active.directory, &run, active.next)?;
+                self.config.records(
+                    &active.scenario_id,
+                    &active.directory,
+                    copy,
+                    &captured,
+                    &points,
+                )
             });
         active.next += 1;
         let last = active.next == active.step_count;
@@ -482,6 +494,7 @@ struct Run {
     args: Vec<String>,
     stdin: Vec<u8>,
     env: Vec<(String, String)>,
+    files: BTreeMap<PathBuf, Vec<u8>>,
 }
 
 struct Captured {
@@ -490,8 +503,9 @@ struct Captured {
     exit_code: i64,
 }
 
-/// Decode a step: `action` `"run"` and an input `$map` with `args`, optional `stdin` and `env`.
-fn read_step(step: &Json) -> Result<Run, String> {
+/// Decode a step: `action` `"run"` and an input `$map` with `args`, optional `stdin`, `env` and
+/// `files`.
+fn read_step(step: &Json, ignored_names: &[String]) -> Result<Run, String> {
     let step = step.as_object().ok_or("a step must be an object")?;
     for (key, value) in step {
         if !matches!(key.as_str(), "action" | "input") && !plain_extension(key, value, "step")? {
@@ -532,7 +546,43 @@ fn read_step(step: &Json) -> Result<Run, String> {
                     run.env.push((name, value));
                 }
             }
-            ("args" | "stdin" | "env", _) => {
+            ("files", Data::Map(files)) => {
+                let mut total = 0usize;
+                for (name, content) in files {
+                    let (Data::String(name), Data::Bytes(content)) = (name.data, content.data)
+                    else {
+                        return Err("files must map portable relative paths to $bytes".into());
+                    };
+                    let path = portable_path(&name).map_err(|_| {
+                        format!("run input file {name:?} is not a portable relative path")
+                    })?;
+                    if path
+                        .iter()
+                        .any(|segment| is_left_out(segment, ignored_names))
+                    {
+                        return Err(format!(
+                            "run input file {name:?} uses an ignored path segment"
+                        ));
+                    }
+                    total = total
+                        .checked_add(content.len())
+                        .filter(|&sum| sum <= MAX_CAPTURE)
+                        .ok_or_else(|| format!("run input files exceed {MAX_CAPTURE} bytes"))?;
+                    run.files.insert(path, content);
+                }
+                // In BTreeMap order, any nested path immediately follows its prefix.
+                let mut pairs = run.files.keys().zip(run.files.keys().skip(1));
+                if let Some((parent, inner)) =
+                    pairs.find(|(parent, inner)| inner.starts_with(parent))
+                {
+                    return Err(format!(
+                        "run input files overlap: {} is inside {}",
+                        inner.display(),
+                        parent.display()
+                    ));
+                }
+            }
+            ("args" | "stdin" | "env" | "files", _) => {
                 return Err(format!("run input {key:?} has the wrong type"));
             }
             _ => return Err(format!("unexpected run input key {key:?}")),

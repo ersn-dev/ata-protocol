@@ -920,3 +920,429 @@ fn the_copy_of_a_killed_driver_is_removed_by_the_next_one() {
     }
     assert!(copies().is_empty());
 }
+
+fn bytes_json(content: &[u8]) -> Json {
+    Value {
+        data: Data::Bytes(content.to_vec()),
+        native: None,
+    }
+    .to_json()
+}
+
+fn run_with_files(args: &[&str], files: &[(&str, &[u8])]) -> Json {
+    let files: Vec<_> = files
+        .iter()
+        .map(|(path, content)| json!([path, bytes_json(content)]))
+        .collect();
+    json!({"action": "run", "input": {"$map": [["args", args], ["files", {"$map": files}]]}})
+}
+
+fn scenario_steps(steps: Vec<Json>, components: &[&str]) -> Scenario {
+    let points: Map<String, Json> = (0..steps.len())
+        .map(|step| {
+            let point = json!({"after_step": step, "components": components});
+            (format!("after-{step}"), point)
+        })
+        .collect();
+    Scenario::from_body(json!({"steps": steps, "points": points})).unwrap()
+}
+
+#[test]
+fn step_input_files_are_staged_isolated_from_changed_files_and_cleaned_up() {
+    let project = Project::new();
+    let before = project.state();
+
+    // Untouched staged files (flat, nested, binary, empty) are readable by the program,
+    // visible via output_files if declared, and omitted from changed_files.
+    let read_only = scenario_steps(
+        vec![run_with_files(
+            &[
+                "python",
+                "import sys; sys.stdout.buffer.write(open('in.txt','rb').read() + b'|' + open('sub/deep/bin','rb').read() + b'|' + open('empty','rb').read())",
+            ],
+            &[
+                ("in.txt", b"hello"),
+                ("sub/deep/bin", &[0, 1, 2, 255]),
+                ("empty", b""),
+            ],
+        )],
+        &["stdout", "stderr", "exit_code", "files", "changed_files"],
+    );
+    // The next scenario sees none of the previous scenario's staged files.
+    let check_clean = scenario_steps(
+        vec![run(&[
+            "python",
+            "import os; print(os.path.exists('in.txt'), os.path.exists('sub'), os.path.exists('empty'))",
+        ])],
+        &["stdout", "stderr", "exit_code", "changed_files"],
+    );
+    // Modifying a staged file (same length, same tick) or deleting it IS reported in
+    // changed_files; deleting the last file in a staged directory reports the directory as empty.
+    let modify = scenario_steps(
+        vec![run_with_files(
+            &["python", "open('in.txt','wb').write(b'world')"],
+            &[("in.txt", b"hello")],
+        )],
+        &["exit_code", "changed_files"],
+    );
+    let delete = scenario_steps(
+        vec![run_with_files(
+            &["python", "import os; os.remove('sub/a.txt')"],
+            &[("sub/a.txt", b"gone")],
+        )],
+        &["exit_code", "changed_files"],
+    );
+    // Touching mtime/permissions of a staged file without changing its bytes does not count.
+    let touch = scenario_steps(
+        vec![run_with_files(
+            &[
+                "python",
+                "import os; os.utime('in.txt', (0, 0)); os.chmod('in.txt', 0o600)",
+            ],
+            &[("in.txt", b"hello")],
+        )],
+        &["exit_code", "changed_files"],
+    );
+    // Overwriting an existing run_files file overrides what the program sees, stays out of
+    // changed_files if untouched, reports if changed back to the original run_files bytes, and
+    // is restored for the next scenario.
+    let override_kept = scenario_steps(
+        vec![run_with_files(
+            &["read", "data/a.txt"],
+            &[("data/a.txt", b"override")],
+        )],
+        &["stdout", "stderr", "exit_code", "changed_files"],
+    );
+    let override_reverted = scenario_steps(
+        vec![run_with_files(
+            &["write", "data/a.txt", "a"],
+            &[("data/a.txt", b"override")],
+        )],
+        &["exit_code", "changed_files"],
+    );
+    let restored = scenario_steps(
+        vec![run(&["read", "data/a.txt"])],
+        &["stdout", "stderr", "exit_code", "changed_files"],
+    );
+
+    let reply = project.execute(
+        json!({"output_files": ["in.txt"]}),
+        &[
+            read_only.clone(),
+            check_clean.clone(),
+            modify.clone(),
+            delete.clone(),
+            touch.clone(),
+            override_kept.clone(),
+            override_reverted.clone(),
+            restored.clone(),
+        ],
+    );
+    assert_eq!(reply["failures"], json!([]), "{reply}");
+
+    let obs = seen(&reply, &read_only);
+    assert_eq!(obs["exit_code"], 0, "{}", text(&obs["stderr"]));
+    match Value::from_json(&obs["stdout"]).unwrap().data {
+        Data::Bytes(bytes) => assert_eq!(bytes, b"hello|\x00\x01\x02\xff|"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        obs["files"],
+        json!({"$map": [["in.txt", bytes_json(b"hello")]]})
+    );
+    assert_eq!(obs["changed_files"], json!({"$map": []}));
+
+    assert_eq!(stdout(&reply, &check_clean), "False False False\n");
+    assert_eq!(changes(&reply, &check_clean), [json!({"$map": []})]);
+
+    assert_eq!(
+        changes(&reply, &modify),
+        [json!({"$map": [["in.txt", bytes_json(b"world")]]})]
+    );
+    assert_eq!(
+        changes(&reply, &delete),
+        [json!({"$map": [["sub", {"$map": [["folder", true]]}], ["sub/a.txt", null]]})]
+    );
+    assert_eq!(changes(&reply, &touch), [json!({"$map": []})]);
+
+    assert_eq!(stdout(&reply, &override_kept), "override");
+    assert_eq!(changes(&reply, &override_kept), [json!({"$map": []})]);
+
+    assert_eq!(
+        changes(&reply, &override_reverted),
+        [json!({"$map": [["data/a.txt", bytes_json(b"a")]]})]
+    );
+    assert_eq!(stdout(&reply, &restored), "a");
+    assert_eq!(changes(&reply, &restored), [json!({"$map": []})]);
+
+    // Also works without run_files (empty run directory) and cleans up between scenarios.
+    let mut params = project.initialize(BATCH, json!({"program": ["python3", "-c", PROGRAM]}));
+    params["slots"].as_object_mut().unwrap().remove("run_files");
+    let execute = json!({"scenarios": [read_only.to_json(), check_clean.to_json(), modify.to_json(), delete.to_json()]});
+    let replies = talk(&[("initialize", params), ("execute", execute)]);
+    let empty_reply = &replies[1]["result"];
+    assert_eq!(empty_reply["failures"], json!([]), "{empty_reply}");
+    assert_eq!(changes(empty_reply, &read_only), [json!({"$map": []})]);
+    assert_eq!(stdout(empty_reply, &check_clean), "False False False\n");
+    assert_eq!(
+        changes(empty_reply, &modify),
+        [json!({"$map": [["in.txt", bytes_json(b"world")]]})]
+    );
+    assert_eq!(
+        changes(empty_reply, &delete),
+        [json!({"$map": [["sub", {"$map": [["folder", true]]}], ["sub/a.txt", null]]})]
+    );
+
+    assert_eq!(project.state(), before);
+}
+
+#[test]
+fn step_input_files_work_across_steps_and_in_sequence_mode() {
+    let project = Project::new();
+    let multi = scenario_steps(
+        vec![
+            run_with_files(&["write", "out.txt", "made"], &[("a.txt", b"first")]),
+            run_with_files(
+                &["python", "open('a.txt','wb').write(b'mutated')"],
+                &[("b.txt", b"second")],
+            ),
+            run_with_files(
+                &[
+                    "python",
+                    "import sys; sys.stdout.write(open('a.txt').read() + ':' + open('b.txt').read())",
+                ],
+                &[("a.txt", b"restaged")],
+            ),
+        ],
+        &["stdout", "stderr", "exit_code", "changed_files"],
+    );
+    let reply = project.execute(json!({}), std::slice::from_ref(&multi));
+    assert_eq!(reply["failures"], json!([]), "{reply}");
+    assert_eq!(
+        changes(&reply, &multi),
+        [
+            json!({"$map": [["out.txt", bytes_json(b"made")]]}),
+            json!({"$map": [["a.txt", bytes_json(b"mutated")], ["out.txt", bytes_json(b"made")]]}),
+            json!({"$map": [["out.txt", bytes_json(b"made")]]}),
+        ]
+    );
+
+    // Same behavior in ata-driver-sequence/0, and a bad `files` step fails only that scenario.
+    let id = &multi.scenario_id;
+    let bad_id = format!("sha256:{}", "9".repeat(64));
+    let next_id = format!("sha256:{}", "8".repeat(64));
+    let seq_step = |sid: &str, index: usize, step: Json| {
+        let points = json!({"seen": ["changed_files"]});
+        (
+            "step",
+            json!({"scenario_id": sid, "index": index, "step": step, "points": points}),
+        )
+    };
+    let replies = talk(&[
+        ("initialize", project.initialize(SEQUENCE, json!({}))),
+        ("begin", json!({"scenario_id": id, "step_count": 2})),
+        seq_step(
+            id,
+            0,
+            run_with_files(&["write", "out.txt", "seq"], &[("a.txt", b"one")]),
+        ),
+        seq_step(
+            id,
+            1,
+            run_with_files(&["read", "a.txt"], &[("b.txt", b"two")]),
+        ),
+        ("begin", json!({"scenario_id": bad_id, "step_count": 1})),
+        seq_step(&bad_id, 0, run_with_files(&[], &[("../escape", b"x")])),
+        ("begin", json!({"scenario_id": next_id, "step_count": 1})),
+        seq_step(
+            &next_id,
+            0,
+            run(&["python", "import os; assert not os.path.exists('a.txt')"]),
+        ),
+    ]);
+    let seen_changes = |index: usize| {
+        replies[index]["result"]["observations"][0]["observation"]["changed_files"].clone()
+    };
+    assert_eq!(
+        seen_changes(2),
+        json!({"$map": [["out.txt", bytes_json(b"seq")]]})
+    );
+    assert_eq!(
+        seen_changes(3),
+        json!({"$map": [["out.txt", bytes_json(b"seq")]]})
+    );
+    assert!(
+        replies[5]["result"]["failure"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("portable"),
+        "{}",
+        replies[5]
+    );
+    assert_eq!(seen_changes(7), json!({"$map": []}));
+}
+
+#[test]
+fn invalid_step_input_files_and_collisions_fail_only_their_scenario() {
+    let project = Project::new();
+    let before = project.state();
+
+    let two_mib_plus_one = vec![b'x'; (2 << 20) + 1];
+    let two_mib = vec![b'y'; 2 << 20];
+    let exact_four_mib = vec![b'z'; 4 << 20];
+
+    let invalid_steps: Vec<(&str, Json, &str)> = vec![
+        (
+            "non-map",
+            json!({"action": "run", "input": {"$map": [["args", []], ["files", ["a.txt"]]]}}),
+            "wrong type",
+        ),
+        (
+            "non-string-key",
+            json!({"action": "run", "input": {"$map": [["args", []], ["files", {"$map": [[1, bytes_json(b"")]]}]]}}),
+            "portable relative paths",
+        ),
+        (
+            "non-bytes-value",
+            json!({"action": "run", "input": {"$map": [["args", []], ["files", {"$map": [["a.txt", "text"]]}]]}}),
+            "portable relative paths",
+        ),
+        ("empty-path", run_with_files(&[], &[("", b"x")]), "portable"),
+        ("dot", run_with_files(&[], &[(".", b"x")]), "portable"),
+        ("dotdot", run_with_files(&[], &[("..", b"x")]), "portable"),
+        (
+            "parent-traversal",
+            run_with_files(&[], &[("a/../b", b"x")]),
+            "portable",
+        ),
+        (
+            "absolute",
+            run_with_files(&[], &[("/abs", b"x")]),
+            "portable",
+        ),
+        (
+            "backslash",
+            run_with_files(&[], &[("a\\b", b"x")]),
+            "portable",
+        ),
+        ("colon", run_with_files(&[], &[("C:a", b"x")]), "portable"),
+        ("nul", run_with_files(&[], &[("a\0b", b"x")]), "portable"),
+        (
+            "trailing-slash",
+            run_with_files(&[], &[("a/", b"x")]),
+            "portable",
+        ),
+        (
+            "empty-segment",
+            run_with_files(&[], &[("a//b", b"x")]),
+            "portable",
+        ),
+        (
+            "dot-git",
+            run_with_files(&[], &[(".git/config", b"x")]),
+            "ignored path segment",
+        ),
+        (
+            "dot-ata",
+            run_with_files(&[], &[("sub/.ata/x", b"x")]),
+            "ignored path segment",
+        ),
+        (
+            "ignored-name",
+            run_with_files(&[], &[("sub/cache/x", b"x")]),
+            "ignored path segment",
+        ),
+        (
+            "overlapping-paths",
+            run_with_files(&[], &[("dir", b"1"), ("dir/child", b"2")]),
+            "overlap",
+        ),
+        (
+            "total-over-max-capture",
+            run_with_files(&[], &[("big1", &two_mib_plus_one), ("big2", &two_mib)]),
+            "exceed",
+        ),
+        (
+            "collides-with-dir",
+            run_with_files(&[], &[("data", b"x")]),
+            "directory",
+        ),
+        (
+            "parent-is-file",
+            run_with_files(&[], &[("data/a.txt/child", b"x")]),
+            "not a directory",
+        ),
+    ];
+
+    #[allow(unused_mut)]
+    let mut scenarios: Vec<(String, Scenario, &str)> = invalid_steps
+        .into_iter()
+        .map(|(name, step, detail)| {
+            (
+                name.to_owned(),
+                scenario_steps(vec![step], &["exit_code"]),
+                detail,
+            )
+        })
+        .collect();
+
+    #[cfg(unix)]
+    {
+        scenarios.push((
+            "collides-with-symlink".into(),
+            scenario_steps(
+                vec![run_with_files(&[], &[("data/link", b"x")])],
+                &["exit_code"],
+            ),
+            "symlink",
+        ));
+        scenarios.push((
+            "through-symlink-parent".into(),
+            scenario_steps(
+                vec![
+                    run(&["python", "import os; os.symlink('data', 'symdir')"]),
+                    run_with_files(&[], &[("symdir/x", b"x")]),
+                ],
+                &["exit_code"],
+            ),
+            "symlink",
+        ));
+    }
+
+    let exact_ok = scenario_steps(
+        vec![run_with_files(
+            &[
+                "python",
+                "import sys; sys.stdout.write(str(len(open('max.bin','rb').read())))",
+            ],
+            &[("max.bin", &exact_four_mib)],
+        )],
+        &["stdout", "stderr", "exit_code", "changed_files"],
+    );
+    let after = scenario_steps(
+        vec![run(&["read", "data/a.txt"])],
+        &["stdout", "stderr", "exit_code", "changed_files"],
+    );
+
+    let mut batch: Vec<Scenario> = scenarios.iter().map(|(_, s, _)| s.clone()).collect();
+    batch.push(exact_ok.clone());
+    batch.push(after.clone());
+
+    let reply = project.execute(json!({}), &batch);
+    let failures = reply["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), scenarios.len(), "{reply}");
+    for (name, sc, detail) in &scenarios {
+        let reason = failures
+            .iter()
+            .find(|f| f["scenario_id"] == sc.scenario_id.as_str())
+            .unwrap_or_else(|| panic!("expected failure for {name}: {reply}"))["reason"]
+            .as_str()
+            .unwrap();
+        assert!(reason.contains(detail), "{name}: {reason}");
+    }
+    assert_eq!(stdout(&reply, &exact_ok), (4 << 20).to_string());
+    assert_eq!(changes(&reply, &exact_ok), [json!({"$map": []})]);
+    assert_eq!(stdout(&reply, &after), "a");
+    assert_eq!(changes(&reply, &after), [json!({"$map": []})]);
+    assert_eq!(project.state(), before);
+}

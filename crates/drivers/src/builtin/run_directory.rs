@@ -3,14 +3,15 @@
 
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
+    io::{self, Write as _},
     ops::Bound,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use ata_host::{
-    folder::is_left_out,
+    folder::{is_left_out, slash_path as lossy_slash_path},
     working_copy::{
         COARSE_TICK, Kind, Root, Source, Stamps, differing, fill_since, is_unchanged,
         put_back_since, remove_all, replace_paths, stamps, stamps_since,
@@ -50,6 +51,12 @@ pub(super) struct RunDirectory {
     pub(super) path: PathBuf,
     /// How a program can write `path`, when that is replaced.
     spellings: Vec<Vec<u8>>,
+    /// Files modified since this time are hashed when reading stamps for staged files.
+    started: SystemTime,
+    /// Per-scenario baseline of `around`, initialized lazily when a step stages input files.
+    baseline: Option<Stamps>,
+    /// Exact bytes of per-step staged input files, keyed by run-directory-relative path.
+    staged: BTreeMap<PathBuf, Vec<u8>>,
     /// Removes a directory that is for this scenario only.
     _own: Option<TempDir>,
 }
@@ -58,15 +65,21 @@ impl RunDirectory {
     /// A new, empty directory. Its path stays in what the programs print.
     pub(super) fn empty() -> io::Result<Self> {
         let own = private_directory("ata-command-")?;
+        let started = SystemTime::now()
+            .checked_sub(COARSE_TICK)
+            .unwrap_or(UNIX_EPOCH);
         Ok(Self {
             path: own.path().to_owned(),
             spellings: Vec::new(),
+            started,
+            baseline: None,
+            staged: BTreeMap::new(),
             _own: Some(own),
         })
     }
 
     /// The directory at `path`, which differs from run to run and is therefore not shown.
-    fn copied(path: PathBuf) -> io::Result<Self> {
+    fn copied(path: PathBuf, started: SystemTime) -> io::Result<Self> {
         let bytes = |path: &Path| path.as_os_str().as_encoded_bytes().to_owned();
         let resolved = bytes(&path.canonicalize()?);
         let mut spellings = vec![bytes(&path)];
@@ -76,8 +89,177 @@ impl RunDirectory {
         Ok(Self {
             path,
             spellings,
+            started,
+            baseline: None,
+            staged: BTreeMap::new(),
             _own: None,
         })
+    }
+
+    /// Stage per-step input `files` into the run directory before launching a program, updating
+    /// this scenario's `changed_files` baseline so untouched input files are not reported as
+    /// changed while leaving `RunCopy`'s pristine baseline and sources intact.
+    pub(super) fn stage_files(
+        &mut self,
+        copy: Option<&RunCopy>,
+        files: &BTreeMap<PathBuf, Vec<u8>>,
+    ) -> Result<(), String> {
+        if files.is_empty() {
+            return Ok(());
+        }
+        let (around, start, base, started) = match copy {
+            None => (self.path.as_path(), Path::new(""), None, self.started),
+            Some(copy) => (
+                copy.around.as_path(),
+                Path::new(NAME),
+                Some(&copy.before),
+                copy.started,
+            ),
+        };
+        let failed =
+            |rel: &Path, err: io::Error| format!("run input file {}: {err}", lossy_slash_path(rel));
+        let root_meta = fs::metadata(&self.path).map_err(|err| failed(Path::new("."), err))?;
+        if !root_meta.is_dir() {
+            return Err("run directory is not a directory".into());
+        }
+        // Check all paths before touching disk so a collision fails without partial writes.
+        for rel in files.keys() {
+            let mut cur = self.path.clone();
+            let mut rel_dir = PathBuf::new();
+            if let Some(parent) = rel.parent() {
+                for component in parent.components() {
+                    cur.push(component);
+                    rel_dir.push(component);
+                    match fs::symlink_metadata(&cur) {
+                        Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+                        Ok(meta) if meta.is_symlink() => {
+                            return Err(format!(
+                                "run input file {}: parent {} is a symlink",
+                                lossy_slash_path(rel),
+                                lossy_slash_path(&rel_dir),
+                            ));
+                        }
+                        Ok(meta) if meta.is_dir() => {}
+                        Ok(_) => {
+                            return Err(format!(
+                                "run input file {}: parent {} is not a directory",
+                                lossy_slash_path(rel),
+                                lossy_slash_path(&rel_dir),
+                            ));
+                        }
+                        Err(err) => return Err(failed(rel, err)),
+                    }
+                }
+            }
+            let dest = self.path.join(rel);
+            match fs::symlink_metadata(&dest) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Ok(meta) if meta.is_symlink() => {
+                    return Err(format!(
+                        "run input file {} cannot write through a symlink",
+                        lossy_slash_path(rel),
+                    ));
+                }
+                Ok(meta) if meta.is_dir() => {
+                    return Err(format!(
+                        "run input file {} collides with a directory",
+                        lossy_slash_path(rel),
+                    ));
+                }
+                Ok(meta) if meta.is_file() => {}
+                Ok(_) => {
+                    return Err(format!(
+                        "run input file {} collides with a non-regular file",
+                        lossy_slash_path(rel),
+                    ));
+                }
+                Err(err) => return Err(failed(rel, err)),
+            }
+        }
+        let mut new_dirs = Vec::new();
+        for (rel, content) in files {
+            let mut cur = self.path.clone();
+            let mut rel_dir = PathBuf::new();
+            if let Some(parent) = rel.parent() {
+                for component in parent.components() {
+                    cur.push(component);
+                    rel_dir.push(component);
+                    match fs::symlink_metadata(&cur) {
+                        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                            fs::create_dir(&cur).map_err(|err| failed(rel, err))?;
+                            new_dirs.push(start.join(&rel_dir));
+                        }
+                        Ok(meta) if meta.is_dir() && !meta.is_symlink() => {}
+                        Ok(meta) if meta.is_symlink() => {
+                            return Err(format!(
+                                "run input file {}: parent {} is a symlink",
+                                lossy_slash_path(rel),
+                                lossy_slash_path(&rel_dir),
+                            ));
+                        }
+                        Ok(_) => {
+                            return Err(format!(
+                                "run input file {}: parent {} is not a directory",
+                                lossy_slash_path(rel),
+                                lossy_slash_path(&rel_dir),
+                            ));
+                        }
+                        Err(err) => return Err(failed(rel, err)),
+                    }
+                }
+            }
+            let dest = self.path.join(rel);
+            match fs::symlink_metadata(&dest) {
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Ok(meta) if meta.is_file() && !meta.is_symlink() => {
+                    remove_regular_file(&dest).map_err(|err| failed(rel, err))?;
+                }
+                Ok(meta) if meta.is_symlink() => {
+                    return Err(format!(
+                        "run input file {} cannot write through a symlink",
+                        lossy_slash_path(rel),
+                    ));
+                }
+                Ok(meta) if meta.is_dir() => {
+                    return Err(format!(
+                        "run input file {} collides with a directory",
+                        lossy_slash_path(rel),
+                    ));
+                }
+                Ok(_) => {
+                    return Err(format!(
+                        "run input file {} collides with a non-regular file",
+                        lossy_slash_path(rel),
+                    ));
+                }
+                Err(err) => return Err(failed(rel, err)),
+            }
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&dest)
+                .map_err(|err| failed(rel, err))?;
+            file.write_all(content).map_err(|err| failed(rel, err))?;
+            file.flush().map_err(|err| failed(rel, err))?;
+        }
+        let after_stage =
+            stamps_since(around, |_| false, started).map_err(|err| err.to_string())?;
+        let baseline = self
+            .baseline
+            .get_or_insert_with(|| base.cloned().unwrap_or_default());
+        for dir in new_dirs {
+            if let Some(stamp) = after_stage.get(&dir) {
+                baseline.insert(dir, stamp.clone());
+            }
+        }
+        for (rel, content) in files {
+            let around_rel = start.join(rel);
+            if let Some(stamp) = after_stage.get(&around_rel) {
+                baseline.insert(around_rel, stamp.clone());
+            }
+            self.staged.insert(rel.clone(), content.clone());
+        }
+        Ok(())
     }
 
     /// What a program wrote, without the path of a directory that has copies.
@@ -151,20 +333,24 @@ impl RunDirectory {
         mut room: u64,
     ) -> Result<BTreeMap<String, Change>, String> {
         let empty = Stamps::new();
-        let (around, start, before, sources) = match copy {
+        let (around, start, base, sources) = match copy {
             None => (self.path.as_path(), Path::new(""), &empty, &[][..]),
-            Some(copy) => {
-                let (around, before) = (copy.around.as_path(), &copy.before);
-                (around, Path::new(NAME), before, &copy.sources[..])
-            }
+            Some(copy) => (
+                copy.around.as_path(),
+                Path::new(NAME),
+                &copy.before,
+                &copy.sources[..],
+            ),
         };
+        let before = self.baseline.as_ref().unwrap_or(base);
+        let started = copy.map_or(self.started, |copy| copy.started);
         let failed = |path: &Path, err: io::Error| format!("{}: {err}", path.display());
         // A program can remove the directory that it runs in.
         let after = if self.path.exists() {
             can_enter(&self.path).map_err(|err| failed(Path::new("."), err))?;
             match copy {
-                None => stamps(around, |_| false),
-                Some(copy) => stamps_since(around, |_| false, copy.started),
+                None if self.baseline.is_none() => stamps(around, |_| false),
+                _ => stamps_since(around, |_| false, started),
             }
             .map_err(|err| err.to_string())?
         } else {
@@ -191,7 +377,21 @@ impl RunDirectory {
             };
             let there = around.join(&path);
             let (was, kind) = (was.map(|stamp| stamp.kind), is.as_ref().map(|is| is.kind));
-            let same = || is_unchanged(around, sources, &path).map_err(|err| failed(&inner, err));
+            let same = || {
+                if let Some(expected) = self.staged.get(&inner) {
+                    return if is
+                        .as_ref()
+                        .is_some_and(|stamp| stamp.size() != expected.len() as u64)
+                    {
+                        Ok(false)
+                    } else {
+                        fs::read(&there)
+                            .map(|actual| actual == *expected)
+                            .map_err(|err| failed(&inner, err))
+                    };
+                }
+                is_unchanged(around, sources, &path).map_err(|err| failed(&inner, err))
+            };
             let change = match kind {
                 None if was != Some(Kind::Folder) || is_empty_folder(before, &path) => {
                     Some(Change::Gone)
@@ -263,6 +463,20 @@ fn can_enter(folder: &Path) -> io::Result<()> {
         entry?.metadata()?;
     }
     Ok(())
+}
+
+fn remove_regular_file(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    #[allow(clippy::permissions_set_readonly_false)]
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && !meta.is_symlink()
+        && meta.permissions().readonly()
+    {
+        let mut perms = meta.permissions();
+        perms.set_readonly(false);
+        let _ = fs::set_permissions(path, perms);
+    }
+    fs::remove_file(path)
 }
 
 /// A path with `/` between its names on every platform.
@@ -349,7 +563,8 @@ impl RunCopy {
                 copy
             }
         };
-        RunDirectory::copied(copy.insert(next).around.join(NAME))
+        let inserted = copy.insert(next);
+        RunDirectory::copied(inserted.around.join(NAME), inserted.started)
     }
 
     /// Undo everything that the last scenario did.
@@ -388,7 +603,7 @@ mod tests {
         let link = root.path().join("link");
         fs::create_dir_all(real.join(NAME)).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        let directory = RunDirectory::copied(link.join(NAME)).unwrap();
+        let directory = RunDirectory::copied(link.join(NAME), UNIX_EPOCH).unwrap();
         for path in [real.join(NAME), link.join(NAME)] {
             let path = path.to_str().unwrap();
             for (after, replaced) in [
