@@ -3,6 +3,7 @@
 
 use std::{path::PathBuf, slice};
 
+use ata_host::SourceDriverInfo;
 use ata_types::{
     api::{
         AgentAddedInputs, AgentKernelApi, ApiError, KernelApi, StatusRequest, UnitRequest,
@@ -62,6 +63,57 @@ pub struct AddReport {
     pub notes: Vec<String>,
     /// What to do next.
     pub next: String,
+}
+
+/// Resolved migration context for `ata add --record`.
+#[derive(Debug, Clone)]
+pub struct RecordTarget {
+    /// Canonical project root.
+    pub root: PathBuf,
+    /// Selected unit name.
+    pub part: String,
+    /// Whether the session uses a generated `--old`/`--new` CLI manifest.
+    pub is_generated: bool,
+    /// Saved `--old` command line (present when `is_generated` is true).
+    pub old_command: Option<String>,
+    /// Resolved original-side driver configuration from the manifest.
+    pub driver: SourceDriverInfo,
+}
+
+/// Inspect the project's migration session and return the resolved unit and original-side driver
+/// information needed by `ata add --record`.
+pub fn inspect_record_target(
+    project: PathBuf,
+    part: Option<String>,
+    config: RuntimeConfig,
+) -> Result<RecordTarget, ApiError> {
+    let root = project_root(project)?;
+    let store = store_for(root.clone(), &config);
+    if store.peek_session()?.is_none() {
+        return Err(nothing_set_up());
+    }
+    let mut runtime = daily(open(root, config)?);
+    let units = runtime.kernel.status(StatusRequest { unit: None })?.units;
+    let names: Vec<_> = units.iter().map(|entry| entry.unit.as_str()).collect();
+    let entry = &units[choose(&names, part.as_deref(), "with --part")?];
+    let unit = entry.unit.clone();
+    let is_generated = runtime.is_generated();
+    let old_command = if is_generated {
+        Some(SavedDiff::load(&store, &runtime.root)?.0.old)
+    } else {
+        None
+    };
+    let driver = runtime
+        .tool
+        .source_driver_info(&entry.source, &runtime.root)
+        .map_err(|err| invalid(format!("cannot inspect original driver: {}", err.message)))?;
+    Ok(RecordTarget {
+        root: runtime.root,
+        part: unit,
+        is_generated,
+        old_command,
+        driver,
+    })
 }
 
 /// Add inputs or a generator to the migration in `project`. Whatever can be checked is checked
