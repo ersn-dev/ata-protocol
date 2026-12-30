@@ -80,8 +80,8 @@
       "required": ["made_from", "count", "failed", "changing", "exhausted"],
       "properties": {
         "made_from": {
-          "description": "The inputs that were varied: those the unit started with, or those added later.",
-          "enum": ["start", "added"]
+          "description": "What the sealed inputs were made from: inputs the unit started with, inputs added later, or a saved generator.",
+          "enum": ["start", "added", "generator"]
         },
         "count": {
           "description": "How many inputs of the batch ran.",

@@ -228,7 +228,7 @@ pub trait OriginalSide {
     }
 }
 
-/// Which inputs of a unit a batch of sealed inputs was made from.
+/// Which source a batch of sealed inputs was made from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MadeFrom {
@@ -236,6 +236,8 @@ pub enum MadeFrom {
     Start,
     /// Inputs that were added later.
     Added,
+    /// Registered custom generators for the unit.
+    Generator,
 }
 
 /// What the kernel asks for when it needs a batch of sealed inputs.
@@ -247,7 +249,9 @@ pub struct MakeBatch {
     pub source: String,
     /// The original revision of the active baseline; the original must still have it.
     pub revision: String,
-    /// The inputs to vary.
+    /// Which source this batch is made from (`Start`, `Added`, or `Generator`).
+    pub made_from: MadeFrom,
+    /// The inputs to vary (empty for `MadeFrom::Generator`).
     pub inputs: Vec<Scenario>,
     /// Scenario ids that must not be made again.
     pub known_ids: BTreeSet<String>,
@@ -274,7 +278,13 @@ pub struct MadeBatch {
 
 /// Makes sealed inputs. The kernel stores them before the target sees any.
 pub trait SealedInputs {
-    /// Vary the given inputs and run each new one twice on the original.
+    /// Whether `unit` has any registered custom generators to run for a `MadeFrom::Generator` batch.
+    fn has_generators(&self, _unit: &str) -> bool {
+        false
+    }
+
+    /// Vary the given inputs (or invoke registered generators) and run each new one twice on the
+    /// original.
     fn make(&mut self, request: MakeBatch) -> Result<MadeBatch, SideError>;
 }
 

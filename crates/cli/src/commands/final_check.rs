@@ -512,6 +512,7 @@ fn write_sealed(out: &mut impl Write, sealed: &SealedSummary, verbose: bool) -> 
         let origin = match batch.made_from {
             MadeFrom::Start => "start inputs",
             MadeFrom::Added => "added inputs",
+            MadeFrom::Generator => "generator",
         };
         write!(out, "    from {origin}: {} ran", batch.count)?;
         if batch.failed > 0 {
