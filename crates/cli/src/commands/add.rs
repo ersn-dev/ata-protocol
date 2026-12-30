@@ -15,17 +15,54 @@ use crate::invalid_request;
 #[derive(clap::Args)]
 pub(crate) struct Add {
     /// File with one input per line, or `-` for stdin. With `--as generator`, a command.
-    #[arg(value_name = "FILE")]
-    what: String,
+    #[arg(
+        value_name = "FILE",
+        required_unless_present = "record",
+        conflicts_with = "record"
+    )]
+    pub(crate) what: Option<String>,
     /// Part of the migration, when it has several.
     #[arg(long, value_name = "UNIT")]
-    part: Option<String>,
+    pub(crate) part: Option<String>,
     /// What FILE is.
     #[arg(long = "as", value_enum, default_value_t = Kind::Inputs)]
     kind: Kind,
     /// With `--as generator`: stop running this saved command.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "record")]
     remove: bool,
+    /// Capture inputs by proxying HTTP traffic or shimming CLI calls to the old program.
+    #[arg(long)]
+    pub(crate) record: bool,
+    /// Write deduplicated captured inputs as JSONL to FILE (or `-` for stdout) without modifying migration state.
+    #[arg(
+        long,
+        value_name = "FILE",
+        requires = "record",
+        conflicts_with = "what"
+    )]
+    pub(crate) out: Option<PathBuf>,
+    /// HTTP mode only: combine all captured requests from the run into one multi-step scenario.
+    #[arg(long, requires = "record", conflicts_with = "what")]
+    pub(crate) sequence: bool,
+    /// HTTP mode only: proxy to an already-running HTTP server instead of launching the app.
+    #[arg(long, value_name = "URL", requires = "record", conflicts_with = "what")]
+    pub(crate) upstream: Option<String>,
+    /// HTTP mode only: loopback port for the local reverse proxy (0 for ephemeral).
+    #[arg(
+        long,
+        value_name = "PORT",
+        requires = "record",
+        conflicts_with = "what"
+    )]
+    pub(crate) port: Option<u16>,
+    /// One-shot command to run while recording (receives ATA_RECORD_URL or ATA_RECORD_CMD).
+    #[arg(
+        last = true,
+        requires = "record",
+        conflicts_with = "what",
+        value_name = "COMMAND"
+    )]
+    pub(crate) command: Vec<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -37,8 +74,16 @@ enum Kind {
 }
 
 impl Add {
+    /// Whether `--as generator` was selected.
+    pub(crate) fn is_generator(&self) -> bool {
+        matches!(self.kind, Kind::Generator)
+    }
+
     /// The request, with the inputs read.
     pub(crate) fn request(self) -> Result<AddRequest, ApiError> {
+        let what_arg = self
+            .what
+            .ok_or_else(|| invalid_request("missing FILE argument"))?;
         let mut files = Vec::new();
         let what = match self.kind {
             Kind::Inputs if self.remove => {
@@ -46,20 +91,20 @@ impl Add {
                     "--remove is for a generator: ata add COMMAND --as generator --remove. To take out recorded inputs: ata remove-inputs",
                 ));
             }
-            Kind::Generator if self.remove => Added::RemovedGenerator(self.what),
+            Kind::Generator if self.remove => Added::RemovedGenerator(what_arg),
             Kind::Inputs => {
-                let text = read_text(Path::new(&self.what))?;
-                if self.what != "-" {
-                    files.push(PathBuf::from(&self.what));
+                let text = read_text(Path::new(&what_arg))?;
+                if what_arg != "-" {
+                    files.push(PathBuf::from(&what_arg));
                 }
                 Added::Inputs(text)
             }
-            Kind::Generator if self.what == "-" => {
+            Kind::Generator if what_arg == "-" => {
                 return Err(invalid_request(
                     "a generator is a command, such as ata add \"python3 more.py\" --as generator",
                 ));
             }
-            Kind::Generator => Added::Generator(self.what),
+            Kind::Generator => Added::Generator(what_arg),
         };
         Ok(AddRequest {
             part: self.part,

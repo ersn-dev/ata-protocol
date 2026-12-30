@@ -9,6 +9,7 @@
 //! - `commands`: subcommands with their own module: the prompts of `decide`, and host commands
 //!   such as the `ata driver <name>` dispatch to the shipped drivers in `ata_drivers`.
 //! - `output`: human-readable and canonical-JSON rendering of responses.
+//! - `record`: input capture via HTTP reverse proxy and CLI shim (`ata add --record`).
 
 // They panic when the reader has gone; `Output::emit` does not.
 #![deny(clippy::print_stdout, clippy::print_stderr)]
@@ -16,6 +17,7 @@
 mod args;
 mod commands;
 mod output;
+mod record;
 
 use std::{
     collections::BTreeSet,
@@ -47,6 +49,12 @@ use commands::{
 use output::{Output, approved_next_hint, canonical, mode_name, printable, write_proposed};
 
 fn main() -> ExitCode {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "_record-exec")
+    {
+        std::process::exit(record::cli::exec_shim());
+    }
     let args = Args::try_parse_any_order(std::env::args_os()).unwrap_or_else(|err| err.exit());
     let json = args.json;
     match execute(args) {
@@ -252,6 +260,9 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
         }
         Command::Add(options) => {
             let config = config();
+            if options.record {
+                return record::run(project, options, config, &output);
+            }
             return logged(LoggedCommand::Add, &project, &config, || {
                 let request = options.request()?;
                 let report = ata_runtime::add::add(project.clone(), request, config.clone())?;
