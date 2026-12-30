@@ -197,6 +197,8 @@ pub(crate) const ADD_HELP: &str = "\
 Examples:
   ata add more.jsonl
   ata add \"python3 more.py\" --as generator
+  ata add --record -- pytest tests/api_test.py
+  ata add --record --out captured.jsonl --upstream http://127.0.0.1:3000
 
 FILE holds one JSON object per line; - reads the lines from stdin:
   {\"args\": [\"--sum\", \"1\", \"2\"]}
@@ -221,6 +223,18 @@ request to an HTTP service and a call of a Python function, each on one line:
    \"points\":{\"end\":{\"after_step\":0,\"components\":[\"result\"]}}}
 $map is a map as a list of [key, value] pairs. Write each body on a single line;
 ata inputs --json shows the recorded ones.
+
+With --record, ATA captures inputs automatically and deduplicates them by
+scenario id before recording (or writing to --out FILE, or `-` for stdout,
+without modifying migration state):
+  HTTP mode (http-sequence migrations or --upstream URL): starts a local
+    loopback reverse proxy (--port PORT, ephemeral by default) and sets
+    ATA_RECORD_URL for `-- <cmd...>`. Without `-- <cmd...>`, proxies until
+    Enter or EOF on stdin. Use --sequence to combine all requests from the
+    run into one multi-step scenario.
+  CLI mode (generated --old/--new migrations): exposes a shim in ATA_RECORD_CMD
+    (and on PATH when the old command is a single executable) for `-- <cmd...>`,
+    capturing args, stdin and added/modified env vars.
 
 With --as generator, FILE is a command that prints input lines (args lines or
 scenario bodies for --old/--new migrations; scenario bodies for --manifest or
@@ -753,11 +767,46 @@ mod tests {
 
         for incomplete in [
             &["add"][..],
+            &["add", "file.jsonl", "--record"],
+            &["add", "file.jsonl", "--out", "out.jsonl"],
+            &["add", "--out", "out.jsonl"],
+            &["add", "--sequence"],
+            &["add", "--record", "--remove"],
             &["remove-inputs", "calc", "--reason", "wrong"],
             &["remove-inputs", "calc", "a"],
         ] {
             assert!(parse(incomplete).is_err(), "{incomplete:?}");
         }
+
+        assert!(matches!(
+            parse(&["add", "--record"]).unwrap(),
+            Command::Add(_)
+        ));
+        let Command::Add(rec) = parse(&[
+            "add",
+            "--record",
+            "--part",
+            "api",
+            "--out",
+            "cap.jsonl",
+            "--sequence",
+            "--upstream",
+            "http://127.0.0.1:3000",
+            "--port",
+            "8080",
+            "--",
+            "pytest",
+            "-q",
+        ])
+        .unwrap() else {
+            panic!("expected add --record");
+        };
+        assert!(rec.record);
+        assert!(rec.sequence);
+        assert_eq!(rec.part.as_deref(), Some("api"));
+        assert_eq!(rec.upstream.as_deref(), Some("http://127.0.0.1:3000"));
+        assert_eq!(rec.port, Some(8080));
+        assert_eq!(rec.command, ["pytest", "-q"]);
     }
 
     #[test]

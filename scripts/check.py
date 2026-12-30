@@ -25,6 +25,7 @@ CORE_FILTERED = [
         ["store::", "prerequisite::", "process::", "folder::", "working_copy::", "multiply::"],
     ),
     ("ata-runtime", ["--lib"], ["diff::", "generator::"]),
+    ("ata-cli", ["--bin", "ata"], ["record::"]),
 ]
 CROSS_TARGETS = [
     "x86_64-pc-windows-msvc",
