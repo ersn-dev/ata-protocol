@@ -158,6 +158,113 @@ impl Handler for Driver {
     }
 }
 
+/// A running HTTP app launched from `http-sequence` slots (for `ata add --record`), stopped on drop.
+pub struct LaunchedApp {
+    app: Option<App>,
+    _directory: Option<RunDirectory>,
+    _copy: Option<RunCopy>,
+    observations: Vec<String>,
+}
+
+impl LaunchedApp {
+    /// Loopback port reported by the app on startup.
+    pub fn port(&self) -> u16 {
+        self.app.as_ref().expect("running app").port
+    }
+
+    /// Observation components declared by this driver configuration.
+    pub fn observations(&self) -> Vec<String> {
+        self.observations.clone()
+    }
+}
+
+impl Drop for LaunchedApp {
+    fn drop(&mut self) {
+        if let Some(mut app) = self.app.take() {
+            app.stop();
+        }
+    }
+}
+
+/// Launch the HTTP app described by `http-sequence` `slots`, `bindings`, and `env` inside `root`
+/// (creating a fresh run directory when `slots.run_files` is set) and wait until it prints its
+/// loopback port line.
+pub fn launch_app(
+    root: &Path,
+    slots: &Json,
+    bindings: &Json,
+    env: &BTreeMap<String, String>,
+) -> Result<LaunchedApp, String> {
+    let slots = slots
+        .as_object()
+        .ok_or_else(|| "slots must be an object".to_owned())?;
+    check_members(slots, &SLOTS, "slot")?;
+    let bindings = Bindings::read(Some(bindings))?;
+    let run_files = match slots.get("run_files") {
+        None => None,
+        Some(run_files) => Some(read_run_files(run_files, &bindings)?),
+    };
+    let output_files = match slots.get("output_files") {
+        None => Vec::new(),
+        Some(_) if run_files.is_none() => {
+            return Err("slot output_files needs the slot run_files".to_owned());
+        }
+        Some(files) => read_output_files(files)?,
+    };
+    let app_path = resolve_app(slots.get("app"), root, &bindings, run_files.as_ref())
+        .map_err(|err| err.message)?;
+    let (mut argv, starts_app) =
+        resolve_launch(slots.get("launch"), &app_path, &bindings).map_err(|err| err.message)?;
+    let headers = read_headers_slot(slots.get("headers"))?;
+    let timeout = read_timeout_slot(slots.get("timeout_seconds"))?;
+    let memory_mb = read_memory_mb_slot(slots.get("memory_mb"))?;
+    read_observations_slot(slots.get("observations"), run_files.is_some())?;
+
+    let config = Config {
+        argv: argv.clone(),
+        starts_app,
+        cwd: app_path.parent().unwrap_or(root).to_path_buf(),
+        run_files,
+        ignored_names: bindings.ignored_names,
+        output_files,
+        headers,
+        timeout,
+        memory_mb,
+    };
+    let observations = config
+        .components()
+        .iter()
+        .map(|&name| name.to_owned())
+        .collect();
+    let mut copy = None;
+    let directory = match &config.run_files {
+        None => None,
+        Some(run_files) => {
+            let dir = RunCopy::next_directory(&mut copy, run_files, &config.ignored_names)
+                .map_err(|err| format!("cannot create a run directory: {err}"))?;
+            Some(dir)
+        }
+    };
+    let cwd = directory.as_ref().map_or(&config.cwd, |dir| &dir.path);
+    if config.starts_app {
+        argv[0] = cwd.join(&argv[0]).into_os_string();
+    }
+    let app = App::start_with_env(&argv, cwd, config.timeout, config.memory_mb, env)
+        .map_err(|err| err.0)?;
+    Ok(LaunchedApp {
+        app: Some(app),
+        _directory: directory,
+        _copy: copy,
+        observations,
+    })
+}
+
+/// Parse a JSON request or response body into its canonical ADR-015 JSON representation (`$map`,
+/// `$float`, `$int`), returning `None` if `text` is not valid JSON.
+pub fn json_body_value(text: &str) -> Option<Json> {
+    parse_body_json(text, MAX_DEPTH.saturating_sub(4), None).ok()
+}
+
 impl Driver {
     fn initialize(&mut self, params: &Map<String, Json>) -> Result<Json, Rpc> {
         if self.config.is_some() {
@@ -1076,9 +1183,20 @@ impl App {
         timeout: Duration,
         memory_mb: u64,
     ) -> Result<Self, ScenarioFailure> {
+        Self::start_with_env(argv, cwd, timeout, memory_mb, &BTreeMap::new())
+    }
+
+    fn start_with_env(
+        argv: &[OsString],
+        cwd: &Path,
+        timeout: Duration,
+        memory_mb: u64,
+        env: &BTreeMap<String, String>,
+    ) -> Result<Self, ScenarioFailure> {
         let mut command = Command::new(&argv[0]);
         command
             .args(&argv[1..])
+            .envs(env)
             .current_dir(cwd)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

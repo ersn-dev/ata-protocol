@@ -118,6 +118,21 @@ pub fn host_identity_digest() -> Result<String, String> {
 /// `own` or `refine` mode; [`operation`] implements the shipped defaults.
 pub struct Tool(Arc<Manifest>);
 
+/// Read-only view of a source's driver configuration for `ata add --record`.
+#[derive(Debug, Clone)]
+pub struct SourceDriverInfo {
+    /// Driver name from the manifest (e.g. `"http-sequence"`, `"command"`).
+    pub name: String,
+    /// Observation components declared in the manifest (`slots.observations`).
+    pub observations: Vec<String>,
+    /// Driver `slots` JSON object.
+    pub slots: Json,
+    /// Resolved driver `initialize` bindings JSON object (with project files resolved in `root`).
+    pub bindings: Json,
+    /// Environment variables declared on the driver.
+    pub env: BTreeMap<String, String>,
+}
+
 /// Session information provided to tool operations.
 #[derive(Clone)]
 pub struct ToolSession {
@@ -250,6 +265,26 @@ impl Tool {
     /// The manifest as it was loaded: what runs is read from this and from nothing else.
     pub fn manifest(&self) -> &Json {
         &self.0.json
+    }
+
+    /// Resolved original-side driver configuration for `source` in `root`, for `ata add --record`.
+    pub fn source_driver_info(
+        &self,
+        source: &str,
+        root: &Path,
+    ) -> Result<SourceDriverInfo, SideError> {
+        let driver = self.0.source_driver(source).map_err(failure)?;
+        let bindings = self
+            .0
+            .driver_bindings(driver, root, None)
+            .map_err(failure)?;
+        Ok(SourceDriverInfo {
+            name: driver.name.clone(),
+            observations: driver.observations.clone(),
+            slots: driver.slots.clone(),
+            bindings,
+            env: driver.env.clone(),
+        })
     }
 
     /// Project-relative paths declared under `original_files` in the manifest.
