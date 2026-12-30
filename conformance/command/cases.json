@@ -53,6 +53,32 @@
       }
     },
     {
+      "name": "input files mapping relative and nested paths to bytes",
+      "valid": true,
+      "body": {
+        "steps": [
+          {
+            "action": "run",
+            "input": {
+              "$map": [
+                ["args", ["input.txt", "nested/data.bin"]],
+                [
+                  "files",
+                  {
+                    "$map": [
+                      ["input.txt", {"$bytes": "aGVsbG8K"}],
+                      ["nested/data.bin", {"$bytes": "AAEC"}]
+                    ]
+                  }
+                ]
+              ]
+            }
+          }
+        ],
+        "points": {"done": {"after_step": 0, "components": ["stdout", "changed_files"]}}
+      }
+    },
+    {
       "name": "step action other than run",
       "valid": false,
       "body": {
@@ -130,6 +156,54 @@
       "body": {
         "steps": [{"action": "run", "input": {"$map": [["args", []]]}}],
         "points": {"done": {"after_step": 0, "components": ["result"]}}
+      }
+    },
+    {
+      "name": "files that is not a map",
+      "valid": false,
+      "body": {
+        "steps": [{"action": "run", "input": {"$map": [["args", []], ["files", ["a.txt"]]]}}],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "files value that is not bytes",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "run", "input": {"$map": [["args", []], ["files", {"$map": [["a.txt", "hello"]]}]]}}
+        ],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "files path with parent traversal",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "run", "input": {"$map": [["args", []], ["files", {"$map": [["../a.txt", {"$bytes": ""}]]}]]}}
+        ],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "files path inside .git",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "run", "input": {"$map": [["args", []], ["files", {"$map": [[".git/config", {"$bytes": ""}]]}]]}}
+        ],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
+      }
+    },
+    {
+      "name": "files with an empty path",
+      "valid": false,
+      "body": {
+        "steps": [
+          {"action": "run", "input": {"$map": [["args", []], ["files", {"$map": [["", {"$bytes": ""}]]}]]}}
+        ],
+        "points": {"done": {"after_step": 0, "components": ["stdout"]}}
       }
     }
   ],

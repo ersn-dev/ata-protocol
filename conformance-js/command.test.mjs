@@ -18,6 +18,16 @@ function isChange(value) {
   return kind === 'link' ? isString(detail) : kind === 'folder' && detail === true;
 }
 
+function isPortableInputPath(path) {
+  if (!isString(path) || path === '' || /[\\:\0]/u.test(path)) return false;
+  const segments = path.split('/');
+  return segments.every((segment) => !['', '.', '..', '.git', '.ata'].includes(segment));
+}
+
+function pathsOverlap(one, other) {
+  return one === other || one.startsWith(`${other}/`) || other.startsWith(`${one}/`);
+}
+
 function validateRunBody(rawBody) {
   const body = readDigestDocument('body', JSON.stringify(rawBody));
   for (const step of body.steps) {
@@ -35,6 +45,15 @@ function validateRunBody(rawBody) {
         for (const [name, setting] of value.$map) {
           requireThat(isString(name) && name !== '' && !/[=\0]/u.test(name), 'invalid env name');
           requireThat(isString(setting) && !setting.includes('\0'), 'env values must be strings');
+        }
+      } else if (key === 'files') {
+        requireThat(isMap(value), 'files must be a $map');
+        const seen = [];
+        for (const [path, content] of value.$map) {
+          requireThat(isPortableInputPath(path), 'invalid input file path');
+          requireThat(isBytes(content), 'files values must be bytes');
+          requireThat(!seen.some((existing) => pathsOverlap(existing, path)), 'overlapping input file paths');
+          seen.push(path);
         }
       } else {
         throw new TypeError(`unexpected run input key ${String(key)}`);
