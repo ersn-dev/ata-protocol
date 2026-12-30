@@ -135,9 +135,20 @@ ata add bodies.jsonl [--part <UNIT>]    # or `-` for stdin
 ```
 
 For a migration set up with `--old` and `--new`, `ata add` also takes input lines
-(`{"args": [...], "stdin": "...", "env": {...}}`) and `ata add CMD --as generator [--part <UNIT>]`
-saves a generator for `ata diff`; add `--remove` to remove one. The final check does not run
-generators.
+(`{"args": [...], "stdin": "...", "env": {...}, "files": {...}}`) and
+`ata add CMD --as generator [--part <UNIT>]` saves a generator for `ata diff`; add `--remove` to
+remove one. The final check does not run generators.
+
+- Optional per-input `"files"` maps each portable relative path to a string or `$bytes` in CLI
+  input lines (and to `$bytes` in `action: "run"` steps). The driver stages them before each step,
+  keeps them out of `changed_files` unless the program alters or deletes them, and cleans them up
+  between scenarios.
+- `ata diff` (fixed seed) and `ata --final` (secret OS CSPRNG seed) share the unified `multiply`
+  input maker (`ata_host::multiply`). For CLI inputs it auto-varies data values by default while
+  preserving flags, likely subcommands, and `files` path arguments; wrap any `args` element,
+  `stdin`, `files` entry, or `env` value in `{"fixed": ...}` or `{"vary": ...}` to override. For
+  HTTP sequences it preserves `method`, `bind`, `{placeholder}` links, static route segments, and
+  structural headers while varying query values, numeric/ID path segments, and JSON body values.
 
 `ata add` needs no approval and runs only the new inputs on the original, twice each. A unit whose
 pool is empty starts this way too. Deleting a recorded input from a pool has no effect.
@@ -176,8 +187,10 @@ log has no protection. It is a working record, not evidence.
   `ata --show-hidden [UNIT]` need an interactive terminal; you can only propose. A shell of the
   same user can imitate the person, and ATA cannot prevent that.
 
-Sealed inputs need no preparation: the final check makes them once the visible inputs pass, at
-least 30 for each unit, and another batch from inputs added later.
+Sealed inputs need no preparation: the final check makes them once the visible inputs pass with the
+unified `multiply` input maker and a secret OS CSPRNG seed, at least 30 for each unit, and another
+batch from inputs added later. Explicitly `fixed` positions are listed honestly in the `ata --final`
+report as the caller's choice.
 
 ### The final check and what it binds
 
