@@ -1,131 +1,30 @@
 # AGENTS.md
 
-ATA (Anything To Anything) aims to be a comprehensive, ready-to-use migration product built
-on an independent open standard ([`docs/spec/architecture.md`](docs/spec/architecture.md)). The Rust
-runtime is replaceable; its implementation choices must not leak into schemas, fixtures or wire
-formats.
+ATA (Anything To Anything) is a migration toolbox and independent behavior-verification judge for coding agents, built on an open, language-neutral standard ([`docs/spec/`](docs/spec/)). Users and agents use it out of the box, or extend it with custom manifests, drivers, checkers, and generators in any language with no SDK.
 
-The current direction is #158 and ADR-032. Where an older ADR conflicts with it, follow ADR-032
-and the issue you are working on.
+Where an older ADR conflicts with the current direction, follow [ADR-032](docs/decisions.md#adr-032). Keep language-, technology-, and migration-specific logic in manifests, data, scripts, and drivers—never in the kernel.
 
-Decide on the merits of a universal standard. `rust-anything`, where the idea came from, is a
-reference to compare with, not a model for this project's design.
-
-Architecture ([`docs/spec/architecture.md`](docs/spec/architecture.md)): agents and harnesses
-connect to ATA through the open standard. ATA combines shared migration infrastructure and a
-minimal, closed verification kernel. Prefer shipped capabilities and configuration; allow
-independent use in other workflows through language-neutral interfaces, without an SDK. Keep
-language-, technology- and migration-specific logic in a migration's manifest, data, scripts and
-drivers, never in the kernel. Measure success by the work ATA handles out of the box and how little
-code, configuration and new vocabulary users need.
-
-Reuse existing code and contracts. Keep local changes local; add a crate, abstraction or public
-contract only when a concrete use requires it.
-
-## Read first
-
-Every session: this file, [`CONTRIBUTING.md`](CONTRIBUTING.md) (workflow, commit rules and
-trailers; `scripts/check-commits.sh` enforces the mechanical ones), [`docs/pitfalls.md`](docs/pitfalls.md)
-(mistakes already made here, each with its rule), and the radar below.
-
-On demand, only what the task touches:
+## Read on demand
 
 | Working on | Read |
 | --- | --- |
-| Product scope, kernel boundary, crate roles | [`docs/spec/architecture.md`](docs/spec/architecture.md) |
-| Values, scenarios, observations, migration contracts | [`docs/spec/data-model.md`](docs/spec/data-model.md) |
-| Manifests, operations, drivers, the runner, checkers, MCP tools | [`docs/spec/tool-protocol.md`](docs/spec/tool-protocol.md) |
-| Store, sessions, approvals, recovery, trust | [`docs/spec/state-and-trust.md`](docs/spec/state-and-trust.md) |
-| Comparison, gate, gate policy, hidden, kernel API | [`docs/spec/verification.md`](docs/spec/verification.md) |
-| Why a rule exists, or changing one | [`docs/decisions.md`](docs/decisions.md) (`ADR-001`..`ADR-035`): do not contradict an accepted decision; propose a revision via a `type:arch` issue |
+| Workflow, commits, Rust module & test layout | [`CONTRIBUTING.md`](CONTRIBUTING.md) |
+| Mistakes already made here | [`docs/pitfalls.md`](docs/pitfalls.md) |
 | What works and how it was checked | [`docs/STATUS.md`](docs/STATUS.md) |
+| Accepted decisions (`ADR-001`..`ADR-035`) | [`docs/decisions.md`](docs/decisions.md) |
+| Normative standard (architecture, data model, tool protocol, state/trust, verification) | [`docs/spec/`](docs/spec/README.md) |
 
-## Project Radar (GitHub Issues)
+## Checks and code rules
 
-Run these queries on cold start to see active work and what comes next:
+Run `python3 scripts/check.py` (`core` for platform-independent crates + JS conformance; `cross` for cross-target clippy) before committing. CI also runs `scripts/check-commits.sh`.
 
-```text
-gh issue list --state open --label status:active
-gh issue list --state open --label priority:urgent
-gh issue list --state open --label priority:current
-```
-
-Canonical labels: type (`type:impl`, `type:arch`, `type:research`, `type:audit`, `type:probe`),
-priority, `status:active`, and PR-only `trivial`. Issue templates under `.github/ISSUE_TEMPLATE/`
-apply the matching `type:*` label automatically.
-
-Each open issue carries at most one priority label, named for when it is done:
-
-| Label | Meaning |
-| --- | --- |
-| `priority:urgent` | Before anything else: a correctness or trust-boundary bug, or the blocker of current work. At most 3, never blocked. |
-| `priority:current` | Part of the current goal. |
-| `priority:planned` | Queued for the next goal. |
-| `priority:someday` | An idea that is not actively planned. |
-| (none) | Not triaged yet. |
-
-Record "X waits for Y" as a native GitHub issue dependency (*blocked by*), not as a label; it
-shows on both issues. When urgent work is blocked, raise the blocker to `priority:urgent`.
-
-`status:active` means an open pull request (draft included) closes or references the issue
-(`Closes #N` / `Refs #N` in its body). Open a draft pull request when work starts. The `radar`
-workflow derives `status:active` from open pull requests, removes radar labels from closed
-issues, keeps one priority label per issue, and fails its weekly run on rule violations. Run
-`python3 scripts/radar.py audit` locally to check the same rules.
-
-Issue bodies hold living context (current state, scope, open questions). Use comments only for
-decisions, milestones, and review summaries—never as session diaries. Read an issue with
-`gh issue view <N> --comments` before starting work so decisions and review summaries in comments
-are not missed. When an issue needs a
-choice from the maintainer before or during the work, open its body with a **Decision needed**
-section listing the options and which of them change the spec; the work waits for the answer.
-Refer to code by symbol (`Tool::original`, `wire::terminate`), not by line number, which drifts.
-
-`scripts/fetch-reference.sh` checks out `rust-anything`, the reference, into
-`.reference/rust-anything`.
-
-Built-in, language-neutral drivers live in the `ata-drivers` crate (`crates/drivers/`) and run as
-host subcommands (`ata driver command`, `ata driver http-sequence`). `examples/` holds working
-examples (`cli-quickstart`, `manifest-checker`, `http-service`). The runtime accesses manifests
-through configuration and protocols, not as Cargo crates. This directory is not an architectural
-layer.
-
-## Checks (all green before any commit)
-
-Use the pinned Rust toolchain, Python 3.11 or newer, Go 1.22 or newer, and a maintained Node.js
-release.
-Run from the checkout:
-
-```text
-python scripts/check.py
-```
-
-Use `python3` or `py -3` where that is how Python is installed. On a platform not yet validated
-with the full checks, run `python scripts/check.py core` for native core and store tests plus the
-independent conformance check. No Bash is required. CI also runs `python scripts/check.py cross`
-with the targets listed in the script installed.
-
-Update `docs/STATUS.md` when what works changes, and `docs/pitfalls.md` when you fix a mistake
-worth not repeating. Commit each self-contained logical slice as soon as it passes the checks
-instead of bundling a multi-layer feature into one commit at the end (see [`CONTRIBUTING.md`](CONTRIBUTING.md)).
-
-## Code rules
-
-- `clippy -D warnings` clean. `unsafe` is forbidden (workspace lints).
+- `clippy -D warnings` clean; `unsafe` is forbidden (workspace lints).
 - No lifetimes in public APIs; public signatures take and return owned data.
-- No async without an accepted architecture decision ([`docs/decisions.md`](docs/decisions.md)).
-- Test behavior through existing interfaces. Run the same implementation-independent contract
-  tests against interchangeable implementations; do not add an interface for testing.
-- Module and test layout follows the [ATA Rust Module & Test Standard](CONTRIBUTING.md#ata-rust-module--test-standard):
-  no `mod.rs` (`gate.rs` + `gate/`); no single-file `src/` folders; at most one folder level
-  below `src/`; `//!` crate map in every `lib.rs`/`main.rs` and a one-sentence `//!`
-  responsibility in every module; sizes are soft guidance; small private unit tests stay inline
-  as `#[cfg(test)] mod tests`, never `src/**/tests.rs`; integration tests live in
-  `tests/conformance/`, `tests/contract/` or `e2e` (one file per e2e target; a folder only for
-  many scenario files, as `tests/cli/`).
-- `cli` and `mcp` never copy business logic; they wrap `Runtime` methods.
+- No async without an accepted decision in [`docs/decisions.md`](docs/decisions.md).
+- Test behavior through existing interfaces; follow [`CONTRIBUTING.md`](CONTRIBUTING.md#ata-rust-module--test-standard) for module and test layout.
+- `cli` and `mcp` never copy business logic; they wrap `ata_runtime::Runtime` methods.
 
-## Existing workspace dependencies
+## Workspace dependencies
 
 | Crate | May depend on |
 | --- | --- |
@@ -135,36 +34,25 @@ instead of bundling a multi-layer feature into one commit at the end (see [`CONT
 | `runtime` | `types`, `kernel`, `host` |
 | `cli` | `types`, `host`, `drivers`, `runtime` |
 | `mcp` | `types`, `runtime` |
-| `e2e` | nothing; its tests use any crate as dev-dependencies |
-| `testkit` (dev-only) | `types` only; installs the draft-tool fixture and builds the workspace binaries for end-to-end tests |
+| `e2e` | nothing; tests use any crate as dev-dependencies |
+| `testkit` (dev-only) | `types` only; test fixtures and workspace binaries for e2e tests |
 
-`scripts/check.py` enforces this table. Add a dependency when code first uses it (Cargo warns on
-unused ones), and only along this table. Dev-dependencies may also use `testkit` and the crate a
-test exercises.
+`scripts/check.py` enforces this table. Rules at block boundaries:
 
-Rules at existing block boundaries:
-
-1. Only serializable, owned data crosses an interface: no references, closures or kernel internals.
-2. Calls are coarse-grained: a whole case list, not a single value.
+1. Only serializable, owned data crosses an interface (no references, closures, or kernel internals).
+2. Calls are coarse-grained (a whole case list, not a single value).
 3. Blocks share no state; the kernel is the sole owner of state.
 
-## Invariants (never bypass, in any mode or block)
+## Invariants (never bypass)
 
 - Only the kernel writes migration state.
 - A unit becomes `verified` only through the gate event.
-- Agents and manifests' commands may propose decisions and migration contract changes; only the
-  user approves them, one by one or in advance by a decision mode that only the user can set
-  (ADR-034). Every report says what was accepted without the user.
-- The kernel knows no language, domain or execution shape; that knowledge lives in a migration's
-  manifest and its components.
-- Only the kernel partitions scenarios into visible and hidden; external checkers add
-  evidence but never clear a mismatch the kernel found.
+- Agents and manifest commands may propose decisions and contract changes; only the user approves them (or a decision mode only the user can set, [ADR-034](docs/decisions.md#adr-034)). Every report says what was accepted without the user.
+- The kernel knows no language, domain, or execution shape; that lives in a migration's manifest and components.
+- Only the kernel partitions scenarios into visible and hidden; external checkers add evidence but never clear a mismatch the kernel found.
 
-## Spec work
+## Spec and schema rules
 
-- Schemas are hand-written JSON Schema; Rust types follow them, never the reverse.
-- Conformance tests are language-independent JSON fixtures.
-- The founding draft is input, not the spec; the spec changes only through accepted architecture decisions (`type:arch` issue, recorded in [`docs/decisions.md`](docs/decisions.md)).
-- Use `x-` for experimental extensions to an existing format. A key the kernel or the shipped
-  workflow depends on cannot stay `x-`: promote it to a first-class name or remove it.
-  Tool-specific additions use the tool's own namespaces (driver `slots`, checker names), not `x-`.
+- Hand-written JSON Schema comes first; Rust types follow schemas, never the reverse.
+- Conformance tests are language-independent JSON fixtures under `conformance/`.
+- Use `x-` only for experimental extensions (never for keys the kernel or shipped workflow depends on; manifest-specific names belong in driver `slots` or checker names). Spec changes go through an accepted `type:arch` issue recorded in [`docs/decisions.md`](docs/decisions.md).

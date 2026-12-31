@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the GitHub Issues radar consistent with the rules in AGENTS.md ("Project Radar").
+"""Keep the GitHub Issues radar consistent with the repository's issue label and radar rules.
 
 Usage:
   radar.py sync [--dry-run]        derive status:active from open PRs; strip radar labels from closed issues

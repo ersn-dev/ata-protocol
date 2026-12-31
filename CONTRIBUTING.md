@@ -11,9 +11,9 @@ counts as much as work inside it.
 
 | You want to… | Where it lives | Start with |
 | --- | --- | --- |
-| Migrate a project and report what was missing | Your project, with your agent client | [A first example](README.md#a-first-example); open an issue for each friction point |
+| Migrate a project and report what was missing | Your project, with your agent client | [Walkthrough: Python to Rust](README.md#walkthrough-python-to-rust); open an issue for each friction point |
 | Support a language or runtime | A driver next to your project's manifest | The [driver protocol](docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) |
-| Add a check such as a type checker or linter | A checker in your project's manifest | [Checkers](examples/README.md#checkers) and [`manifest-checker/`](examples/manifest-checker/) |
+| Add a check such as a type checker or linter | A checker in your project's manifest | [Checkers](docs/manifests.md#checkers) and [`manifest-checker/`](examples/manifest-checker/) |
 | Improve the runtime, kernel, or standard | This repository | Issues labeled `priority:current` or `priority:planned`, then the workflow below |
 
 A driver or checker proposed for this repository should be reusable beyond one migration and
@@ -61,6 +61,7 @@ updates (`docs/spec/`, `docs/decisions.md`), atomic schema/type/conformance chan
 the callers needed to compile), independent crate or runtime layers, CLI/MCP surfaces, and
 end-to-end tests or `docs/STATUS.md` in separate commits whenever each can stand green on
 its own. Split work across multiple pull requests when it spans independent subsystems.
+`scripts/check-commits.sh` mechanically rejects any commit mixing `docs/spec/` or `docs/decisions.md` with 3 or more crates under `crates/`.
 Fold fix-ups into the commit they fix before review ends.
 
 ### Message
@@ -79,9 +80,9 @@ Signed-off-by: Full Name <email>
   72 characters, imperative mood, no trailing period. `!` after the scope marks a breaking change
   to a schema, wire format or public API, explained in the body.
 - **Types:** `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
-- **Scopes:** a crate's directory name under `crates/` (`kernel`, `host`, …), a component
-  outside the workspace (`python-driver`, a tool's directory name) or an area (`spec`, `schema`,
-  `conformance`, `deps`). Omit the scope only when a change has none of these.
+- **Scopes:** a crate's directory name under `crates/` (`kernel`, `host`, …) or an area
+  (`examples`, `docs`, `spec`, `schema`, `conformance`, `deps`). Omit the scope only when a change
+  has none of these.
 - **Body:** why the change is needed and what it trades off. Wrap at 72 characters.
 
 ### Trailers

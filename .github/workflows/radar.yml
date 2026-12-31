@@ -1,6 +1,6 @@
 name: radar
 
-# Keeps the issue radar consistent with AGENTS.md ("Project Radar"). Runs only the
+# Keeps the GitHub Issues radar consistent with the repository's issue label and radar rules. Runs only the
 # default-branch copy of scripts/radar.py; pull request code is never checked out.
 on:
   issues:

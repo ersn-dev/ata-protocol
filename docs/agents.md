@@ -32,30 +32,37 @@ list.
 
 With a shell, the same steps are `ata`, `ata start`, `ata diff`, `ata add`, `ata --final`,
 `ata inputs`, `ata propose` and `ata remove-inputs`. Run `ata` first in a new session.
+`ata propose <UNIT> --ignore-stderr --reason <TEXT>` works on both generated and hand-written
+manifests.
 
 `ata-mcp` has seven tools. `ata_status`, `ata_start`, `ata_diff`, `ata_add`, `ata_final` and
 `ata_inputs` do what `ata`, `ata start`, `ata diff`, `ata add`, `ata --final` and `ata inputs` do,
 and answer with the same object as their `--json`. `ata_propose` takes a `unit`, a `reason` and
 either a `contract` (the document as JSON text) or `remove` (ids of recorded inputs); it answers
-like `ata propose` and `ata remove-inputs`. All of them leave out hidden inputs.
+like `ata propose` and `ata remove-inputs`. All of them leave out hidden inputs. When `ata-mcp` runs
+without `--project <path>` (dynamic multi-project mode), every MCP tool also accepts an optional
+`project` path parameter, defaulting to the server's working directory.
 
 - `ata_start` and `ata_add` take `inputs` as an array of objects, one per input, where the command
   takes a file. `ata_start` also takes `memory_mb` (`0` turns the resident memory limit off, or
-  any JSON safe integer up to `2^53 - 1`; default `1024`).
+  any JSON safe integer up to `2^53 - 1`; default `1024`). `ata_add` also takes `generator`,
+  `remove` (with `generator`, to stop running it), and `part`. (`ata add --record` is CLI-only.)
 - `ata_diff` takes `part`, `extra`, `timeout_seconds` and `memory_mb` (resident memory limit in
-  MiB; default `1024`, `0` turns it off, up to `2^53 - 1`). It compares only the two programs of
-  the migration.
-- `ata_final` runs on this machine. Its `again` forces a new run only under the decision mode
-  `auto` or `skip`; under `ask` you get the last answer and the report lists the request.
+  MiB; default `1024`, `0` turns it off, up to `2^53 - 1`). On a hand-written manifest, `ata_diff`
+  compares the target against the recorded baseline and refuses the two-command options `extra`,
+  `timeout_seconds` and `memory_mb`.
+- `ata_final` runs on this machine and accepts optional `units` (parts to check; all if omitted).
+  Its `again` forces a new run only under the decision mode `auto` or `skip`; under `ask` you get
+  the last answer and the report lists the request. `--strict` and `--env separate` are CLI-only.
 
-No tool approves or rejects a proposal, sets the decision mode, recovers a history, proposes a
-check policy, replaces the pinned copy of the manifest or shows hidden inputs.
+No MCP tool approves or rejects a proposal, sets the decision mode, recovers a history, proposes a
+gate policy, replaces the pinned copy of the manifest or shows hidden inputs.
 
 ## When the migration needs a manifest
 
 `ata start --old CMD --new CMD --inputs FILE` covers command-line programs and writes the manifest
 itself. Python functions, HTTP services, several units or your own checks need a manifest
-(`ata-tool.json`) written by hand. [`examples/README.md`](../examples/README.md) is the full guide; this
+(`ata-tool.json`) written by hand. [`docs/manifests.md`](manifests.md) is the full guide; this
 section is the order of work and the traps.
 
 ### Order of work
@@ -88,15 +95,15 @@ Pick the shipped driver whose observations cover the behavior that must stay the
 | `["ata", "driver", "command"]` | A program per step, any language, no shell, cleared environment | `stdout`, `stderr`, `exit_code`, `files`, `changed_files` | `batch` or `sequence` |
 | `["ata", "driver", "http-sequence"]` | Stateful HTTP services | `result` (status, headers, body); with `run_files` also `files`, `changed_files` | `sequence` |
 
-Both are part of `ata` ([examples/README](../examples/README.md#drivers)). If none fits, write a
+Both are part of `ata` ([manifests.md](manifests.md#drivers)). If none fits, write a
 custom JSON-RPC driver for that runtime per the
 [driver protocol](spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
 
 For programs that read project files or need environment variables, the `command` driver takes
-`run_files` and `pass_env` ([examples/README](../examples/README.md#the-command-driver)). Only the names
+`run_files` and `pass_env` ([manifests.md](manifests.md#the-command-driver)). Only the names
 of `pass_env` variables are bound, not their values ([ADR-033](decisions.md#adr-033)). For a service
 that reads or writes files, the `http-sequence` driver takes `run_files` too
-([examples/README](../examples/README.md#the-http-sequence-driver)). Both drivers accept
+([manifests.md](manifests.md#the-http-sequence-driver)). Both drivers accept
 `memory_mb` to bound the resident memory (working set, not virtual address space) of each
 process tree in MiB; omitting it defaults to `1024`, `0` turns the limit off, and non-zero values
 accept any JSON safe integer up to `2^53 - 1`.
@@ -107,7 +114,7 @@ Comparison is exact by default (`key_order`, `messages`, `error_native` all `tru
 messages or exception names differ between languages, set `targets.<R>.sources.<S>.compare` (for
 example `messages: false` and `error_native: false`) and map runtime errors to shared `x-` error
 kinds on both sides, so that a wrong error category still fails
-([examples/README](../examples/README.md#the-manifest)). `ata start` prints the comparison in force. A
+([manifests.md](manifests.md#the-manifest)). `ata start` prints the comparison in force. A
 looser rule for one unit goes through `ata_propose` or `ata propose`.
 
 ### Values that change on every run
@@ -128,7 +135,7 @@ runs, `may-differ` does not. A rule names one path, without wildcards.
 ### Inputs
 
 Give scenario bodies, one JSON object per line; ATA computes the ids. `ata add --help` shows bodies
-for the shipped drivers ([examples/README](../examples/README.md#inputs)).
+for the shipped drivers ([manifests.md](manifests.md#inputs)).
 
 ```sh
 ata add bodies.jsonl [--part <UNIT>]    # or `-` for stdin
@@ -139,9 +146,11 @@ For a migration set up with `--old` and `--new`, `ata add` also takes input line
 (`{"args": [...], "stdin": "...", "env": {...}, "files": {...}}`). For any migration (generated or
 hand-written manifest), `ata add CMD --as generator [--part <UNIT>]` saves a plain generator
 command (`--remove` removes it): ATA passes the requested count as the last argument and in
-`ATA_COUNT`, plus `ATA_SEED` (`0` in `ata diff`; a secret OS CSPRNG seed in `ata --final`). In
-`ata --final`, saved generators run in their own `generator` sealed batch alongside `multiply`,
-keeping inputs whose two original runs agree and binding the generator's content digest in evidence.
+`ATA_COUNT`, plus `ATA_SEED` (`0` in `ata diff`; a secret OS CSPRNG seed in `ata --final`). On a
+hand-written manifest, `ata diff` does not run saved generators (only `ata --final` does), and
+generators must print `scenario:0` bodies rather than plain CLI `args` lines. In `ata --final`,
+saved generators run in their own `generator` sealed batch alongside `multiply`, keeping inputs
+whose two original runs agree and binding the generator's content digest in evidence.
 
 `ata add --record` (CLI only; not exposed in `ata-mcp`) captures re-executable inputs from live
 traffic or external/spawned test runs, deduplicating by canonical `scenario_id` in first-seen order:
@@ -151,7 +160,8 @@ traffic or external/spawned test runs, deduplicating by canonical `scenario_id` 
   a single executable not colliding with `<cmd>`).
 - **Live (no `-- <cmd...>`):** runs until Enter or stdin EOF (flushing incrementally when
   `--out <FILE>` is a file path), for manual `curl`/browser or interactive CLI usage.
-- **HTTP mode** (`http-sequence` migration or `--upstream <URL>`): runs a loopback HTTP/1.1 reverse
+- **HTTP mode** (`http-sequence` migration or `--upstream <URL>`; `--upstream` is rejected on
+  generated `--old`/`--new` CLI migrations): runs a loopback HTTP/1.1 reverse
   proxy (starting the original app from manifest slots if `--upstream` is omitted), strips
   transport/noise headers (`host`, `content-length`, `connection`, `transfer-encoding`, `keep-alive`,
   `accept-encoding`, `user-agent`, etc.), encodes JSON bodies as canonical ADR-015 values and
@@ -174,9 +184,11 @@ traffic or external/spawned test runs, deduplicating by canonical `scenario_id` 
 - `ata diff` (fixed seed) and `ata --final` (secret OS CSPRNG seed) share the unified `multiply`
   input maker (`ata_host::multiply`). For CLI inputs it auto-varies data values by default while
   preserving flags, likely subcommands, and `files` path arguments; wrap any `args` element,
-  `stdin`, `files` entry, or `env` value in `{"fixed": ...}` or `{"vary": ...}` to override. For
-  HTTP sequences it preserves `method`, `bind`, `{placeholder}` links, static route segments, and
-  structural headers while varying query values, numeric/ID path segments, and JSON body values.
+  `stdin`, `files` entry, or `env` value in `{"fixed": ...}` or `{"vary": ...}` to override. Bare
+  flags without `=value` (e.g. `-v`, `--sum`) cannot be marked `vary` (only values, including
+  `--opt=val`), and empty `stdin` is not auto-varied unless marked `vary`. For HTTP sequences it
+  preserves `method`, `bind`, `{placeholder}` links, static route segments, and structural headers
+  while varying query values, numeric/ID path segments, JSON body values, and custom headers.
 
 `ata add` needs no approval and runs only the new inputs on the original, twice each. A unit whose
 pool is empty starts this way too. Deleting a recorded input from a pool has no effect.
@@ -217,13 +229,16 @@ log has no protection. It is a working record, not evidence.
 
 Sealed inputs need no preparation: the final check makes them once the visible inputs pass with the
 unified `multiply` input maker and a secret OS CSPRNG seed, at least 30 for each unit, and another
-batch from inputs added later. Explicitly `fixed` positions are listed honestly in the `ata --final`
-report as the caller's choice.
+batch from inputs added later. When saved generators exist, `ata --final` also runs them in an
+independent `generator` sealed batch (`made_from: "generator"`). Explicitly `fixed` positions are
+listed honestly in the `ata --final` report as the caller's choice.
 
 ### The final check and what it binds
 
 `ata --final [units...] [--again] [--strict] [--verbose] [--env local|separate] [--json]` runs the
-final check on all supported units by default. `--strict` also runs checkers with `optional: true`.
+final check on all supported units by default. `--strict` also runs checkers with `optional: true`,
+raises the sealed minimum (`max(2 * effective_batch_size, strict_batch_size)`, 60 by default), and
+enables `--verbose` output.
 `--again` forces a new run when nothing bound changed. The report ends in one of three states:
 `done`, `fix` or `waiting-for-decision`.
 

@@ -351,10 +351,14 @@ Revised 2026-12-27 ([#127](https://github.com/ersn-dev/ata-protocol/issues/127),
 Revised 2026-12-27 ([#177](https://github.com/ersn-dev/ata-protocol/issues/177)): `observed` baselines are reserved. ATA reads the kind and produces none yet.
 
 ### <a id="adr-027"></a>ADR-027: Migration contract
-- **Status:** Accepted
+- **Status:** Accepted (revised 2026-12-13, 2026-12-29)
 - **Spec:** [data-model.md](spec/data-model.md)
 
 Defines a signed, versioned per-unit contract with five distinct categories (`preserve`, `may-differ`, `out-of-scope`, `must-change`, `new-requirement`) that keep original baselines, user expectations, and port observations separate. Rejects ad-hoc case-by-case waivers and a general contract DSL so intentional changes scale without inflating verified preservation claims.
+
+Revised 2026-12-13 ([#89](https://github.com/ersn-dev/ata-protocol/issues/89)): renames `out-of-scope` to `excluded`.
+
+Revised 2026-12-29 ([#161](https://github.com/ersn-dev/ata-protocol/issues/161)): adds the sixth category `match-type`, comparing only the type of a value that changes on every run (in target comparison, baseline reproduction, and the double run of sealed inputs).
 
 ### <a id="adr-028"></a>ADR-028: Agent context envelope
 - **Status:** Withdrawn (2026-12-27; revised 2026-12-15, 2026-12-23, 2026-12-26)
@@ -402,7 +406,7 @@ Introduces sealed fuzzed scenarios, made in the final check and revealed on use,
 
 - **Made in the final check:** when Phase 1 passes, `ata fuzzer default` (a host command, [ADR-025](#adr-025)) varies the ADR-015 inputs of the unit. Each new input runs twice on the original: only those with two complete and equal results are kept, while valid `result.error` kinds are preserved as legitimate behavior. `reproduce` makes them beforehand for a gate without the original.
 - **Kernel-private storage:** Sealed scenarios and their original observations are stored before the target runs them, in plain kernel-private storage outside `.ata/` in the local authority directory, keyed by `(enrollment, unit, root)` and portable via `--authority` / `ATA_AUTHORITY_DIR`.
-- **Two-phase gate & reveal-on-use:** Phase 1 evaluates the effective visible baseline (`B0 ∪ trusted revealed batches`), any static `hidden_count` partition drawn strictly over `B0`, and configured checkers. Phase 1 failure short-circuits Phase 2 (`sealed.status: "not-run"`). On Phase 1 pass, Phase 2 runs every stored batch completely on the target, evaluates them, and publishes an immutable `urn:ata-protocol:schema:revealed-batch:0` object referenced by `revealed_digest` on the `gate` log event and `independence.sealed`. Revealed batches permanently join the effective visible baseline (`B0 ∪ trusted revealed batches`) for future gates and `ata_context`; after `recover`, only batches referenced in the trusted suffix apply.
+- **Two-phase gate & reveal-on-use:** Phase 1 evaluates the effective visible baseline (`B0 ∪ trusted revealed batches`), any static `hidden_count` partition drawn strictly over `B0`, and configured checkers. Phase 1 failure short-circuits Phase 2 (`sealed.status: "not-run"`). On Phase 1 pass, Phase 2 runs every stored batch completely on the target, evaluates them, and publishes an immutable `urn:ata-protocol:schema:revealed-batch:0` object referenced by `revealed_digest` on the `gate` log event and `independence.sealed`. Revealed batches permanently join the effective visible baseline (`B0 ∪ trusted revealed batches`) for future gates and `ata inputs`; after `recover`, only batches referenced in the trusted suffix apply.
 - **Freshness & wire contracts:** A passing gate's own `revealed_digest` does not stale that gate's `inputs_digest`. `policy:1` adds optional `sealed: {batch_size}` (`0` disables Phase 2; `>= 1` is the minimum per batch; omitted or no active policy means a minimum of 30). `evidence:1` replaces `independence.fresh` and `independence.independent_generators` with `independence.sealed` (`status`, `batch_size`, optional `batches`, `reason` and `revealed_digest`) and adds arm kind `"sealed"`. `log:0` adds optional `revealed_digest` on `gate`, and `scenario:0` allows optional `provenance` on `embeddedScenario`.
 - **Threat-model scope:** Consistent with [ADR-019](#adr-019), sealed storage protects against agent overfitting and honest mistakes through agent-facing surfaces, not against a hostile same-user OS process; accordingly, ATA intentionally omits HKDF/AES-GCM encryption at rest, salted leaf commitments, `Event::Seal` log chains, and SIGKILL locks.
 
@@ -463,7 +467,7 @@ Per #180 (Decided 9), the independence verdict `yes`/`no`/`unknown` is removed t
 
 ATA is the agent's toolbox and an independent judge. ATA does the work every agent would otherwise do itself in a migration: collect inputs, make more of them, compare, group the differences and shrink them. What it finds is evidence the person can trust. The agent runs the loop: it writes the code and decides how to work. ATA runs both programs itself, so the evidence never depends on what an agent says. Rejects an ATA-owned loop that launches the agent.
 
-The old commands are replaced step by step, as planned in #158. An old command is removed when its replacement works and its tests pass. `ata migrate` and the launcher protocol went first (#159) and get no replacement, because the agent runs the loop. The daily commands are now `ata`, `ata start`, `ata diff`, `ata add`, `ata --final` and `ata inputs`, and the other old commands of the workflow are removed (#180). `ata diff` compares the two programs and groups the differences; when asked, it also makes inputs from the given ones and shrinks what shows a difference (#160). Collecting inputs from a project's own tests is still to be built. [STATUS.md](STATUS.md) lists what works today.
+The old commands are replaced step by step, as planned in #158. An old command is removed when its replacement works and its tests pass. `ata migrate` and the launcher protocol went first (#159) and get no replacement, because the agent runs the loop. The daily commands are now `ata`, `ata start`, `ata diff`, `ata add`, `ata --final` and `ata inputs`, and the other old commands of the workflow are removed (#180). `ata diff` compares the two programs and groups the differences; when asked, it also makes inputs from the given ones and shrinks what shows a difference (#160). Capturing inputs from live traffic and external test runs is shipped via `ata add --record` (#127); in-process test suites are read and passed with `ata add`. [STATUS.md](STATUS.md) lists what works today.
 
 The verification rules do not change: only the kernel writes state, only the gate verifies, and only the user approves looser rules, since [ADR-034](#adr-034) also in advance.
 
@@ -484,7 +488,7 @@ Older decisions checked against this direction. Each one keeps its text until th
 | [ADR-025](#adr-025) | Resolved in #180: `ata --final` replaces `ata gate`, and `context` is removed. `ata init` was replaced by `ata start` in [ADR-035](#adr-035). `ata migrate` and its launcher were resolved in #159 | The manifest, tool, driver and session rules, until a step changes them |
 | [ADR-026](#adr-026) | Resolved in #180: sealed inputs are made in the final check, not while recording (#127) | Inputs can come from any producer; ATA decides which count |
 | [ADR-028](#adr-028) | Resolved in #180: withdrawn; `ata`, `ata diff` and `ata inputs` take its place | Hidden and unused sealed inputs are never shown to the agent |
-| [ADR-029](#adr-029) | Partly, decided: `ata --final` has no option for the number of inputs (#127). `--seal-count` and `--no-seal` were removed in #180; `ata --final --strict` still raises the minimum. Policy proposals accepted in advance: resolved in #182 ([ADR-034](#adr-034)) | The gate policy, evidence items and the hidden partition |
+| [ADR-029](#adr-029) | Resolved in #180 and #127: `ata --final` has no option for the number of inputs (#127). `--seal-count` and `--no-seal` were removed in #180; `ata --final --strict` still raises the minimum. Policy proposals accepted in advance: resolved in #182 ([ADR-034](#adr-034)) | The gate policy, evidence items and the hidden partition |
 | [ADR-030](#adr-030) | Resolved in #180: the final check makes the inputs; sealing while recording, `ata seal`, `--seal-count` and `--no-seal` are removed. Resolved in #180: `ata --final` replaces `ata gate` | Unused sealed inputs stay private, are shown once used, and are kept only when two runs of the original agree |
 | [ADR-031](#adr-031) | Resolved in #180 (Decided 1, 2 and 9): the ordinal `confidence` level, `ata confidence` and the independence verdict are removed; `reproduce` and `--env separate` stay. Resolved in #180: `ata --final` replaces `ata gate` | The independence facts, concrete evidence layers, and the copy scan |
 
@@ -521,7 +525,7 @@ An agent had to stop when a contract or policy proposal waited for the user. Now
 - **`recover`, `snapshot` and the mode are no proposals.** They stay with the user in every mode.
 - **`review_required` and the context's `phase` are gone.** They only told an agent to stop.
 
-The planned commands: `ata decide --mode ask|auto|skip` needs an interactive terminal and a typed confirmation, and lists the waiting proposals it would accept. `ata decide` without an argument walks through all waiting proposals. `ata decide <id> --approve|--reject` stays.
+Commands: `ata decide --mode ask|auto|skip` needs an interactive terminal and a typed confirmation, and lists the waiting proposals it would accept. `ata decide` without an argument walks through all waiting proposals. `ata decide <id> --approve|--reject` stays.
 
 This is no protection from a process of the same user. An agent with a shell can imitate the terminal or read the local key. ATA cannot prevent that, so every change of mode is listed in the report.
 
