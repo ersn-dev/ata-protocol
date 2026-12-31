@@ -27,7 +27,7 @@ your client, or through the `ata` command when you have a shell. The rules:
 - End with a report: what `ata_final` said, what was accepted without the person, and what waits for a decision.
 
 `ata-mcp` sends exactly this list as its MCP `instructions`
-([tool-protocol §6](spec/tool-protocol.md#6-agent-tools-over-mcp-adr-002)). An `ata-mcp` client receives only this
+([protocol §6](spec/protocol.md#6-agent-tools-over-mcp-adr-002)). An `ata-mcp` client receives only this
 list.
 
 With a shell, the same steps are `ata`, `ata start`, `ata diff`, `ata add`, `ata --final`,
@@ -44,7 +44,8 @@ without `--project <path>` (dynamic multi-project mode), every MCP tool also acc
 `project` path parameter, defaulting to the server's working directory.
 
 - `ata_start` and `ata_add` take `inputs` as an array of objects, one per input, where the command
-  takes a file. `ata_start` also takes `memory_mb` (`0` turns the resident memory limit off, or
+  takes a file. `ata_start` also takes a unified `manifest` parameter (a project-relative file path
+  or a shared manifest name; there is no `tool` parameter) and `memory_mb` (`0` turns the resident memory limit off, or
   any JSON safe integer up to `2^53 - 1`; default `1024`). `ata_add` also takes `generator`,
   `remove` (with `generator`, to stop running it), and `part`. (`ata add --record` is CLI-only.)
 - `ata_diff` takes `part`, `extra`, `timeout_seconds` and `memory_mb` (resident memory limit in
@@ -62,7 +63,7 @@ gate policy, replaces the pinned copy of the manifest or shows hidden inputs.
 
 `ata start --old CMD --new CMD --inputs FILE` covers command-line programs and writes the manifest
 itself. Python functions, HTTP services, several units or your own checks need a manifest
-(`ata-tool.json`) written by hand. [`docs/manifests.md`](manifests.md) is the full guide; this
+(`ata-manifest.json`) written by hand. [`docs/manifests.md`](manifests.md) is the full guide; this
 section is the order of work and the traps.
 
 ### Order of work
@@ -97,7 +98,7 @@ Pick the shipped driver whose observations cover the behavior that must stay the
 
 Both are part of `ata` ([manifests.md](manifests.md#drivers)). If none fits, write a
 custom JSON-RPC driver for that runtime per the
-[driver protocol](spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
+[driver protocol](spec/protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
 
 For programs that read project files or need environment variables, the `command` driver takes
 `run_files` and `pass_env` ([manifests.md](manifests.md#the-command-driver)). Only the names

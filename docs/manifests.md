@@ -3,9 +3,9 @@
 > [!TIP]
 > For daily command-line migrations, you do not need to write a manifest: `ata start --old ... --new ...` generates one for you.
 > Start with [`cli-quickstart/`](../examples/cli-quickstart/) and the [README](../README.md).
-> This page is the guide for writing `ata-tool.json` by hand.
+> This page is the guide for writing `ata-manifest.json` by hand.
 
-Write `ata-tool.json` yourself when two commands do not fit: HTTP services, other runtimes, multiple units, or your own build step or checks. One manifest serves one project, and belongs with your project. The open standard calls a manifest together with its scripts and drivers a *tool* (which is why the file is named `ata-tool.json` and the external lookup flag is `--tool`). The [tool protocol](spec/tool-protocol.md) is the normative reference.
+Write `ata-manifest.json` yourself when two commands do not fit: HTTP services, other runtimes, multiple units, or your own build step or checks. One manifest serves one project, and belongs with your project. *Tools* means ATA's toolbox (`ata`, `ata diff`, `ata add`, matching `ata-mcp` tools, and custom `generator`/`driver`/`checker`/`operation` components), not the manifest itself. The [manifest, driver, and agent protocol](spec/protocol.md) is the normative reference.
 
 The manifest and the scripts it names are what measure the new program. Write them before the agent that writes that program starts, and keep them out of its reach.
 
@@ -31,7 +31,7 @@ A manifest and its commands cannot approve a contract, mark a unit verified, or 
 
 ```text
 my-migration/
-    ata-tool.json        manifest
+    ata-manifest.json    manifest
     pools/my-unit.jsonl  scenarios to record and replay (may start empty)
     checker.py           optional custom checker or operation scripts
 ```
@@ -127,7 +127,7 @@ Both built-in drivers are part of `ata`: the manifest binds no driver file, and 
 
 The host sends one scenario per `execute` call to a long-lived driver process and limits each call (`execute`, `begin`, `step`) to 30 seconds. A timed-out scenario fails on its own and the driver restarts; after three timeouts in a row the rest do not run.
 
-For another runtime, write a custom JSON-RPC driver: it answers `initialize`, then `execute` (batch) or `begin`/`step` (sequence), then `shutdown`. See the [driver protocol](spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
+For another runtime, write a custom JSON-RPC driver: it answers `initialize`, then `execute` (batch) or `begin`/`step` (sequence), then `shutdown`. See the [driver protocol](spec/protocol.md#4-runner-and-driver-protocol-adr-002-adr-018).
 
 ### The `command` driver
 
@@ -229,7 +229,7 @@ Place a custom driver inside your manifest's directory, bind each of its files i
 
 A compiled driver can be built by `prepare`: list its key in the target driver's `inputs.artifacts` and use `{"artifact": "<key>"}` as the executable (`prepare` returns the path with `.exe` on Windows).
 
-If a driver converts native values to ATA values, keep type and error mapping for one language pair or domain in a codec (for example through [`slots.value_codec`](spec/tool-protocol.md#51-shared-slot-configuration)) rather than inside generic runner logic.
+If a driver converts native values to ATA values, keep type and error mapping for one language pair or domain in a codec (for example through [`slots.value_codec`](spec/protocol.md#51-shared-slot-configuration)) rather than inside generic runner logic.
 
 ## Inputs
 
@@ -277,22 +277,22 @@ Deleting a recorded input from a pool has no effect. `ata remove-inputs <UNIT> <
 }
 ```
 
-A checker reads one [check request](spec/verification.md#64-invoking-a-configured-check) on stdin and replies `{"ok": {"claim": "…", "status": "pass"}}`, or `"fail"`.
+A checker reads one [check request](spec/verification.md#64-invoking-a-configured-check) on stdin and replies `{"ok": {"claim": "…", "status": "pass"}}`, or `"fail"`. Set `"kind": "independence"` for a checker that verifies the new program does not invoke, import, or read the original; it counts in the independence report's `checkers` row.
 
 A policy pins a checker by name and identity digest, `{"name": …, "digest": "sha256:…"}`. The digest covers the checker's manifest entry and files, so changing either needs a new policy revision; a changed checker fails the check without running. `ata` lists the checkers of the new program with name, version and digest, also with `--json`.
 
 ## Setting up the migration
 
 ```sh
-ata start --manifest <path> --workspace <dir> [--target R] [--source S] [--inputs FILE] [--part UNIT] [--no-snapshot]
+ata start --manifest <path-or-name> --workspace <dir> [--target R] [--source S] [--inputs FILE] [--part UNIT] [--no-snapshot]
 ```
 
-`--manifest` is a project-relative path. `--target` may be omitted when there is one target. `--source` pins the session to one source. `--part` selects a `unit` when giving initial `--inputs`. `ata start` discovers the units and records the original in one step, and prints the comparison in force. It refuses a target that accepts no declared source. Units with another source than `--source`, or one the target does not accept, show as `"not-supported"` and are never recorded or checked. The session remembers the manifest, so `ata-mcp` needs no other setting. With empty pools, nothing is recorded yet and `ata start` says to add inputs.
+`--manifest` accepts either a project-relative file path or a shared manifest name resolved via `ATA_MANIFEST_PATH` or `~/.config/ata/manifests/<name>/ata-manifest.json` (`$XDG_CONFIG_HOME/ata/manifests/<name>/ata-manifest.json` when set). `--target` may be omitted when there is one target. `--source` pins the session to one source. `--part` selects a `unit` when giving initial `--inputs`. `ata start` discovers the units and records the original in one step, and prints the comparison in force. It refuses a target that accepts no declared source. Units with another source than `--source`, or one the target does not accept, show as `"not-supported"` and are never recorded or checked. The session remembers the manifest, so `ata-mcp` needs no other setting. With empty pools, nothing is recorded yet and `ata start` says to add inputs.
 
-To use a manifest outside the project, put its directory under `~/.config/ata/tools/<name>/` (`$XDG_CONFIG_HOME/ata/tools/<name>/` when set) or name it in `ATA_TOOL_PATH` (a manifest directory or a directory of them; when set, ATA searches only there):
+To use a manifest outside the project, put its directory under `~/.config/ata/manifests/<name>/` (`$XDG_CONFIG_HOME/ata/manifests/<name>/` when set) or name it in `ATA_MANIFEST_PATH` (a manifest directory or a directory of them; when set, ATA searches only there):
 
 ```sh
-ata start --tool <name> --workspace <dir>
+ata start --manifest <name> --workspace <dir>
 ```
 
 Run `ata start` yourself before the writing agent starts: the first recording needs no approval. If the original changes or a pool gains inputs, `ata start --again [--part UNIT]` records again. New inputs need no approval; replacing recorded results waits for `ata decide` (except under mode `skip`). `ata decide` without an argument walks through all waiting proposals interactively, and `ata decide --mode ask|auto|skip` sets the project's decision mode in advance.
