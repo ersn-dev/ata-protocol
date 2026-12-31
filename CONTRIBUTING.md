@@ -12,7 +12,7 @@ counts as much as work inside it.
 | You want to… | Where it lives | Start with |
 | --- | --- | --- |
 | Migrate a project and report what was missing | Your project, with your agent client | [Walkthrough: Python to Rust](README.md#walkthrough-python-to-rust); open an issue for each friction point |
-| Support a language or runtime | A driver next to your project's manifest | The [driver protocol](docs/spec/tool-protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) |
+| Support a language or runtime | A driver next to your project's manifest | The [driver protocol](docs/spec/protocol.md#4-runner-and-driver-protocol-adr-002-adr-018) |
 | Add a check such as a type checker or linter | A checker in your project's manifest | [Checkers](docs/manifests.md#checkers) and [`manifest-checker/`](examples/manifest-checker/) |
 | Improve the runtime, kernel, or standard | This repository | Issues labeled `priority:current` or `priority:planned`, then the workflow below |
 

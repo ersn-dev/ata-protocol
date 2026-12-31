@@ -8,7 +8,7 @@ The original service (`original/drafts_app.py`) returns `500` when publishing an
 
 **Minimal migration files** (what a real project needs):
 
-- `ata-tool.json` — manifest using `ata driver http-sequence`
+- `ata-manifest.json` — manifest using `ata driver http-sequence`
 - `discover.py`, `prepare.py` — manifest operation scripts (this fixture uses `mode: "own"`; real projects can usually use default `ata operation discover`)
 - `contract.json` — migration contract (`must-change` on status `500 -> 422`, `match-type` on `x-request-id`)
 - `pools/drafts.jsonl` — scenario pool
@@ -23,7 +23,7 @@ The original service (`original/drafts_app.py`) returns `500` when publishing an
 - `run_targets.py` — smoke-checks all targets directly against `ata-driver-sequence/0`
 
 > [!NOTE]
-> This fixture uses `--tool` with `ATA_TOOL_PATH` (so the shared example stays outside the temp checkout) and sets `policy.sealed.batch_size: 0` so the single-scenario `500 -> 422` rule in `contract.json` stays scoped to recorded scenarios. In a real project, keep the manifest in your repo with `--manifest`, use default `ata operation discover`, and omit `batch_size: 0` so `ata --final` runs sealed `multiply` batches.
+> This fixture passes a shared manifest name via `--manifest` and `ATA_MANIFEST_PATH` (so the shared example stays outside the temp checkout) and sets `policy.sealed.batch_size: 0` so the single-scenario `500 -> 422` rule in `contract.json` stays scoped to recorded scenarios. In a real project, keep the manifest in your repo and pass its path to `--manifest`, use default `ata operation discover`, and omit `batch_size: 0` so `ata --final` runs sealed `multiply` batches.
 
 ## Run with `ata`
 
@@ -32,25 +32,25 @@ The original emits a random `x-request-id` header, so the first `ata start` reco
 ```sh
 DEMO="$(mktemp -d)"
 export ATA_AUTHORITY_DIR="$(mktemp -d)"
-export ATA_TOOL_PATH="$(pwd)/examples"
+export ATA_MANIFEST_PATH="$(pwd)/examples"
 
 python3 examples/http-service/stage.py original "$DEMO"
 cd "$DEMO"
 
-ata start --tool http-service --workspace migrated
+ata start --manifest http-service --workspace migrated
 
 # 1. Propose and approve the full contract (interactive `ata decide` works too)
-ata propose drafts --contract "$ATA_TOOL_PATH/http-service/contract.json" \
+ata propose drafts --contract "$ATA_MANIFEST_PATH/http-service/contract.json" \
   --reason "check request ids by type and require 422 on untitled publish"
 ata decide p-2 --approve   # p-2 is the id ata propose printed; p-1 is from ata start
 
 # 2. Check defective target p1: both `ata diff` and `ata --final` flag status 500 vs 422
-python3 "$ATA_TOOL_PATH/http-service/stage.py" target p1 migrated
+python3 "$ATA_MANIFEST_PATH/http-service/stage.py" target p1 migrated
 ata diff drafts
 ata --final drafts
 
 # 3. Check matching target k: all 27 outputs satisfy the contract (exit 0, copy_scan pass)
-python3 "$ATA_TOOL_PATH/http-service/stage.py" target k migrated
+python3 "$ATA_MANIFEST_PATH/http-service/stage.py" target k migrated
 ata --final drafts
 ```
 

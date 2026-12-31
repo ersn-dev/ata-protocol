@@ -45,7 +45,7 @@ Your coding agent (CLI or ata-mcp)                     You (human reviewer)
                                 ▼
 ┌──────────────────────────────────────────────────────────────────────────┐
 │  Open Standard (ata-protocol) — language-neutral, zero SDK               │
-│  schemas/ · manifests (ata-tool.json) · JSON-RPC drivers · conformance   │
+│  schemas/ · manifests (ata-manifest.json) · JSON-RPC drivers · conformance   │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -160,7 +160,7 @@ From two numbers, ATA immediately surfaces float precision drift, empty-string c
 
 For a full migration, ATA keeps a signed record of the original program's behavior and separates fast iteration from the final check:
 
-1. **`ata start`** (once): records what the old program does, initializes `.ata/`, and adds one line to `AGENTS.md` instructing agents to use ATA. For two CLI commands (`--old`/`--new`), it also generates `ata/ata-tool.json` and `ata/inputs.jsonl`, gives each program only its own folder, `PATH`, and whatever you name with `--shared PATH` and `--pass-env NAME`, and warns if the old program's text references an unshared project file. (For custom workflows, pass `--manifest` or `--tool` with `--workspace`.)
+1. **`ata start`** (once): records what the old program does, initializes `.ata/`, and adds one line to `AGENTS.md` instructing agents to use ATA. For two CLI commands (`--old`/`--new`), it also generates `ata/ata-manifest.json` and `ata/inputs.jsonl`, gives each program only its own folder, `PATH`, and whatever you name with `--shared PATH` and `--pass-env NAME`, and warns if the old program's text references an unshared project file. (For custom workflows, pass `--manifest <path-or-name>` with `--workspace`; a bare name resolves via `ATA_MANIFEST_PATH` or `~/.config/ata/manifests/<name>/ata-manifest.json`.)
 2. **`ata diff`** (after each part): builds the new program and compares it against the recorded inputs (plus auto-varied extras and saved generators on two-command migrations, or against the recorded baseline under approved rules for hand-written manifests). Fast feedback while writing, not proof.
 3. **`ata --final`** (before claiming done): runs the authoritative kernel gate. Once visible inputs pass, ATA generates fresh secret inputs the agent has not seen, runs saved generators with a secret seed, checks isolation and copied source, and records signed evidence. Ends in `done`, `fix`, or `waiting-for-decision`. Re-running with nothing changed reuses the last verdict (`--again` forces a rerun; under `ask`, only a person can force it).
 4. **Review and decide**: read the human report — what matched, what differed, what was never tried, where inputs came from, and which proposals wait for `ata decide`.
@@ -168,7 +168,7 @@ For a full migration, ATA keeps a signed record of the original program's behavi
 | Command | Role |
 | --- | --- |
 | `ata` | Shows current state, what is broken, stale, or never tried, and the next step. Runs nothing. A new session starts here |
-| `ata start` | Sets up a migration (from `--old`/`--new` or `--manifest`/`--tool`) and records the original |
+| `ata start` | Sets up a migration (from `--old`/`--new` or `--manifest`) and records the original |
 | `ata diff` | Compares the new program against the old one (or recorded baseline) with grouping and shrinking |
 | `ata add` | Records more inputs, saves a `--as generator` command, or captures inputs with `--record` |
 | `ata inputs` | Lists visible recorded inputs with IDs and marks. Never lists hidden or unused secret inputs |
@@ -182,7 +182,7 @@ For a full migration, ATA keeps a signed record of the original program's behavi
 > **Quick terminology map:**
 > - **Unit (`--part`)**: one independently verified piece of a migration (`main` by default for two-command migrations).
 > - **Sealed / secret vs. hidden**: *sealed* inputs (labelled *secret* in reports) are generated fresh during `ata --final` from an OS random seed and revealed once used; *hidden* inputs are a fixed kernel-private partition of the initial baseline controlled by gate policy (viewable only via `ata --show-hidden` in a terminal).
-> - **Manifest (`ata-tool.json`)**: the migration recipe file. The open standard calls a manifest together with its scripts and drivers a *tool* (hence `ata-tool.json` and `--tool`). In this guide we say *manifest* for the file, *commands* / *toolbox* for `ata`, *MCP tools* for `ata-mcp`, and *generators / checkers / drivers* for added components.
+> - **Manifest (`ata-manifest.json`)**: the migration recipe file (not a *tool*). **Tools** means ATA's toolbox (`ata`, `ata diff`, `ata add`, matching `ata-mcp` tools, and custom `generator` / `driver` / `checker` / `operation` components).
 
 ## Walkthrough: Python to Rust
 
@@ -196,7 +196,7 @@ ata start --old "python3 src/old.py" --new "port/target/release/app" \
 ```
 
 ```text
-Set up. The manifest is ata/ata-tool.json; commit it with the folder it is in.
+Set up. The manifest is ata/ata-manifest.json; commit it with the folder it is in.
   old program: src
   new program: port
   both get: nothing else
@@ -262,7 +262,7 @@ ata
 State: not-checked
 Next: ata diff main while you write the new program, then ata --final main
 
-Migration: ata/ata-tool.json, new program in port
+Migration: ata/ata-manifest.json, new program in port
 Decision mode: ask
 
 main: not-checked
@@ -413,12 +413,12 @@ When the new program *should* differ (for example, fixing a bug or ignoring lang
 
 ### HTTP services, manifests, and examples
 
-When two CLI commands are not enough — stateful HTTP services, Python/library functions, multiple units, custom build steps, or static checkers — write a **manifest** (`ata-tool.json`) and start with `ata start --manifest <path> --workspace <dir>`.
+When two CLI commands are not enough — stateful HTTP services, Python/library functions, multiple units, custom build steps, or static checkers — write a **manifest** (`ata-manifest.json`) and start with `ata start --manifest <path-or-name> --workspace <dir>`.
 
 | Example | Demonstrates |
 | --- | --- |
 | [`examples/cli-quickstart/`](examples/cli-quickstart/) | Zero-manifest CLI workflow (`ata start --old ... --new ... --build ...`, `ata diff`, `ata --final`) |
-| [`examples/manifest-checker/`](examples/manifest-checker/) | Hand-written `ata-tool.json` with default `discover`/`prepare`, `ata driver command`, and a custom `checker-request:0` static checker |
+| [`examples/manifest-checker/`](examples/manifest-checker/) | Hand-written `ata-manifest.json` with default `discover`/`prepare`, `ata driver command`, and a custom `checker-request:0` static checker |
 | [`examples/http-service/`](examples/http-service/) | Stateful multi-step HTTP service migration with contracts via `ata driver http-sequence` |
 
 Read the [Manifest authoring guide](docs/manifests.md) and [`examples/README.md`](examples/README.md) to write your own.
@@ -427,7 +427,7 @@ Read the [Manifest authoring guide](docs/manifests.md) and [`examples/README.md`
 
 ATA is a ready-to-use product first — you can run `ata diff` or `ata start` without ever reading a schema. The repository is named **`ata-protocol`** because every layer beneath the CLI rests on an open, language-neutral standard ([`docs/spec/`](docs/spec/)):
 
-- **Zero-SDK extensibility in any language.** Manifests (`ata-tool.json`) are plain JSON, one-shot operations and checkers speak JSON over `stdin`/`stdout`, and persistent drivers speak JSON-RPC 2.0 NDJSON. You or your agent can write a custom driver, checker, or generator in Python, Go, TypeScript, Rust, or shell without importing an ATA library.
+- **Zero-SDK extensibility in any language.** Manifests (`ata-manifest.json`) are plain JSON, one-shot operations and checkers speak JSON over `stdin`/`stdout`, and persistent drivers speak JSON-RPC 2.0 NDJSON (see [`docs/spec/protocol.md`](docs/spec/protocol.md)). You or your agent can write a custom driver, checker, or generator in Python, Go, TypeScript, Rust, or shell without importing an ATA library.
 - **Agent-agnostic integration.** Any coding agent drives the same workflow through `ata` or `ata-mcp` with identical semantics and canonical JSON outputs.
 - **Portable evidence and a replaceable runtime.** Hand-written JSON Schemas ([`schemas/`](schemas/)) and language-independent conformance suites ([`conformance/`](conformance/), [`conformance-js/`](conformance-js/)) define the contract. The Rust runtime follows the schemas — never the reverse — so recorded evidence stays portable and any independent runtime that passes the conformance suite is equally valid.
 
