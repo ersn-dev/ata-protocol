@@ -73,9 +73,12 @@ impl Checker {
             None => format!("x-{name}"),
             Some(value) => {
                 let kind = json::text(value, "checker kind")?;
-                if kind != "differential" && !json::is_extension_name(kind) {
+                if kind != "differential"
+                    && kind != "independence"
+                    && !json::is_extension_name(kind)
+                {
                     return Err(format!(
-                        "checker kind must be \"differential\" or an x- extension name, got {kind:?}"
+                        "checker kind must be \"differential\", \"independence\", or an x- extension name, got {kind:?}"
                     ));
                 }
                 kind.to_owned()
@@ -290,7 +293,10 @@ impl Manifest {
         if !is_name(&request.check) {
             return Err(format!("invalid checker check name {:?}", request.check));
         }
-        if request.kind != "differential" && !json::is_extension_name(&request.kind) {
+        if request.kind != "differential"
+            && request.kind != "independence"
+            && !json::is_extension_name(&request.kind)
+        {
             return Err(format!("invalid checker check kind {:?}", request.kind));
         }
         let checker = self
@@ -404,6 +410,13 @@ impl Manifest {
         for key in request.bound_keys.iter().collect::<BTreeSet<_>>() {
             let digest = match key.as_str() {
                 "manifest" => self.view_digest.clone(),
+                "host" => {
+                    let identity = match &self.host {
+                        Some(_) => self.host_identity()?,
+                        None => process::identity(&process::executable()?)?,
+                    };
+                    json::json_digest(&identity)?
+                }
                 "scenario-pool" => byte_digest(&self.pool(unit)?)?,
                 "target-artifact" => {
                     let artifact = prepared.target_artifact.as_deref().ok_or(
@@ -491,7 +504,7 @@ mod tests {
                 },
                 "slow-check": {
                     "version": "2.0.0",
-                    "kind": "x-no-original-invocation",
+                    "kind": "independence",
                     "optional": true,
                     "scenarios": "selection",
                     "bound": ["baseline-set", "target-artifact"],
@@ -542,7 +555,7 @@ mod tests {
             ]
         );
         let slow = specs.iter().find(|s| s.name == "slow-check").unwrap();
-        assert_eq!(slow.kind, "x-no-original-invocation");
+        assert_eq!(slow.kind, "independence");
         assert!(slow.optional);
         assert_eq!(slow.bound, vec!["baseline-set", "target-artifact"]);
 

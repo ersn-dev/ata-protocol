@@ -48,7 +48,7 @@ impl Workspace {
             .lock()
             .unwrap()
             .initialize(SessionConfig {
-                tool: Some("test".into()),
+                manifest_name: Some("test".into()),
                 manifest: None,
                 source: None,
                 target: "target".into(),
@@ -248,7 +248,7 @@ fn altered_or_removed_session_cannot_bypass_enrollment_pin() {
             .lock()
             .unwrap()
             .initialize(SessionConfig {
-                tool: Some("test".into()),
+                manifest_name: Some("test".into()),
                 manifest: None,
                 source: None,
                 target: "target".into(),
@@ -368,7 +368,7 @@ fn authority_dir_rejects_tampered_session_with_same_project_id() {
         .lock()
         .unwrap()
         .initialize(SessionConfig {
-            tool: Some("test".into()),
+            manifest_name: Some("test".into()),
             manifest: None,
             source: None,
             target: "target".into(),

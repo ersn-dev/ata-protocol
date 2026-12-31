@@ -5,28 +5,28 @@
     {
       "name": "session",
       "format": "session",
-      "input": "{\"schema\": \"urn:ata-protocol:schema:session:1\", \"project_id\": \"0123456789abcdef0123456789abcdef\", \"tool\": \"fake\", \"target\": \"fake-dst\", \"workspace\": \"migrated\"}",
+      "input": "{\"schema\": \"urn:ata-protocol:schema:session:1\", \"project_id\": \"0123456789abcdef0123456789abcdef\", \"manifest_name\": \"fake\", \"target\": \"fake-dst\", \"workspace\": \"migrated\"}",
       "valid": true,
-      "canonical": "{\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\",\"tool\":\"fake\",\"workspace\":\"migrated\"}"
+      "canonical": "{\"manifest_name\":\"fake\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\",\"workspace\":\"migrated\"}"
     },
     {
       "name": "parent traversal in workspace",
       "format": "session",
-      "input": "{\"tool\":\"fake\",\"workspace\":\"migrated/../..\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\"}",
+      "input": "{\"manifest_name\":\"fake\",\"workspace\":\"migrated/../..\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\"}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "path traversal in tool name",
+      "name": "path traversal in manifest_name",
       "format": "session",
-      "input": "{\"tool\":\"../evil\",\"workspace\":\"migrated\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\"}",
+      "input": "{\"manifest_name\":\"../evil\",\"workspace\":\"migrated\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\"}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
       "name": "duplicate member",
       "format": "session",
-      "input": "{\"tool\":\"fake\",\"workspace\":\"x\",\"workspace\":\"migrated\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\"}",
+      "input": "{\"manifest_name\":\"fake\",\"workspace\":\"x\",\"workspace\":\"migrated\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"target\":\"fake-dst\"}",
       "valid": false,
       "rejected_by": "reader"
     },
@@ -40,26 +40,26 @@
     {
       "name": "manifest session with snapshot",
       "format": "session",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:session:1\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"manifest\":\"tools/local/ata-tool.json\",\"target\":\"fake-dst\",\"snapshot\":true,\"workspace\":\"migrated\"}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:session:1\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"manifest\":\"tools/local/ata-manifest.json\",\"target\":\"fake-dst\",\"snapshot\":true,\"workspace\":\"migrated\"}",
       "valid": true,
-      "canonical": "{\"manifest\":\"tools/local/ata-tool.json\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"snapshot\":true,\"target\":\"fake-dst\",\"workspace\":\"migrated\"}"
+      "canonical": "{\"manifest\":\"tools/local/ata-manifest.json\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"snapshot\":true,\"target\":\"fake-dst\",\"workspace\":\"migrated\"}"
     },
     {
       "name": "session with source pin and no-snapshot",
       "format": "session",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:session:1\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"tool\":\"fake\",\"target\":\"fake-dst\",\"source\":\"python\",\"snapshot\":false,\"workspace\":\"migrated\"}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:session:1\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"manifest_name\":\"fake\",\"target\":\"fake-dst\",\"source\":\"python\",\"snapshot\":false,\"workspace\":\"migrated\"}",
       "valid": true,
-      "canonical": "{\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"snapshot\":false,\"source\":\"python\",\"target\":\"fake-dst\",\"tool\":\"fake\",\"workspace\":\"migrated\"}"
+      "canonical": "{\"manifest_name\":\"fake\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"schema\":\"urn:ata-protocol:schema:session:1\",\"snapshot\":false,\"source\":\"python\",\"target\":\"fake-dst\",\"workspace\":\"migrated\"}"
     },
     {
-      "name": "session with both tool and manifest",
+      "name": "session with both manifest_name and manifest",
       "format": "session",
-      "input": "{\"schema\":\"urn:ata-protocol:schema:session:1\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"tool\":\"fake\",\"manifest\":\"tools/local/ata-tool.json\",\"target\":\"fake-dst\",\"workspace\":\"migrated\"}",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:session:1\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"manifest_name\":\"fake\",\"manifest\":\"tools/local/ata-manifest.json\",\"target\":\"fake-dst\",\"workspace\":\"migrated\"}",
       "valid": false,
       "rejected_by": "schema"
     },
     {
-      "name": "session with neither tool nor manifest",
+      "name": "session with neither manifest_name nor manifest",
       "format": "session",
       "input": "{\"schema\":\"urn:ata-protocol:schema:session:1\",\"project_id\":\"0123456789abcdef0123456789abcdef\",\"target\":\"fake-dst\",\"workspace\":\"migrated\"}",
       "valid": false,

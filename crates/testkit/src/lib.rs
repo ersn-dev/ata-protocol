@@ -20,7 +20,7 @@ pub const INC_PROGRAM: &str =
     "def inc(n):\n    if n < 0:\n        raise ValueError('negative input')\n    return n + 1\n";
 
 /// Raw manifest JSON for the `inc` test fixture tool.
-pub const INC_MANIFEST_JSON: &str = include_str!("../fixtures/inc/ata-tool.json");
+pub const INC_MANIFEST_JSON: &str = include_str!("../fixtures/inc/ata-manifest.json");
 
 static ATA_BIN: LazyLock<PathBuf> = LazyLock::new(|| build_workspace_bin("ata-cli", "ata"));
 static MCP_BIN: LazyLock<PathBuf> = LazyLock::new(|| build_workspace_bin("ata-mcp", "ata-mcp"));
@@ -67,7 +67,7 @@ pub fn install_test_tool(directory: PathBuf, inputs: &[i64], components: &[&str]
         writeln!(pool, "{}", canonical_json(&scenario.to_json()).unwrap()).unwrap();
     }
     fs::write(
-        directory.join("ata-tool.json"),
+        directory.join("ata-manifest.json"),
         canonical_json(&manifest).unwrap(),
     )
     .unwrap();
@@ -83,7 +83,7 @@ pub fn install_test_tool(directory: PathBuf, inputs: &[i64], components: &[&str]
 /// Turn sealed inputs off in the manifest of an installed test tool, for tests whose programs or
 /// numbers fit only the recorded inputs. Panics if the manifest cannot be read or written.
 pub fn turn_sealed_inputs_off(tool: &Path) {
-    let path = tool.join("ata-tool.json");
+    let path = tool.join("ata-manifest.json");
     let mut manifest = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
     manifest["targets"]["target"]["policy"] = json!({"sealed": {"batch_size": 0}});
     fs::write(path, canonical_json(&manifest).unwrap()).unwrap();

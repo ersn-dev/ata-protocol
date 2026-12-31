@@ -268,7 +268,7 @@ if __name__ == "__main__":"#,
         );
         let driver = driver.replace("if __name__ == \"__main__\":", &refuse);
         fs::write(tool.join("driver.py"), driver).unwrap();
-        let path = tool.join("ata-tool.json");
+        let path = tool.join("ata-manifest.json");
         let mut manifest = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
         manifest["targets"]["target"]["policy"] =
             json!({"hidden_count": 1, "sealed": {"batch_size": 0}});
@@ -285,7 +285,13 @@ if __name__ == "__main__":"#,
         migration
     }
 
-    const START: [&str; 5] = ["start", "--tool", "inc-fixture", "--workspace", "migrated"];
+    const START: [&str; 5] = [
+        "start",
+        "--manifest",
+        "inc-fixture",
+        "--workspace",
+        "migrated",
+    ];
 
     fn tool(&self) -> PathBuf {
         self.config.path().join("inc-fixture")
@@ -302,7 +308,7 @@ if __name__ == "__main__":"#,
     fn run(&self, args: &[&str], exit: i32) -> String {
         let output = Command::new(ata_bin())
             .current_dir(self.project.path())
-            .env("ATA_TOOL_PATH", self.tool())
+            .env("ATA_MANIFEST_PATH", self.tool())
             .env("ATA_AUTHORITY_DIR", self.config.path().join("authority"))
             .args(args)
             .output()

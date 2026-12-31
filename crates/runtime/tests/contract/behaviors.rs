@@ -569,7 +569,7 @@ impl Fixture {
         let mut kernel = self.open_kernel();
         kernel
             .init(InitRequest {
-                tool: Some(TOOL.into()),
+                manifest_name: Some(TOOL.into()),
                 manifest: None,
                 source: None,
                 target: TARGET.into(),

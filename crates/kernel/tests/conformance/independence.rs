@@ -12,7 +12,7 @@ use ata_types::api::*;
 use ata_types::compare::ComparisonSource;
 use ata_types::independence::{
     IndependenceCheck, IndependenceCheckName, IndependenceFacts, IndependenceStatus,
-    is_no_original_invocation_kind,
+    is_independence_kind,
 };
 use ata_types::json::serde_json::json;
 use ata_types::policy::POLICY_SCHEMA;
@@ -131,11 +131,12 @@ fn evidence_names(facts: &IndependenceFacts, name: IndependenceCheckName, parts:
 }
 
 #[test]
-fn no_original_invocation_kind_helper() {
-    assert!(is_no_original_invocation_kind("no-original-invocation"));
-    assert!(is_no_original_invocation_kind("x-no-original-invocation"));
-    assert!(!is_no_original_invocation_kind("differential"));
-    assert!(!is_no_original_invocation_kind("x-other"));
+fn independence_kind_helper() {
+    assert!(is_independence_kind("independence"));
+    assert!(!is_independence_kind("no-original-invocation"));
+    assert!(!is_independence_kind("x-no-original-invocation"));
+    assert!(!is_independence_kind("differential"));
+    assert!(!is_independence_kind("x-other"));
 }
 
 // --- End-to-end Kernel integration tests ---
@@ -189,7 +190,7 @@ impl StoreTransaction for Tx {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             project_id: "4".repeat(32),
-            tool: config.tool,
+            manifest_name: config.manifest_name,
             manifest: config.manifest,
             source: config.source,
             target: config.target,
@@ -425,7 +426,7 @@ impl FakeTarget {
             revision,
             fail_sealed: false,
             checker_status: None,
-            checker_kind: "x-no-original-invocation".into(),
+            checker_kind: "independence".into(),
         }
     }
 
@@ -567,7 +568,7 @@ fn setup_kernel(
     )
     .with_sealed_inputs(Box::new(maker.clone()));
     let snapshot_doc = ToolSnapshot {
-        schema: TOOL_SNAPSHOT_SCHEMA.into(),
+        schema: MANIFEST_SNAPSHOT_SCHEMA.into(),
         manifest: ata_types::json::digest("{}"),
         files: Vec::new(),
     };
@@ -575,7 +576,7 @@ fn setup_kernel(
     let snap_digest = ata_types::json::digest(&snap_text);
     kernel
         .init(InitRequest {
-            tool: Some("calc-tool".into()),
+            manifest_name: Some("calc-tool".into()),
             manifest: None,
             source: Some("python".into()),
             target: "rust".into(),
@@ -886,7 +887,7 @@ fn failed_checks_name_their_evidence() {
         &["orig/calc.py"],
     );
 
-    // 4. Failing x-no-original-invocation checker
+    // 4. Failing independence checker
     let store4 = MemoryStore::default();
     let orig_rev4 = Rc::new(RefCell::new("orig-1".into()));
     let target_rev4 = Rc::new(RefCell::new("tgt-1".into()));
@@ -900,7 +901,7 @@ fn failed_checks_name_their_evidence() {
         "revision": 1,
         "checks": {
             "no-orig-check": {
-                "kind": "x-no-original-invocation",
+                "kind": "independence",
                 "checker": {
                     "name": checker_id.name,
                     "digest": checker_id.digest,
@@ -951,7 +952,7 @@ fn failed_checks_name_their_evidence() {
     evidence_names(
         &gate4.independence,
         IndependenceCheckName::Checkers,
-        &["no-orig-check", "x-no-original-invocation"],
+        &["no-orig-check", "independence"],
     );
 }
 
@@ -1089,7 +1090,7 @@ fn unpinned_tool_changes_no_check() {
     .with_sealed_inputs(Box::new(maker.clone()));
     kernel
         .init(InitRequest {
-            tool: Some("calc-tool".into()),
+            manifest_name: Some("calc-tool".into()),
             manifest: None,
             source: Some("python".into()),
             target: "rust".into(),
@@ -1271,7 +1272,7 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
     )
     .with_sealed_inputs(Box::new(maker.clone()));
     let snap = ToolSnapshot {
-        schema: TOOL_SNAPSHOT_SCHEMA.into(),
+        schema: MANIFEST_SNAPSHOT_SCHEMA.into(),
         manifest: ata_types::json::digest("{}"),
         files: Vec::new(),
     };
@@ -1279,7 +1280,7 @@ fn strict_mode_runs_optional_checkers_and_larger_sealed_batch() {
     let snap_digest = ata_types::json::digest(&snap_text);
     kernel
         .init(InitRequest {
-            tool: Some("calc-tool".into()),
+            manifest_name: Some("calc-tool".into()),
             manifest: None,
             source: Some("python".into()),
             target: "rust".into(),

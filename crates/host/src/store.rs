@@ -151,7 +151,7 @@ impl StoreTransaction for Transaction {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             project_id: random_hex::<16>()?,
-            tool: config.tool,
+            manifest_name: config.manifest_name,
             manifest: config.manifest,
             source: config.source,
             target: config.target,
@@ -1083,7 +1083,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .initialize(SessionConfig {
-                    tool: Some("test".into()),
+                    manifest_name: Some("test".into()),
                     manifest: None,
                     source: None,
                     target: "target".into(),
@@ -1331,7 +1331,7 @@ mod tests {
             .lock()
             .unwrap()
             .initialize(SessionConfig {
-                tool: Some("test".into()),
+                manifest_name: Some("test".into()),
                 manifest: None,
                 source: None,
                 target: "target".into(),
@@ -1473,7 +1473,7 @@ mod tests {
             .lock()
             .unwrap()
             .initialize(SessionConfig {
-                tool: Some("test".into()),
+                manifest_name: Some("test".into()),
                 manifest: None,
                 source: None,
                 target: "target".into(),

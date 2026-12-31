@@ -43,7 +43,13 @@ impl Fixture {
 
     fn new(original: &str, inputs: &[i64], start_flags: &[&str]) -> Self {
         let fixture = Self::unstarted(original, inputs);
-        let mut args = vec!["start", "--tool", "inc-fixture", "--workspace", "migrated"];
+        let mut args = vec![
+            "start",
+            "--manifest",
+            "inc-fixture",
+            "--workspace",
+            "migrated",
+        ];
         args.extend(start_flags);
         fixture.json(&args, 0);
         fixture
@@ -53,7 +59,7 @@ impl Fixture {
         let mut command = Command::new(ata_testkit::ata_bin());
         command
             .current_dir(self.project.path())
-            .env("ATA_TOOL_PATH", &self.tool_dir)
+            .env("ATA_MANIFEST_PATH", &self.tool_dir)
             .env("ATA_AUTHORITY_DIR", self.config.path().join("authority"))
             .args(args);
         command
@@ -214,7 +220,13 @@ fn an_input_that_failed_a_check_keeps_failing_after_more_are_added() {
 fn a_unit_without_inputs_gets_its_first_baseline_from_add_inputs() {
     let fixture = Fixture::unstarted(INC_PROGRAM, &[]);
     let output = fixture.run(
-        &["start", "--tool", "inc-fixture", "--workspace", "migrated"],
+        &[
+            "start",
+            "--manifest",
+            "inc-fixture",
+            "--workspace",
+            "migrated",
+        ],
         2,
     );
     let text = String::from_utf8(output.stdout).unwrap();

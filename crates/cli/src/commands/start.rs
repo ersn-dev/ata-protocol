@@ -3,7 +3,7 @@
 
 use std::{
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use ata_host::MAX_MEMORY_MB;
@@ -70,25 +70,21 @@ pub(crate) struct Start {
     ignore_stderr: bool,
     /// Record the original again after it changed, or (with --old and --new) update the setup of
     /// a migration set up from two commands.
-    #[arg(long, conflicts_with_all = ["tool", "manifest", "inputs", "samples"])]
+    #[arg(long, conflicts_with_all = ["manifest", "inputs", "samples"])]
     again: bool,
     /// With --again, record only this unit again. With --inputs, the unit that they are for, when
     /// the manifest has several.
     #[arg(long, value_name = "UNIT")]
     part: Option<String>,
-    /// Installed tool that names both programs.
-    #[arg(long, conflicts_with_all = ["old", "manifest"], requires = "workspace",
-        help_heading = "With a manifest that exists")]
-    tool: Option<String>,
-    /// Tool manifest in the project that names both programs.
+    /// Manifest path in the project or shared manifest name that names both programs.
     #[arg(
         long,
-        value_name = "PATH",
+        value_name = "PATH_OR_NAME",
         conflicts_with = "old",
         requires = "workspace",
         help_heading = "With a manifest that exists"
     )]
-    manifest: Option<PathBuf>,
+    manifest: Option<String>,
     /// Folder of the new program.
     #[arg(
         long,
@@ -118,14 +114,14 @@ pub(crate) struct Start {
 
 impl Start {
     /// The request, with the inputs read.
-    pub(crate) fn request(self) -> Result<StartRequest, ApiError> {
-        let tool = match (self.tool, self.manifest) {
-            (Some(name), _) => Some(ToolSource::Installed(name)),
-            (None, path) => path.map(ToolSource::Manifest),
-        };
+    pub(crate) fn request(self, project: &Path) -> Result<StartRequest, ApiError> {
+        let tool = self
+            .manifest
+            .as_deref()
+            .map(|raw| ToolSource::resolve(project, raw));
         if self.workspace.is_some() && tool.is_none() {
             return Err(crate::invalid_request(
-                "--workspace requires --tool NAME or --manifest PATH",
+                "--workspace requires --manifest PATH_OR_NAME",
             ));
         }
         let from = if let (Some(old), Some(new)) = (self.old, self.new) {

@@ -106,7 +106,7 @@ impl StoreTransaction for Transaction {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             project_id: "1".repeat(32),
-            tool: config.tool,
+            manifest_name: config.manifest_name,
             manifest: config.manifest,
             source: config.source,
             target: config.target,
@@ -706,7 +706,7 @@ impl Harness {
         harness
             .kernel
             .init(InitRequest {
-                tool: Some("test".into()),
+                manifest_name: Some("test".into()),
                 manifest: None,
                 source: None,
                 target: "target".into(),

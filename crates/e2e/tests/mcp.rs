@@ -201,7 +201,7 @@ impl Project {
             .current_dir(self.path())
             .env("XDG_DATA_HOME", self.config.path())
             .env("XDG_CONFIG_HOME", self.config.path())
-            .env("ATA_TOOL_PATH", self.tool())
+            .env("ATA_MANIFEST_PATH", self.tool())
             .env("ATA_AUTHORITY_DIR", authority);
         command
     }
@@ -634,7 +634,7 @@ fn no_tool_shows_a_hidden_input() {
     let mut client = project.client();
     client.tool(
         "ata_start",
-        json!({"tool":"inc-fixture", "workspace":"migrated"}),
+        json!({"manifest":"inc-fixture", "workspace":"migrated"}),
         false,
     );
     project.hide_one_input("inc");

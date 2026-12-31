@@ -34,7 +34,7 @@ impl KernelApi for Kernel {
             ));
         }
         let session = tx.initialize(SessionConfig {
-            tool: request.tool,
+            manifest_name: request.manifest_name,
             manifest: request.manifest,
             source: request.source,
             target: request.target,

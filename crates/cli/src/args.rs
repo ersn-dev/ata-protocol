@@ -71,7 +71,7 @@ given. Options given here count for this run only. Inputs that are kept secret
 for the final check are never run or shown. To add inputs: ata add FILE. The
 answer is kept in .ata/work/last-diff.json.
 
-In a migration set up with --manifest or --tool, ata diff [PART] runs the new
+In a migration set up with --manifest, ata diff [PART] runs the new
 program as the manifest says, for example as an HTTP service or as function
 calls, and compares it with what was recorded, by the rules that are approved.
 It shows the steps of an input for each kind of difference. The options and
@@ -163,13 +163,14 @@ Data values auto-vary by default; optional {\"fixed\": ...} and {\"vary\": ...}
 override auto-vary (ata diff --help explains them).
 
 For an HTTP service, function calls or several steps, write a manifest and give
-it with --manifest or --tool, and the folder of the new program with
---workspace. The old program runs on the inputs in the scenario pools that the
-manifest names. A pool file may be empty: --inputs then gives the first inputs,
-and later more, as scenario bodies (ata add --help shows some). They are
-recorded like with ata add, and the pool file stays as it is. Name the part
-with --part when the manifest has several:
-  ata start --manifest tool/ata-tool.json --workspace port --inputs FILE
+it with --manifest (a project-relative path or a shared manifest name from
+ATA_MANIFEST_PATH / ~/.config/ata/manifests/), and the folder of the new program
+with --workspace. The old program runs on the inputs in the scenario pools that
+the manifest names. A pool file may be empty: --inputs then gives the first
+inputs, and later more, as scenario bodies (ata add --help shows some). They are
+recorded like with ata add, and the pool file stays as it is. Name the part with
+--part when the manifest has several:
+  ata start --manifest tool/ata-manifest.json --workspace port --inputs FILE
 
 --ignore-file, --read-with and --ignore-stderr apply to ata diff at once and open
 a contract proposal for the final check; the final check still counts those bytes
@@ -183,7 +184,7 @@ old side or shared files records again and asks for a decision before new
 results count. When the old program or a shared file changes on disk, restore
 it, or run ata start --again to record it again.
 
-Writes ata/ata-tool.json and ata/inputs.jsonl for the two commands, its records
+Writes ata/ata-manifest.json and ata/inputs.jsonl for the two commands, its records
 in .ata, and one line in AGENTS.md. When the commands, the inputs or the old
 program do not work, it writes none of them.
 
@@ -209,7 +210,7 @@ override auto-vary (ata diff --help explains them). The old program runs on
 every new input, and ata diff and the final check use them from then on. An
 input that is known is not recorded again, but its marks are kept.
 
-A line can also be a scenario body; a migration set up with --manifest or --tool
+A line can also be a scenario body; a migration set up with --manifest
 takes only these. ATA computes the id. A body has steps, which run in order, and
 points: after which step (counted from 0) to look, and at what. Actions, inputs
 and components are those of the driver in the manifest. A run of a command, a
@@ -237,8 +238,8 @@ without modifying migration state):
     capturing args, stdin and added/modified env vars.
 
 With --as generator, FILE is a command that prints input lines (args lines or
-scenario bodies for --old/--new migrations; scenario bodies for --manifest or
---tool migrations). It receives the maximum number of inputs wanted as its last
+scenario bodies for --old/--new migrations; scenario bodies for --manifest
+migrations). It receives the maximum number of inputs wanted as its last
 argument and in ATA_COUNT, plus ATA_SEED (0 in ata diff; a secret OS CSPRNG
 seed in ata --final). It must print no more than that. ata diff runs it in a
 copy of the project folder; ata --final runs it in its own secret batch with
@@ -258,7 +259,7 @@ Examples:
 Prints each recorded input with its full id, which ata remove-inputs takes, and
 with any marks (fixed/vary) that ata add and ata start were given. One run of a program
 is printed as an args line, anything else as a scenario body. ata add takes these
-lines again, but in a migration set up with --manifest or --tool it takes only
+lines again, but in a migration set up with --manifest it takes only
 scenario bodies, not args lines. A long line is cut and says how many characters
 it has; ata add does not take it then, so use --json, which holds it whole.
 

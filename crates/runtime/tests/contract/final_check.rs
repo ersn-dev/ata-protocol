@@ -469,7 +469,7 @@ for line in sys.stdin:
         }
     });
     fs::write(
-        root.join("tool/ata-tool.json"),
+        root.join("tool/ata-manifest.json"),
         canonical_json(&manifest).unwrap(),
     )
     .unwrap();
@@ -483,7 +483,7 @@ for line in sys.stdin:
     let mut runtime = Runtime::init(
         root.clone(),
         InitOptions {
-            tool: ToolSource::Manifest("tool/ata-tool.json".into()),
+            tool: ToolSource::Manifest("tool/ata-manifest.json".into()),
             source: None,
             target: Some("new".into()),
             workspace: "new".into(),
@@ -740,7 +740,7 @@ for line in sys.stdin:
             "targets": {"new": {"prepare": {"mode": "default", "command": ["python3", "prepare.py"]}, "policy": {"copy_scan": {"enabled": false}}, "driver": {"name": "mini", "version": "1.0.0", "execution": "batch", "command": ["python3", "driver.py"], "files": ["driver"], "inputs": {"artifacts": ["new"]}, "slots": target_slots}}}
         });
         fs::write(
-            root.join("tool/ata-tool.json"),
+            root.join("tool/ata-manifest.json"),
             canonical_json(&manifest).unwrap(),
         )
         .unwrap();
@@ -753,7 +753,7 @@ for line in sys.stdin:
         let mut runtime = Runtime::init(
             root.clone(),
             InitOptions {
-                tool: ToolSource::Manifest("tool/ata-tool.json".into()),
+                tool: ToolSource::Manifest("tool/ata-manifest.json".into()),
                 source: None,
                 target: Some("new".into()),
                 workspace: "new".into(),
@@ -865,7 +865,7 @@ for line in sys.stdin:
         "targets": {"new": {"prepare": {"mode": "default", "command": ["python3", "prepare.py"]}, "policy": {"copy_scan": {"enabled": false}}, "driver": {"name": "mini", "version": "1.0.0", "execution": "batch", "command": ["python3", "driver.py"], "files": ["driver"], "inputs": {"artifacts": ["new"]}, "slots": {"observations": ["stdout"]}}}}
     });
     fs::write(
-        root.join("tool/ata-tool.json"),
+        root.join("tool/ata-manifest.json"),
         canonical_json(&manifest).unwrap(),
     )
     .unwrap();
@@ -878,7 +878,7 @@ for line in sys.stdin:
     let mut runtime = Runtime::init(
         root.clone(),
         InitOptions {
-            tool: ToolSource::Manifest("tool/ata-tool.json".into()),
+            tool: ToolSource::Manifest("tool/ata-manifest.json".into()),
             source: None,
             target: Some("new".into()),
             workspace: "new".into(),

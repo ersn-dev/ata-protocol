@@ -66,7 +66,7 @@ impl Harness {
     fn run_in(&self, dir: &Path, args: &[&str], exit: i32) -> Value {
         let output = Command::new(ata_testkit::ata_bin())
             .current_dir(dir)
-            .env("ATA_TOOL_PATH", &self.tool_dir)
+            .env("ATA_MANIFEST_PATH", &self.tool_dir)
             .env("XDG_DATA_HOME", self.config.path())
             .arg("--json")
             .args(args)
@@ -139,7 +139,7 @@ fn three_stage_separate_env_gate_and_copy_scan() {
             "--authority",
             auth,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",
@@ -400,7 +400,7 @@ fn unchanged_gate_uses_cache_and_again_appends_forced_event() {
             "--authority",
             auth,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",
@@ -476,7 +476,7 @@ fn separate_env_respects_auto_set_contract_and_skip_remove_inputs() {
                 "--authority",
                 auth,
                 "start",
-                "--tool",
+                "--manifest",
                 "inc-fixture",
                 "--workspace",
                 "migrated",
@@ -560,7 +560,7 @@ fn separate_env_respects_auto_set_contract_and_skip_remove_inputs() {
 
         let sep_out = Command::new(ata_testkit::ata_bin())
             .current_dir(separate_dir.path())
-            .env("ATA_TOOL_PATH", &harness.tool_dir)
+            .env("ATA_MANIFEST_PATH", &harness.tool_dir)
             .env("XDG_DATA_HOME", harness.config.path())
             .args(["--authority", auth, "--final", "inc", "--env", "separate"])
             .output()
@@ -585,7 +585,7 @@ fn separate_env_respects_auto_set_contract_and_skip_remove_inputs() {
                 "--authority",
                 auth,
                 "start",
-                "--tool",
+                "--manifest",
                 "inc-fixture",
                 "--workspace",
                 "migrated",

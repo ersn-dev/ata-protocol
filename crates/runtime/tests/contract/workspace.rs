@@ -100,7 +100,7 @@ impl Project {
         );
         project.write("migrated/alias.py", "DATA = 'data'\n");
 
-        let manifest = include_str!("../../../testkit/fixtures/inc/ata-tool.json");
+        let manifest = include_str!("../../../testkit/fixtures/inc/ata-manifest.json");
         let mut manifest = parse_strict(manifest).unwrap();
         manifest["original_files"] = json!({"old": "src"});
         manifest["shared_files"] = json!({"data": "data"});

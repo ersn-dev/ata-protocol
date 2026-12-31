@@ -207,8 +207,8 @@ impl StartReport {
                 "After each part, compare both programs on the recorded inputs: ata diff".into(),
                 "Add more inputs at any time: ata add FILE. Each line of FILE is one input: {\"args\": [\"round\", \"2.5\"], \"stdin\": \"text\"}. Give inputs at every limit in the old program.".into(),
                 "For many inputs, give a script that prints them: ata add \"python3 more.py\" --as generator. Both ata diff and ata --final run saved generators.".into(),
-                "Write {\"vary\": \"2.5\"} instead of \"2.5\", and ata diff tries other values there as well.".into(),
-                "Mark only what can do no harm whatever stands there: no file name, no record number, no limit for deleting.".into(),
+                "ATA varies data values automatically; wrap a value in {\"fixed\": ...} to keep it fixed (or {\"vary\": ...} to vary one that stayed fixed).".into(),
+                "Lock anything that could do harm if varied (file names, record numbers, delete limits) with {\"fixed\": ...}.".into(),
             ]);
         } else {
             guide.extend([
@@ -686,7 +686,7 @@ fn update_generated_setup(
         .map_err(|err| invalid(err.message))?;
 
     // When the old side or shared files changed, verify that the updated old program runs cleanly
-    // and deterministically on visible recorded inputs BEFORE mutating `ata/ata-tool.json` or the
+    // and deterministically on visible recorded inputs BEFORE mutating `ata/ata-manifest.json` or the
     // pinned snapshot.
     let old_or_shared_changed = pinned.as_ref().is_none_or(|pinned| {
         pinned.get("sources") != plan.manifest.get("sources")
@@ -814,7 +814,7 @@ fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<(), ApiError> {
     let pid = std::process::id();
     let mut created = None;
     for attempt in 0..64u32 {
-        let candidate = parent.join(format!(".ata-tool.json.tmp-{pid}-{attempt}"));
+        let candidate = parent.join(format!(".ata-manifest.json.tmp-{pid}-{attempt}"));
         match fs::File::create_new(&candidate) {
             Ok(file) => {
                 created = Some((candidate, file));
@@ -889,7 +889,10 @@ fn require_same_commands(
 /// Refuse a manifest other than the one that the session was set up with.
 fn require_same_tool(root: &Path, session: &Session, given: &InitOptions) -> Result<(), ApiError> {
     let (option, is_same) = match &given.tool {
-        ToolSource::Installed(name) => ("--tool is", session.tool.as_ref() == Some(name)),
+        ToolSource::Installed(name) => (
+            "--manifest is",
+            session.manifest_name.as_ref() == Some(name),
+        ),
         ToolSource::Manifest(path) => {
             let (_, path) = resolve_manifest_path(root, path)?;
             ("--manifest is", session.manifest == Some(path))

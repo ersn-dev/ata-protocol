@@ -102,7 +102,7 @@ fn setup(project: &Project) -> (String, String, Vec<String>) {
     let snapshots = log.lines().filter(|line| line.contains("snapshot_digest"));
     (
         project.read("ata/inputs.jsonl"),
-        project.read("ata/ata-tool.json"),
+        project.read("ata/ata-manifest.json"),
         snapshots.map(str::to_owned).collect(),
     )
 }
@@ -387,9 +387,9 @@ fn another_session_after_the_review_is_refused() {
 fn another_live_manifest_after_the_review_is_refused() {
     let project = live_migration();
     let recovery = review(&project);
-    let mut manifest = parse_strict(&project.read("ata/ata-tool.json")).unwrap();
+    let mut manifest = parse_strict(&project.read("ata/ata-manifest.json")).unwrap();
     manifest["sources"]["old"]["driver"]["env"] = json!({"PYTHONPATH": "lib"});
-    project.write("ata/ata-tool.json", &manifest.to_string());
+    project.write("ata/ata-manifest.json", &manifest.to_string());
     refuses(&project, recovery);
 }
 
@@ -545,7 +545,7 @@ fn a_lost_recording_without_a_pool_comes_back_in_the_ways_that_the_message_names
 #[test]
 fn a_copy_that_writes_one_place_twice_is_unusable() {
     let cases: [(&[&str], &str); 2] = [
-        (&["ata-tool.json"], "place of the manifest"),
+        (&["ata-manifest.json"], "place of the manifest"),
         (&["a/../extra", "extra"], "twice"),
     ];
     for (paths, said) in cases {
@@ -616,14 +616,14 @@ fn live_migration() -> Project {
     let written = Project::new();
     written.start(&[], 0);
     let project = Project::new();
-    for file in ["ata/ata-tool.json", "ata/inputs.jsonl"] {
+    for file in ["ata/ata-manifest.json", "ata/inputs.jsonl"] {
         project.write(file, &written.read(file));
     }
     project.ata(
         &[
             "start",
             "--manifest",
-            "ata/ata-tool.json",
+            "ata/ata-manifest.json",
             "--workspace",
             "port",
             "--no-snapshot",

@@ -176,7 +176,7 @@ fn started() -> (Project, String) {
     project.write("service/app.py", APP);
     project.write("data/db.json", DB);
     project.write("port/app.py", PORT);
-    project.write("tool/ata-tool.json", &manifest().to_string());
+    project.write("tool/ata-manifest.json", &manifest().to_string());
     project.write("tool/pool.jsonl", "");
     let post = json!({"action": "request", "input": {"$map": [
         ["method", "POST"],
@@ -201,7 +201,7 @@ fn started() -> (Project, String) {
         &[
             "start",
             "--manifest",
-            "tool/ata-tool.json",
+            "tool/ata-manifest.json",
             "--workspace",
             "port",
             "--inputs",

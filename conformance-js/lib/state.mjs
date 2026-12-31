@@ -22,11 +22,11 @@ const covers = (mode, action) => isMode(mode) && coveredActions[mode].includes(a
 
 function session(record) {
   fields(record, ['schema', 'project_id', 'target', 'workspace'],
-    ['schema', 'project_id', 'tool', 'manifest', 'target', 'source', 'snapshot', 'workspace']);
+    ['schema', 'project_id', 'manifest_name', 'manifest', 'target', 'source', 'snapshot', 'workspace']);
   requireThat(record.schema === sessionVersion && isString(record.project_id)
     && /^[a-f0-9]{32}(?![\s\S])/u.test(record.project_id), 'invalid session identity');
-  requireThat(own(record, 'tool') !== own(record, 'manifest'), 'session must specify exactly one of tool or manifest');
-  if (own(record, 'tool')) requireThat(isName(record.tool), 'invalid tool name');
+  requireThat(own(record, 'manifest_name') !== own(record, 'manifest'), 'session must specify exactly one of manifest_name or manifest');
+  if (own(record, 'manifest_name')) requireThat(isName(record.manifest_name), 'invalid manifest_name');
   if (own(record, 'manifest')) {
     requireThat(isString(record.manifest) && record.manifest.split('/').every(isPathPart), 'invalid manifest path');
   }

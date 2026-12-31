@@ -80,7 +80,7 @@ pub struct EvidenceItem {
     /// Policy check name that requested this item, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<String>,
-    /// Evidence kind (`"differential"` or an `x-` extension kind).
+    /// Evidence kind (`"differential"`, `"independence"`, or an `x-` extension kind).
     pub kind: String,
     /// Human-readable claim evaluated by the checker.
     pub claim: String,

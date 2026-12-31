@@ -197,12 +197,15 @@ fn a_changed_original_after_a_check_without_it_is_not_done() {
 fn a_unit_with_only_new_requirements_is_not_told_to_record() {
     let model = started();
     let project = Project::new();
-    project.write("ata/ata-tool.json", &model.read("ata/ata-tool.json"));
+    project.write(
+        "ata/ata-manifest.json",
+        &model.read("ata/ata-manifest.json"),
+    );
     project.write("ata/inputs.jsonl", "");
     let start = [
         "start",
         "--manifest",
-        "ata/ata-tool.json",
+        "ata/ata-manifest.json",
         "--workspace",
         "port",
     ];
@@ -388,7 +391,7 @@ fn the_last_diff_is_a_working_result_and_a_damaged_one_is_left_out() {
 #[test]
 fn the_note_of_the_manifest_is_shown_bound_and_kept() {
     let project = started();
-    let manifest = "ata/ata-tool.json";
+    let manifest = "ata/ata-manifest.json";
     let mut noted = parse_strict(&project.read(manifest)).unwrap();
     let replace = |noted: &Value| {
         project.write(manifest, &noted.to_string());
@@ -427,7 +430,7 @@ fn the_checkers_of_the_target_are_listed_as_a_policy_names_them() {
     assert_eq!(status(&project)["checkers"], json!([]));
     assert!(!text(&project).contains("Checkers"));
 
-    let manifest = "ata/ata-tool.json";
+    let manifest = "ata/ata-manifest.json";
     let mut checked = parse_strict(&project.read(manifest)).unwrap();
     project.write("ata/lint.py", "raise SystemExit(0)\n");
     checked["targets"]["new"]["files"] = json!({"lint": "lint.py"});

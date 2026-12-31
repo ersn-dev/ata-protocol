@@ -74,10 +74,10 @@ fn shipped_manifests_satisfy_the_manifest_schema() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut manifests: Vec<_> = fs::read_dir(root.join("examples"))
         .unwrap()
-        .map(|entry| entry.unwrap().path().join("ata-tool.json"))
+        .map(|entry| entry.unwrap().path().join("ata-manifest.json"))
         .filter(|path| path.is_file())
         .collect();
-    manifests.push(root.join("crates/testkit/fixtures/inc/ata-tool.json"));
+    manifests.push(root.join("crates/testkit/fixtures/inc/ata-manifest.json"));
     assert!(manifests.len() >= 3);
     for path in manifests {
         let manifest = parse_strict(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -331,4 +331,24 @@ fn manifest_schema_checks_project_files_and_who_may_receive_them() {
         "version": "1", "command": ["python3"], "files": ["pool"], "bound": ["shared.data"],
     }});
     assert!(with("/targets/python", "checkers", checker));
+}
+
+#[test]
+fn manifest_schema_accepts_independence_kind_and_host_binding() {
+    let validator = validator();
+    let mut manifest = base_manifest();
+    manifest["targets"]["python"]["checkers"] = json!({
+        "no-orig": {
+            "version": "1",
+            "kind": "independence",
+            "command": ["python3"],
+            "files": ["pool"],
+            "bound": ["host", "target-artifact"],
+        }
+    });
+    let errors: Vec<_> = validator
+        .iter_errors(&manifest)
+        .map(|err| err.to_string())
+        .collect();
+    assert!(errors.is_empty(), "manifest errors: {errors:?}");
 }

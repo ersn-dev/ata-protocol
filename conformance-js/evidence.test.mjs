@@ -75,7 +75,7 @@ function validateArm(arm) {
           && ['user', 'auto', 'skip', 'tool'].includes(outcome.accepted_by), 'invalid accepted_by');
       }
       if (own(outcome, 'differences')) {
-        requireThat(!['meets-requirement', 'missing', 'not-run'].includes(outcome.status),
+        requireThat(!['missing', 'not-run'].includes(outcome.status),
           `${outcome.status} compares nothing with the baseline`);
         requireThat(Array.isArray(outcome.differences) && outcome.differences.length >= 1,
           'differences must be non-empty');

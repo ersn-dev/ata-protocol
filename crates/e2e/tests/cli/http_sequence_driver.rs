@@ -213,7 +213,7 @@ fn service_manifest() -> Value {
 fn ata_diff_compares_an_http_service_with_the_recording() {
     let project = Project::new();
     project.write("service/app.py", APP);
-    project.write("tool/ata-tool.json", &service_manifest().to_string());
+    project.write("tool/ata-manifest.json", &service_manifest().to_string());
     project.write("tool/pool.jsonl", "");
     let body = |title: &str, read: &str| {
         json!({
@@ -234,7 +234,7 @@ fn ata_diff_compares_an_http_service_with_the_recording() {
     };
     let lines = [body("one", "/items/{item}"), body("two", "/items/99")];
     project.write("bodies.jsonl", &format!("{}\n{}\n", lines[0], lines[1]));
-    let start = "start --manifest tool/ata-tool.json --workspace port --inputs bodies.jsonl";
+    let start = "start --manifest tool/ata-manifest.json --workspace port --inputs bodies.jsonl";
     project.ata(&start.split(' ').collect::<Vec<_>>(), 0);
 
     // There is no new service yet.
@@ -289,7 +289,7 @@ fn http_service_example_runs_with_ata_cli() {
     let ata_cmd = |args: &[&str]| {
         let mut cmd = Command::new(ata_testkit::ata_bin());
         cmd.current_dir(root.path())
-            .env("ATA_TOOL_PATH", &examples)
+            .env("ATA_MANIFEST_PATH", &examples)
             .env("XDG_DATA_HOME", data.path())
             .env("ATA_AUTHORITY_DIR", data.path().join("authority"))
             .args(args);
@@ -309,7 +309,13 @@ fn http_service_example_runs_with_ata_cli() {
 
     // `x-request-id` is random, so the first start proposes to check only its type, and records.
     let started = ata_json(
-        &["start", "--tool", "http-service", "--workspace", "migrated"],
+        &[
+            "start",
+            "--manifest",
+            "http-service",
+            "--workspace",
+            "migrated",
+        ],
         0,
     );
     assert_eq!(started["recording"]["pending"], json!([]), "{started}");
@@ -413,9 +419,9 @@ fn http_service_sealed_batch_uses_valid_mutated_requests() {
         fs::copy(http_service.join(file), tool_dir.join(file)).unwrap();
     }
     let mut manifest =
-        parse_strict(&fs::read_to_string(http_service.join("ata-tool.json")).unwrap()).unwrap();
+        parse_strict(&fs::read_to_string(http_service.join("ata-manifest.json")).unwrap()).unwrap();
     manifest["targets"]["drafts"]["policy"] = json!({"sealed": {"batch_size": 12}});
-    fs::write(tool_dir.join("ata-tool.json"), manifest.to_string()).unwrap();
+    fs::write(tool_dir.join("ata-manifest.json"), manifest.to_string()).unwrap();
 
     fs::create_dir_all(root.path().join("drafts")).unwrap();
     fs::copy(
@@ -427,7 +433,7 @@ fn http_service_sealed_batch_uses_valid_mutated_requests() {
     let ata_json = |args: &[&str], exit: i32| -> Value {
         let output = Command::new(ata_testkit::ata_bin())
             .current_dir(root.path())
-            .env("ATA_TOOL_PATH", tools.path())
+            .env("ATA_MANIFEST_PATH", tools.path())
             .env("XDG_DATA_HOME", data.path())
             .env("ATA_AUTHORITY_DIR", data.path().join("authority"))
             .args(args)
@@ -445,7 +451,13 @@ fn http_service_sealed_batch_uses_valid_mutated_requests() {
     };
 
     let started = ata_json(
-        &["start", "--tool", "http-service", "--workspace", "migrated"],
+        &[
+            "start",
+            "--manifest",
+            "http-service",
+            "--workspace",
+            "migrated",
+        ],
         0,
     );
     assert_eq!(started["recording"]["pending"], json!([]), "{started}");
@@ -476,7 +488,7 @@ fn http_service_sealed_batch_uses_valid_mutated_requests() {
         &{
             let mut cmd = Command::new(ata_testkit::ata_bin());
             cmd.current_dir(root.path())
-                .env("ATA_TOOL_PATH", tools.path())
+                .env("ATA_MANIFEST_PATH", tools.path())
                 .env("XDG_DATA_HOME", data.path())
                 .env("ATA_AUTHORITY_DIR", data.path().join("authority"))
                 .args(["decide", proposal_id, "--approve"]);

@@ -82,7 +82,7 @@ impl Runtime {
                 if !is_name(&name) {
                     return Err(ApiError {
                         code: ErrorCode::InvalidRequest,
-                        message: format!("invalid tool name {name:?}"),
+                        message: format!("invalid manifest name {name:?}"),
                     });
                 }
                 let handle = load(
@@ -154,7 +154,7 @@ impl Runtime {
         );
         let session = kernel
             .init(InitRequest {
-                tool: tool_name,
+                manifest_name: tool_name,
                 manifest: manifest_rel,
                 source: options.source,
                 target,
@@ -400,7 +400,7 @@ fn load_snapshotted_tool(
 
 /// Load the manifest of a materialized snapshot. Runs nothing.
 pub(crate) fn load_copy(manifest_path: PathBuf, session: &Session) -> Result<Tool, ApiError> {
-    match &session.tool {
+    match &session.manifest_name {
         Some(name) => Tool::load(manifest_path, name.clone(), Some(&session.target)),
         None => Tool::load_manifest(manifest_path, Some(&session.target)),
     }
@@ -413,7 +413,7 @@ pub(crate) fn load_live_tool(
     session: &Session,
     config: &RuntimeConfig,
 ) -> Result<Tool, ApiError> {
-    match (&session.tool, &session.manifest) {
+    match (&session.manifest_name, &session.manifest) {
         (Some(name), None) => load(
             name,
             Some(&session.target),
@@ -427,7 +427,7 @@ pub(crate) fn load_live_tool(
         }
         _ => Err(ApiError {
             code: ErrorCode::InvalidStateFile,
-            message: "session must specify exactly one of tool or manifest".into(),
+            message: "session must specify exactly one of manifest_name or manifest".into(),
         }),
     }
 }
@@ -624,7 +624,7 @@ pub(crate) fn project_root(project: PathBuf) -> Result<PathBuf, ApiError> {
 }
 
 pub(crate) fn tool_roots() -> (Vec<PathBuf>, bool) {
-    if let Some(paths) = env::var_os("ATA_TOOL_PATH") {
+    if let Some(paths) = env::var_os("ATA_MANIFEST_PATH") {
         let roots = env::split_paths(&paths)
             .filter(|path| !path.as_os_str().is_empty())
             .collect();
@@ -642,7 +642,7 @@ pub(crate) fn tool_roots() -> (Vec<PathBuf>, bool) {
     (
         config
             .into_iter()
-            .map(|path| path.join("ata/tools"))
+            .map(|path| path.join("ata/manifests"))
             .collect(),
         false,
     )

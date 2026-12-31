@@ -507,7 +507,7 @@ fn multi_source_manifest_pools_targets_discover_and_snapshot() {
 
     // Snapshot captures manifest and every bound file sorted and deduplicated.
     let (snapshot, objects) = loaded.capture_snapshot().unwrap();
-    assert_eq!(snapshot.schema, ata_types::state::TOOL_SNAPSHOT_SCHEMA);
+    assert_eq!(snapshot.schema, ata_types::state::MANIFEST_SNAPSHOT_SCHEMA);
     assert!(snapshot.files.iter().any(|f| f.path == "driver.py"));
     assert!(snapshot.files.iter().any(|f| f.path == "pool.jsonl"));
     assert!(snapshot.files.iter().any(|f| f.path == "pool2.jsonl"));

@@ -1,5 +1,5 @@
-//! The tool manifest: reads and validates `ata-tool.json`, resolves bindings and drivers, and
-//! computes the revisions and evidence identities that bind a tool to a session.
+//! The manifest: reads and validates `ata-manifest.json`, resolves bindings and drivers, and
+//! computes the revisions and evidence identities that bind a manifest to a session.
 
 use std::{
     borrow::Cow,

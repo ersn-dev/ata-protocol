@@ -220,7 +220,7 @@ fn the_final_report_sums_up_the_log_and_names_what_was_added() {
 fn checkers_and_drivers_that_bind_files_are_named_as_added() {
     let project = Project::new();
     project.start(&[], 0);
-    let mut manifest = parse_strict(&project.read("ata/ata-tool.json")).unwrap();
+    let mut manifest = parse_strict(&project.read("ata/ata-manifest.json")).unwrap();
     manifest["targets"]["new"]["files"] = json!({"checker": "checker.py"});
     manifest["targets"]["new"]["driver"]["files"] = json!(["checker"]);
     manifest["targets"]["new"]["checkers"] = json!({
@@ -231,7 +231,7 @@ fn checkers_and_drivers_that_bind_files_are_named_as_added() {
         }
     });
     project.write(
-        "ata/ata-tool.json",
+        "ata/ata-manifest.json",
         &(canonical_json(&manifest).unwrap() + "\n"),
     );
     project.write(

@@ -22,7 +22,7 @@ use crate::diff::{inside, invalid, join, leaves, matches, split, value_start};
 
 /// The folder for the files that `ata start` writes.
 pub(super) const FOLDER: &str = "ata";
-pub(crate) const MANIFEST: &str = "ata/ata-tool.json";
+pub(crate) const MANIFEST: &str = "ata/ata-manifest.json";
 pub(super) const POOL: &str = "ata/inputs.jsonl";
 /// The only unit and the only source of a manifest written here.
 pub(crate) const UNIT: &str = "main";

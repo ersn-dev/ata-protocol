@@ -206,7 +206,7 @@ fn hidden_inputs_are_left_out_of_the_count_and_the_example() {
         command
             .args(args)
             .current_dir(project.path())
-            .env("ATA_TOOL_PATH", &tool)
+            .env("ATA_MANIFEST_PATH", &tool)
             .env("ATA_AUTHORITY_DIR", config.path().join("authority"));
         command
     };
@@ -222,7 +222,13 @@ fn hidden_inputs_are_left_out_of_the_count_and_the_example() {
     };
 
     run(
-        &["start", "--tool", "inc-fixture", "--workspace", "migrated"],
+        &[
+            "start",
+            "--manifest",
+            "inc-fixture",
+            "--workspace",
+            "migrated",
+        ],
         0,
     );
     let write = |path: &str, text: &str| {

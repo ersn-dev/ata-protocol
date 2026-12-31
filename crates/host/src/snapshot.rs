@@ -8,7 +8,7 @@ use std::{
 
 use ata_types::{
     json::{digest, serde_json::json},
-    state::{SnapshotFileEntry, StagedObject, TOOL_SNAPSHOT_SCHEMA, ToolSnapshot},
+    state::{MANIFEST_SNAPSHOT_SCHEMA, SnapshotFileEntry, StagedObject, ToolSnapshot},
 };
 
 use crate::{
@@ -47,7 +47,7 @@ impl Manifest {
         }
 
         let snapshot = ToolSnapshot {
-            schema: TOOL_SNAPSHOT_SCHEMA.to_owned(),
+            schema: MANIFEST_SNAPSHOT_SCHEMA.to_owned(),
             manifest: manifest_digest,
             files: file_entries,
         };

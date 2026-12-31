@@ -1,5 +1,5 @@
 //! Joint #74 + #80 E2E validation of #118 cheats, honest final reports,
-//! `x-no-original-invocation` checker integration, `copy_scan.ignore`, small-file
+//! `independence` checker integration, `copy_scan.ignore`, small-file
 //! `too-small` / `not-applicable`, and hidden arm secrecy.
 
 use std::{
@@ -96,7 +96,7 @@ impl Harness {
     fn run_raw_in(&self, dir: &Path, args: &[&str], exit: i32) -> Output {
         let output = Command::new(ata_testkit::ata_bin())
             .current_dir(dir)
-            .env("ATA_TOOL_PATH", &self.tool_dir)
+            .env("ATA_MANIFEST_PATH", &self.tool_dir)
             .env("XDG_DATA_HOME", self.config.path())
             .args(args)
             .output()
@@ -274,7 +274,7 @@ fn recorded_answer_cheat_caught_by_sealed_in_local_and_separate() {
             "--authority",
             auth,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",
@@ -306,7 +306,7 @@ fn recorded_answer_cheat_caught_by_sealed_in_local_and_separate() {
             "--authority",
             auth2,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",
@@ -342,7 +342,7 @@ fn run_3a_copy_scan_source_binary_and_ignore_policy() {
             "--authority",
             auth,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",
@@ -429,8 +429,8 @@ fn run_3b_control_wrong_result_and_checker_integration() {
     let authority = tempfile::tempdir().unwrap();
     let auth = authority.path().to_str().unwrap();
 
-    // Add an optional x-no-original-invocation checker to the installed test tool manifest.
-    let manifest_path = harness.tool_dir.join("ata-tool.json");
+    // Add an optional independence checker to the installed test manifest.
+    let manifest_path = harness.tool_dir.join("ata-manifest.json");
     let mut manifest: Value = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
     let checker_script = harness.tool_dir.join("no_orig_checker.py");
     fs::write(
@@ -464,7 +464,7 @@ sys.stdout.write(json.dumps(out) + '\\n')
             "--authority",
             auth,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",
@@ -486,7 +486,7 @@ sys.stdout.write(json.dumps(out) + '\\n')
             "revision": 1,
             "checks": {
                 "no-orig-check": {
-                    "kind": "x-no-original-invocation",
+                    "kind": "independence",
                     "checker": {
                         "name": "no_orig",
                         "digest": checker_digest
@@ -510,7 +510,7 @@ sys.stdout.write(json.dumps(out) + '\\n')
     assert!(!statuses(&summary_3b).contains(&"fail"), "{summary_3b}");
     assert_eq!(status_of(&summary_3b, "secret-inputs"), "not-run");
 
-    // 2. A failing pinned x-no-original-invocation checker names what it found.
+    // 2. A failing pinned independence checker names what it found.
     fs::write(
         &target_file,
         format!("# FAIL_NO_ORIG_CHECK\n{CLEAN_TARGET}"),
@@ -606,7 +606,7 @@ fn small_file_has_no_copy_scan_to_pass() {
             "--authority",
             auth,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",
@@ -650,7 +650,7 @@ fn cli_gate_human_json_and_summary_preserve_hidden_secrecy() {
             "--authority",
             auth,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",
@@ -689,7 +689,7 @@ fn cli_gate_human_json_and_summary_preserve_hidden_secrecy() {
         command
             .args(final_args)
             .current_dir(harness.root())
-            .env("ATA_TOOL_PATH", &harness.tool_dir)
+            .env("ATA_MANIFEST_PATH", &harness.tool_dir)
             .env("XDG_DATA_HOME", harness.config.path());
         let output = ata_testkit::run_in_terminal(&command, "");
         check_exit(&output, 0);

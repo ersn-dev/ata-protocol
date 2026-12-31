@@ -378,7 +378,7 @@ fn a_forgotten_file_or_variable_is_named_and_nothing_is_set_up() {
     let answer = run(&["--pass-env", "RATE_2"], Some("71234"), 0);
     assert_eq!(answer["variables"], json!(["PATH", "RATE_2"]));
     // Names are written, values are not.
-    let manifest = project.read("ata/ata-tool.json");
+    let manifest = project.read("ata/ata-manifest.json");
     assert!(manifest.contains("RATE_2") && !manifest.contains("71234"));
 }
 
@@ -409,20 +409,20 @@ fn a_program_that_always_fails_is_recorded_with_a_warning() {
 #[test]
 fn files_that_are_not_from_ata_stay_as_they_are() {
     let project = Project::new();
-    project.write("ata/ata-tool.json", "{\"name\":\"mine\"}");
+    project.write("ata/ata-manifest.json", "{\"name\":\"mine\"}");
     let message = project.stops(&START[1..]);
     assert!(
-        message.contains("--manifest ata/ata-tool.json"),
+        message.contains("--manifest ata/ata-manifest.json"),
         "{message}"
     );
-    assert_eq!(project.read("ata/ata-tool.json"), "{\"name\":\"mine\"}");
+    assert_eq!(project.read("ata/ata-manifest.json"), "{\"name\":\"mine\"}");
 
     // A start that was killed after it had written its files goes on.
     let other = Project::new();
     other.start(&[], 0);
     fs::write(
-        project.path("ata/ata-tool.json"),
-        other.read("ata/ata-tool.json"),
+        project.path("ata/ata-manifest.json"),
+        other.read("ata/ata-manifest.json"),
     )
     .unwrap();
     project.write("ata/notes.txt", "mine");
@@ -460,11 +460,11 @@ fn a_second_start_goes_on_and_never_changes_the_migration() {
             "--shared is",
         ),
         (
-            "--manifest|port/ata-tool.json|--workspace|port",
+            "--manifest|port/ata-manifest.json|--workspace|port",
             "--manifest is",
         ),
     ] {
-        project.write("port/ata-tool.json", "{}");
+        project.write("port/ata-manifest.json", "{}");
         let message = project.stops(&args.split('|').collect::<Vec<_>>());
         assert!(message.contains(expected), "{message}");
         assert!(message.contains("another folder"), "{message}");
@@ -639,7 +639,7 @@ fn links_are_followed_only_inside_the_project() {
     symlink(outside.path(), project.path("ata")).unwrap();
     let message = project.stops(&START[1..]);
     assert!(message.contains("not an ordinary folder"), "{message}");
-    assert!(!outside.path().join("ata-tool.json").exists());
+    assert!(!outside.path().join("ata-manifest.json").exists());
 }
 
 #[test]
@@ -650,9 +650,15 @@ fn a_manifest_that_exists_is_started_as_it_is() {
     install_test_tool(tools.join("inc-fixture"), &[-1, 1], &["result"]);
     let ata = |args: &[&str], exit| {
         let mut command = project.command(args);
-        json_of(command.env("ATA_TOOL_PATH", &tools).arg("--json"), exit)
+        json_of(command.env("ATA_MANIFEST_PATH", &tools).arg("--json"), exit)
     };
-    let start = ["start", "--tool", "inc-fixture", "--workspace", "migrated"];
+    let start = [
+        "start",
+        "--manifest",
+        "inc-fixture",
+        "--workspace",
+        "migrated",
+    ];
     let refused = ata(&[&start[..], &["--inputs", "inputs.jsonl"]].concat(), 2);
     assert!(
         refused["message"]
@@ -702,7 +708,7 @@ fn the_answer_for_a_person_shows_the_way_on() {
         "on the recorded inputs: ata diff\n",
         "ata add FILE",
         "ata add \"python3 more.py\" --as generator",
-        "{\"vary\": \"2.5\"}",
+        "ATA varies data values automatically; wrap a value in {\"fixed\": ...}",
         "\nNext: write the new program in port",
     ] {
         assert!(shown.contains(part), "{part}\n{shown}");
@@ -1099,7 +1105,7 @@ fn start_again_keeps_folders_fixed_and_refuses_non_generated_manifests() {
     project.write("other_new/new.py", RIGHT);
     project.start(&[], 0);
 
-    let manifest_before = project.read("ata/ata-tool.json");
+    let manifest_before = project.read("ata/ata-manifest.json");
     let diff_before = project.read(".ata/work/diff.json");
 
     for (args, expected) in [
@@ -1164,7 +1170,7 @@ fn start_again_keeps_folders_fixed_and_refuses_non_generated_manifests() {
         let msg = err["message"].as_str().unwrap();
         assert!(msg.contains(expected), "{args:?}: {msg}");
     }
-    assert_eq!(project.read("ata/ata-tool.json"), manifest_before);
+    assert_eq!(project.read("ata/ata-manifest.json"), manifest_before);
     assert_eq!(project.read(".ata/work/diff.json"), diff_before);
     assert_eq!(project.ata(&[], 0)["setup_changes"], 0);
 
@@ -1185,14 +1191,19 @@ fn start_again_keeps_folders_fixed_and_refuses_non_generated_manifests() {
     assert!(msg.contains("--new is"), "{msg}");
     assert!(msg.contains("--again"), "{msg}");
 
-    // Non-generated manifest (`--tool`) refuses `ata start --again --old ... --new ...`.
+    // Non-generated manifest (shared name via `--manifest`) refuses `ata start --again --old ... --new ...`.
     let tool_project = Project::new();
     tool_project.write("src/subject.py", INC_PROGRAM);
     let tools = tool_project.config.path().join("tools");
     install_test_tool(tools.join("inc-fixture"), &[-1, 1], &["result"]);
-    let mut init_cmd =
-        tool_project.command(&["start", "--tool", "inc-fixture", "--workspace", "migrated"]);
-    json_of(init_cmd.env("ATA_TOOL_PATH", &tools).arg("--json"), 0);
+    let mut init_cmd = tool_project.command(&[
+        "start",
+        "--manifest",
+        "inc-fixture",
+        "--workspace",
+        "migrated",
+    ]);
+    json_of(init_cmd.env("ATA_MANIFEST_PATH", &tools).arg("--json"), 0);
 
     let mut refused_cmd = tool_project.command(&[
         "start",
@@ -1204,19 +1215,22 @@ fn start_again_keeps_folders_fixed_and_refuses_non_generated_manifests() {
         "--shared",
         "data",
     ]);
-    let refused = json_of(refused_cmd.env("ATA_TOOL_PATH", &tools).arg("--json"), 2);
+    let refused = json_of(
+        refused_cmd.env("ATA_MANIFEST_PATH", &tools).arg("--json"),
+        2,
+    );
     let msg = refused["message"].as_str().unwrap();
     assert!(msg.contains("ata snapshot"), "{msg}");
 
     // Non-generated manifest (`--manifest`) also refuses `ata start --again --old ... --new ...`.
     let manifest_project = Project::new();
-    manifest_project.write("mine/ata-tool.json", &manifest_before);
+    manifest_project.write("mine/ata-manifest.json", &manifest_before);
     manifest_project.write("mine/inputs.jsonl", "");
     manifest_project.ata(
         &[
             "start",
             "--manifest",
-            "mine/ata-tool.json",
+            "mine/ata-manifest.json",
             "--workspace",
             "port",
         ],
@@ -1446,7 +1460,7 @@ fn start_again_under_skip_mode_records_immediately_and_waits_after_rejection() {
 fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
     let model = Project::new();
     model.start(&[], 0);
-    let base_manifest: Value = parse_strict(&model.read("ata/ata-tool.json")).unwrap();
+    let base_manifest: Value = parse_strict(&model.read("ata/ata-manifest.json")).unwrap();
     let failing_checker = "import json, sys\nsys.stdin.read()\nprint(json.dumps({'ok': {'claim': 'must pass', 'status': 'fail'}}))\n";
 
     let pool_line = |arg: &str| {
@@ -1461,7 +1475,7 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
         format!("{}\n", canonical_json(&scenario.to_json()).unwrap())
     };
 
-    // (a) User-authored manifest at `ata/ata-tool.json` with `"name": "migration"`, a mandatory
+    // (a) User-authored manifest at `ata/ata-manifest.json` with `"name": "migration"`, a mandatory
     // failing checker, and `targets.new.policy.hidden_count: 1`, initialized via `--manifest`.
     let custom = Project::new();
     let mut custom_manifest = base_manifest.clone();
@@ -1475,19 +1489,19 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
     });
     custom_manifest["targets"]["new"]["policy"] = json!({"hidden_count": 1});
     let custom_manifest_text = canonical_json(&custom_manifest).unwrap() + "\n";
-    custom.write("ata/ata-tool.json", &custom_manifest_text);
+    custom.write("ata/ata-manifest.json", &custom_manifest_text);
     custom.write("ata/checker.py", failing_checker);
     custom.write(
         "ata/inputs.jsonl",
         &format!("{}{}", pool_line("2"), pool_line("5")),
     );
 
-    // Fresh `--manifest` initialization prints ToolDefaults even at `ata/ata-tool.json`.
+    // Fresh `--manifest` initialization prints ToolDefaults even at `ata/ata-manifest.json`.
     let init_human = custom
         .command(&[
             "start",
             "--manifest",
-            "ata/ata-tool.json",
+            "ata/ata-manifest.json",
             "--workspace",
             "port",
         ])
@@ -1526,7 +1540,7 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
             .contains("ata snapshot"),
         "{refused_custom}"
     );
-    assert_eq!(custom.read("ata/ata-tool.json"), custom_manifest_text);
+    assert_eq!(custom.read("ata/ata-manifest.json"), custom_manifest_text);
     assert_eq!(custom.ata(&[], 0)["setup_changes"], 0);
     let gate_custom = custom.ata(&["--final"], 1);
     assert_eq!(
@@ -1540,7 +1554,7 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
     let hardened = Project::new();
     hardened.start(&[], 0);
     hardened.write("ata/checker.py", failing_checker);
-    hardened.write("ata/ata-tool.json", &custom_manifest_text);
+    hardened.write("ata/ata-manifest.json", &custom_manifest_text);
     hardened.replace_snapshot();
 
     let refused_hardened = hardened.ata(
@@ -1563,21 +1577,21 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
             .contains("ata snapshot"),
         "{refused_hardened}"
     );
-    assert_eq!(hardened.read("ata/ata-tool.json"), custom_manifest_text);
+    assert_eq!(hardened.read("ata/ata-manifest.json"), custom_manifest_text);
     let status_hardened = hardened.ata(&[], 0);
     assert_eq!(status_hardened["setup_changes"], 1, "{status_hardened}");
 
-    // (c) A pool-backed manifest at `ata/ata-tool.json` with identical generated shape but non-empty
+    // (c) A pool-backed manifest at `ata/ata-manifest.json` with identical generated shape but non-empty
     // `ata/inputs.jsonl` initialized via `--manifest` also refuses `ata start --again --old ...`.
     let pooled = Project::new();
-    let base_text = model.read("ata/ata-tool.json");
-    pooled.write("ata/ata-tool.json", &base_text);
+    let base_text = model.read("ata/ata-manifest.json");
+    pooled.write("ata/ata-manifest.json", &base_text);
     pooled.write("ata/inputs.jsonl", &pool_line("2"));
     pooled.ata(
         &[
             "start",
             "--manifest",
-            "ata/ata-tool.json",
+            "ata/ata-manifest.json",
             "--workspace",
             "port",
         ],
@@ -1603,7 +1617,7 @@ fn start_again_refuses_custom_or_hardened_manifest_at_default_path() {
             .contains("ata snapshot"),
         "{refused_pooled}"
     );
-    assert_eq!(pooled.read("ata/ata-tool.json"), base_text);
+    assert_eq!(pooled.read("ata/ata-manifest.json"), base_text);
 }
 
 #[test]
@@ -1618,7 +1632,7 @@ fn start_again_with_nondeterministic_old_leaves_manifest_and_snapshot_untouched(
     assert_eq!(gate["units"][0]["event"]["passed"], true, "{gate}");
     assert_eq!(project.unit()["state"], "done");
 
-    let manifest_before = project.read("ata/ata-tool.json");
+    let manifest_before = project.read("ata/ata-manifest.json");
     let diff_before = project.read(".ata/work/diff.json");
 
     let failed = project.ata(
@@ -1641,7 +1655,7 @@ fn start_again_with_nondeterministic_old_leaves_manifest_and_snapshot_untouched(
             .contains("different results"),
         "{failed}"
     );
-    assert_eq!(project.read("ata/ata-tool.json"), manifest_before);
+    assert_eq!(project.read("ata/ata-manifest.json"), manifest_before);
     assert_eq!(project.read(".ata/work/diff.json"), diff_before);
     let status = project.ata(&[], 0);
     assert_eq!(status["units"][0]["state"], "done", "{status}");
@@ -1728,13 +1742,13 @@ fn non_generated_manifest_options_use_actual_points_and_skip_absent_components()
     // (a) `--ignore-stderr` opens exactly one proposal for `done:$.stderr` (no `end:$.stderr`,
     // no duplicate `p-2`, no duplicate `stderr, stderr` in reason).
     let with_stderr = Project::new();
-    with_stderr.write("custom/ata-tool.json", &manifest_text);
+    with_stderr.write("custom/ata-manifest.json", &manifest_text);
     with_stderr.write("custom/inputs.jsonl", &pool_text);
     let started = with_stderr.ata(
         &[
             "start",
             "--manifest",
-            "custom/ata-tool.json",
+            "custom/ata-manifest.json",
             "--workspace",
             "port",
             "--ignore-stderr",
@@ -1753,13 +1767,13 @@ fn non_generated_manifest_options_use_actual_points_and_skip_absent_components()
     // (b) `--ignore-file` on a manifest that does not observe `changed_files` opens no bogus
     // `end:$.changed_files{...}` proposal.
     let with_file = Project::new();
-    with_file.write("custom/ata-tool.json", &manifest_text);
+    with_file.write("custom/ata-manifest.json", &manifest_text);
     with_file.write("custom/inputs.jsonl", &pool_text);
     let started_file = with_file.ata(
         &[
             "start",
             "--manifest",
-            "custom/ata-tool.json",
+            "custom/ata-manifest.json",
             "--workspace",
             "port",
             "--ignore-file",
@@ -1773,21 +1787,61 @@ fn non_generated_manifest_options_use_actual_points_and_skip_absent_components()
 }
 
 #[test]
-fn workspace_without_tool_or_manifest_is_refused() {
+fn workspace_without_manifest_is_refused() {
     let project = Project::new();
     let before_init = project.stops(&["--workspace", "other_dir"]);
-    assert!(
-        before_init.contains("--tool") && before_init.contains("--manifest"),
-        "{before_init}"
-    );
+    assert!(before_init.contains("--manifest"), "{before_init}");
 
     project.start(&[], 0);
     let after_init = project.ata(&["start", "--workspace", "other_dir"], 2);
     let message = after_init["message"].as_str().unwrap();
-    assert!(
-        message.contains("--tool") && message.contains("--manifest"),
-        "{message}"
+    assert!(message.contains("--manifest"), "{message}");
+}
+
+#[test]
+fn unified_manifest_flag_resolves_local_paths_and_shared_names_and_rejects_legacy_tool_flag() {
+    let project = Project::new();
+    project.write("src/subject.py", INC_PROGRAM);
+
+    // Legacy `--tool` flag is rejected by clap.
+    let legacy = project
+        .command(&["start", "--tool", "inc-fixture", "--workspace", "migrated"])
+        .output()
+        .unwrap();
+    assert_eq!(legacy.status.code(), Some(2));
+
+    // Missing paths ending in `.json` or containing `/` resolve as local paths (invalid_request).
+    for local in ["missing.json", "sub/missing"] {
+        let err = project.ata(
+            &["start", "--manifest", local, "--workspace", "migrated"],
+            2,
+        );
+        assert_eq!(err["code"], "invalid_request", "{local}: {err}");
+    }
+
+    // Bare name resolves from XDG_CONFIG_HOME/ata/manifests/<name>/ata-manifest.json and sets manifest_name.
+    let manifests_root = project.config.path().join("ata/manifests");
+    install_test_tool(manifests_root.join("inc-fixture"), &[1], &["result"]);
+    let started = json_of(
+        project
+            .command(&[
+                "start",
+                "--manifest",
+                "inc-fixture",
+                "--workspace",
+                "migrated",
+            ])
+            .env("XDG_CONFIG_HOME", project.config.path())
+            .env_remove("ATA_MANIFEST_PATH")
+            .arg("--json"),
+        0,
     );
+    assert_eq!(
+        started["session"]["manifest_name"], "inc-fixture",
+        "{started}"
+    );
+    assert!(started["session"].get("manifest").is_none(), "{started}");
+    assert!(started["session"].get("tool").is_none(), "{started}");
 }
 
 /// Reads `stock.json` of the project folder when it gets it, and writes a report.

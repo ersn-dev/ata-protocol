@@ -106,9 +106,9 @@ pub struct SnapshotCommit {
 /// Set up a migration session.
 #[derive(Debug, Clone)]
 pub struct InitRequest {
-    /// Installed tool name; mutually exclusive with `manifest`.
-    pub tool: Option<String>,
-    /// Project-relative slash path to a tool manifest; mutually exclusive with `tool`.
+    /// Shared manifest name; mutually exclusive with `manifest`.
+    pub manifest_name: Option<String>,
+    /// Project-relative slash path to a manifest; mutually exclusive with `manifest_name`.
     pub manifest: Option<String>,
     /// Optional source pin restricting the session to one declared source.
     pub source: Option<String>,
@@ -140,13 +140,13 @@ pub struct SnapshotResponse {
     pub replacement_count: u64,
 }
 
-/// How the session's tool manifest was located.
+/// How the session's manifest was located.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ToolOrigin {
-    /// Resolved by name from installed tool roots (`--tool`).
+    /// Resolved by shared manifest name from manifest search roots (`--manifest <NAME>`).
     Installed,
-    /// Resolved by project-relative path (`--manifest`).
+    /// Resolved by project-relative path (`--manifest <PATH>`).
     Manifest,
 }
 

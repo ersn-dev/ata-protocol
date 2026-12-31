@@ -36,7 +36,7 @@ impl Session {
     fn ata(&self, args: &[&str]) -> Output {
         Command::new(ata_testkit::ata_bin())
             .current_dir(self.project.path())
-            .env("ATA_TOOL_PATH", &self.tools)
+            .env("ATA_MANIFEST_PATH", &self.tools)
             .env("XDG_DATA_HOME", self.data.path())
             .arg("--json")
             .args(args)
@@ -71,7 +71,7 @@ impl Session {
     }
 
     fn start(&self, tool: &str) -> Value {
-        let started = self.json(&["start", "--tool", tool, "--workspace", "migrated"], 0);
+        let started = self.json(&["start", "--manifest", tool, "--workspace", "migrated"], 0);
         fs::create_dir_all(self.workspace()).unwrap();
         started
     }
@@ -125,7 +125,7 @@ fn ad_hoc_tool(directory: &Path) {
         driver("src"),
         driver(".")
     );
-    fs::write(directory.join("ata-tool.json"), manifest).unwrap();
+    fs::write(directory.join("ata-manifest.json"), manifest).unwrap();
 }
 
 #[test]
@@ -172,8 +172,8 @@ fn manifest_checker_example_gates_with_default_operations_and_checker() {
         fs::create_dir_all(project.path().join(dir)).unwrap();
     }
     fs::copy(
-        example.join("ata-tool.json"),
-        project.path().join("tool/ata-tool.json"),
+        example.join("ata-manifest.json"),
+        project.path().join("tool/ata-manifest.json"),
     )
     .unwrap();
     fs::copy(
@@ -204,7 +204,7 @@ fn manifest_checker_example_gates_with_default_operations_and_checker() {
         &[
             "start",
             "--manifest",
-            "tool/ata-tool.json",
+            "tool/ata-manifest.json",
             "--workspace",
             "target",
         ],

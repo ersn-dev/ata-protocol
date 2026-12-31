@@ -70,7 +70,7 @@ impl StoreTransaction for Transaction {
         let session = Session {
             schema: SESSION_SCHEMA.into(),
             project_id: "3".repeat(32),
-            tool: config.tool,
+            manifest_name: config.manifest_name,
             manifest: config.manifest,
             source: config.source,
             target: config.target,
@@ -343,7 +343,7 @@ fn setup_recorded_session() -> (MemoryStore, FakeOriginal, Kernel) {
     );
     kernel
         .init(InitRequest {
-            tool: Some("calc-tool".into()),
+            manifest_name: Some("calc-tool".into()),
             manifest: None,
             source: None,
             target: "rs".into(),

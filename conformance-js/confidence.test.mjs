@@ -2,10 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadFixtures } from './lib/fixtures.mjs';
 
-const NO_ORIGINAL_INVOCATION_KINDS = new Set([
-  'no-original-invocation',
-  'x-no-original-invocation',
-]);
+const INDEPENDENCE_KIND = 'independence';
 
 function originalLeftOut({ execution_isolation: isolation, original_present_paths: present }) {
   if (isolation.method === 'separate' && present.length > 0) return 'fail';
@@ -15,7 +12,7 @@ function originalLeftOut({ execution_isolation: isolation, original_present_path
 
 function checkersStatus({ checkers, checkers_source: source, gate_passed: gatePassed }) {
   const statuses = checkers
-    .filter((checker) => NO_ORIGINAL_INVOCATION_KINDS.has(checker.kind))
+    .filter((checker) => checker.kind === INDEPENDENCE_KIND)
     .map((checker) => checker.status);
   if (statuses.length === 0) {
     return !gatePassed && source !== 'none' ? 'not-run' : 'not-applicable';

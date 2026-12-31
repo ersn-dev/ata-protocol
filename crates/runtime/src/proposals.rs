@@ -885,7 +885,7 @@ fn visible_baseline_info(
 
 impl Runtime {
     /// Propose a scenario-wide `excluded` rule for `stderr` on every point of `unit` that
-    /// observes `stderr`, for both generated (`ata start`) and custom (`--manifest` / `--tool`)
+    /// observes `stderr`, for both generated (`ata start`) and custom (`--manifest`)
     /// migrations.
     pub fn propose_ignore_stderr(
         &mut self,

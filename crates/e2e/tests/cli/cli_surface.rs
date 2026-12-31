@@ -20,7 +20,7 @@ fn ata_cmd(project: &Path, tool_root: &Path, auth: &Path) -> Command {
         .arg(project)
         .arg("--authority")
         .arg(auth)
-        .env("ATA_TOOL_PATH", tool_root);
+        .env("ATA_MANIFEST_PATH", tool_root);
     cmd
 }
 
@@ -241,7 +241,13 @@ fn record_auto_discovers_only_when_empty_and_preserves_rerecord_boundary() {
         project.path(),
         tools.path(),
         auth.path(),
-        &["start", "--tool", "inc-fixture", "--workspace", "migrated"],
+        &[
+            "start",
+            "--manifest",
+            "inc-fixture",
+            "--workspace",
+            "migrated",
+        ],
         0,
     );
     let start_text = String::from_utf8(start_out.stdout).unwrap();
@@ -406,7 +412,7 @@ fn multi_unit_defaults_and_next_hints_work_across_final_and_reproduce() {
         },
     });
     fs::write(
-        tool_dir.join("ata-tool.json"),
+        tool_dir.join("ata-manifest.json"),
         canonical_json(&manifest).unwrap(),
     )
     .unwrap();
@@ -419,7 +425,7 @@ fn multi_unit_defaults_and_next_hints_work_across_final_and_reproduce() {
         &[
             "start",
             "--manifest",
-            "tools/multi/ata-tool.json",
+            "tools/multi/ata-manifest.json",
             "--target",
             "py-out",
             "--workspace",

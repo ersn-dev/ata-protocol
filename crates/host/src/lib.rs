@@ -59,8 +59,8 @@ use crate::{
     prerequisite::{Checked, Pins},
 };
 
-/// Filename of an installed tool manifest.
-pub const MANIFEST_FILE: &str = "ata-tool.json";
+/// Filename of a manifest in a directory.
+pub const MANIFEST_FILE: &str = "ata-manifest.json";
 
 /// Resolve a bare executable name on `search` the way the host resolves a command's executable
 /// (tool protocol §2.4): only absolute entries, only directly executable files.
