@@ -341,7 +341,7 @@ impl Calc {
         let mut kernel = harness.kernel();
         kernel
             .init(InitRequest {
-                tool: Some("calc-tool".into()),
+                manifest_name: Some("calc-tool".into()),
                 manifest: None,
                 source: None,
                 target: "rs".into(),

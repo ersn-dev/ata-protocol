@@ -44,7 +44,7 @@ impl Fixture {
         let mut command = Command::new(ata_testkit::ata_bin());
         command
             .current_dir(self.root())
-            .env("ATA_TOOL_PATH", &self.tool_dir)
+            .env("ATA_MANIFEST_PATH", &self.tool_dir)
             .env("XDG_DATA_HOME", self.config.path());
         command
     }
@@ -99,7 +99,7 @@ fn recorded_answer_port_fails_sealed_batch_and_reveals_permanently() {
             "--authority",
             auth,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",
@@ -181,7 +181,7 @@ fn a_gate_runs_every_stored_input_and_publishes_no_seed() {
             "--authority",
             auth,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",
@@ -233,7 +233,7 @@ fn nothing_is_sealed_when_a_source_prerequisite_drifts_from_the_baseline() {
     let bin = fixture.config.path().join("bin");
     fs::create_dir(&bin).unwrap();
     write_tool_script(&bin, "v1");
-    let manifest_path = fixture.tool_dir.join("ata-tool.json");
+    let manifest_path = fixture.tool_dir.join("ata-manifest.json");
     let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
     let path = std::env::join_paths(
         std::iter::once(bin.clone())
@@ -251,7 +251,7 @@ fn nothing_is_sealed_when_a_source_prerequisite_drifts_from_the_baseline() {
             "--authority",
             auth,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",

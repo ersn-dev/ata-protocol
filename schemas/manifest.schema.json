@@ -391,7 +391,7 @@
     },
     "bindingKey": {
       "type": "string",
-      "pattern": "^(?:(?:file|lock|prepared|shared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|target-artifact|scenario-pool)(?![\\s\\S])"
+      "pattern": "^(?:(?:file|lock|prepared|shared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|target-artifact|scenario-pool|host)(?![\\s\\S])"
     },
     "mayDifferPath": {
       "description": "Scenario-less non-root <point>:<path> selector for combination-level default may-differ rules.",
@@ -565,6 +565,9 @@
           "anyOf": [
             {
               "const": "differential"
+            },
+            {
+              "const": "independence"
             },
             {
               "type": "string",

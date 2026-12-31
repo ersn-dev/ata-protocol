@@ -15,7 +15,7 @@
     {
       "argv": [
         "start",
-        "--tool",
+        "--manifest",
         "inc-fixture",
         "--workspace",
         "migrated",
@@ -46,11 +46,11 @@
         },
         "repeated_inputs": 0,
         "session": {
+          "manifest_name": "inc-fixture",
           "project_id": "$project_id",
           "schema": "urn:ata-protocol:schema:session:1",
           "snapshot": true,
           "target": "target",
-          "tool": "inc-fixture",
           "workspace": "migrated"
         },
         "setup_changed": false,

@@ -99,7 +99,7 @@ fn setup_http_project() -> Project {
     project.write("orig/app.py", HTTP_APP_OLD);
     project.write("port/app.py", HTTP_APP_NEW);
     project.write(
-        "tool/ata-tool.json",
+        "tool/ata-manifest.json",
         &serde_json::to_string_pretty(&json!({
             "schema": "urn:ata-protocol:schema:manifest:0",
             "name": "http-record-test",
@@ -180,7 +180,7 @@ fn setup_http_project() -> Project {
         &[
             "start",
             "--manifest",
-            "tool/ata-tool.json",
+            "tool/ata-manifest.json",
             "--workspace",
             "port",
             "--inputs",

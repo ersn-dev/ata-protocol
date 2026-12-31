@@ -103,11 +103,10 @@ impl Tool {
                     "ignore_stderr":flag("`ata_diff` does not count differences in stderr."),
                     "again":flag("Record the old program again after it changed, or update the setup of a migration set up from two commands."),
                     "part":text("The part that the inputs are for, or with `again` the only one to record again."),
-                    "manifest":text("Tool manifest in the project."),
-                    "tool":text("Installed tool."),
-                    "workspace":text("With a manifest or tool: folder of the new program."),
-                    "target":text("With a manifest or tool: one of its targets."),
-                    "source":text("With a manifest or tool: use only this source."),
+                    "manifest":text("Manifest path in the project or shared manifest name."),
+                    "workspace":text("With a manifest: folder of the new program."),
+                    "target":text("With a manifest: one of its targets."),
+                    "source":text("With a manifest: use only this source."),
                 }),
                 &[],
             ),
@@ -229,9 +228,21 @@ enum Request {
     ProposeRemoval(ProposeRemovalRequest),
 }
 
+/// Source of `ata_start` before resolving `manifest` against the project root.
+enum StartSource {
+    Commands(Commands),
+    Manifest {
+        manifest: String,
+        source: Option<String>,
+        target: Option<String>,
+        workspace: String,
+    },
+    Saved,
+}
+
 /// The arguments of `ata_start`; paths are still as given.
 struct Start {
-    from: StartFrom,
+    from: StartSource,
     inputs: Option<String>,
     samples: Option<PathBuf>,
     ignore_files: Vec<PathBuf>,
@@ -243,6 +254,22 @@ struct Start {
 
 impl Start {
     fn request(self, project: &Path) -> Result<StartRequest, ApiError> {
+        let from = match self.from {
+            StartSource::Commands(commands) => StartFrom::Commands(commands),
+            StartSource::Manifest {
+                manifest,
+                source,
+                target,
+                workspace,
+            } => StartFrom::Tool(InitOptions {
+                tool: ToolSource::resolve(project, &manifest),
+                source,
+                target,
+                workspace,
+                snapshot: true,
+            }),
+            StartSource::Saved => StartFrom::Saved,
+        };
         let directory = self.samples.map(|directory| project.join(directory));
         let samples = match &directory {
             Some(directory) => read_samples(directory)?,
@@ -251,7 +278,7 @@ impl Start {
         let mut inputs = Inputs::new(samples, self.inputs.as_deref())?;
         inputs.files = directory.into_iter().collect();
         Ok(StartRequest {
-            from: self.from,
+            from,
             inputs,
             ignore_files: self.ignore_files,
             readers: self.readers,
@@ -478,8 +505,7 @@ impl Arguments {
         let samples: Option<PathBuf> = self.optional("samples")?;
         let again = self.flag("again")?;
         let part: Option<String> = self.optional("part")?;
-        let manifest: Option<PathBuf> = self.optional("manifest")?;
-        let tool: Option<String> = self.optional("tool")?;
+        let manifest: Option<String> = self.optional("manifest")?;
         let workspace: Option<String> = self.optional("workspace")?;
         let target: Option<String> = self.optional("target")?;
         let source: Option<String> = self.optional("source")?;
@@ -491,7 +517,7 @@ impl Arguments {
             || !pass_env.is_empty()
             || timeout.is_some()
             || memory_mb.is_some();
-        let has_tool = tool.is_some() || manifest.is_some();
+        let has_manifest = manifest.is_some();
         if old.is_some() != new.is_some() || (has_command_options && old.is_none()) {
             return Err(invalid("name both programs: `old` and `new`"));
         }
@@ -500,28 +526,25 @@ impl Arguments {
                 "`timeout_seconds` is at most {MAX_TIMEOUT_SECONDS}"
             )));
         }
-        if tool.is_some() && manifest.is_some() || has_tool && old.is_some() {
-            return Err(invalid("give only one of `old`, `tool` and `manifest`"));
+        if has_manifest && old.is_some() {
+            return Err(invalid("give either `old` and `new`, or `manifest`"));
         }
-        if has_tool != workspace.is_some() || (!has_tool && (target.is_some() || source.is_some()))
+        if has_manifest != workspace.is_some()
+            || (!has_manifest && (target.is_some() || source.is_some()))
         {
-            return Err(invalid("`tool` or `manifest` goes with `workspace`"));
+            return Err(invalid("`manifest` goes with `workspace`"));
         }
-        if again && (has_tool || inputs.is_some() || samples.is_some()) {
+        if again && (has_manifest || inputs.is_some() || samples.is_some()) {
             return Err(invalid(
-                "`again` takes no `tool`, `manifest`, `inputs` or `samples`",
+                "`again` takes no `manifest`, `inputs` or `samples`",
             ));
         }
         if part.is_some() && !again && inputs.is_none() && samples.is_none() {
             return Err(invalid("`part` goes with `again`, `inputs` or `samples`"));
         }
 
-        let tool = match (tool, manifest) {
-            (Some(name), _) => Some(ToolSource::Installed(name)),
-            (None, path) => path.map(ToolSource::Manifest),
-        };
-        let from = match (old, new, tool, workspace) {
-            (Some(old), Some(new), ..) => StartFrom::Commands(Commands {
+        let from = match (old, new, manifest, workspace) {
+            (Some(old), Some(new), ..) => StartSource::Commands(Commands {
                 old,
                 new,
                 build,
@@ -532,14 +555,13 @@ impl Arguments {
                 timeout_seconds: timeout.map_or(DEFAULT_TIMEOUT_SECONDS, NonZeroU32::get),
                 memory_mb: memory_mb.unwrap_or(DEFAULT_MEMORY_MB),
             }),
-            (.., Some(tool), Some(workspace)) => StartFrom::Tool(InitOptions {
-                tool,
+            (.., Some(manifest), Some(workspace)) => StartSource::Manifest {
+                manifest,
                 source,
                 target,
                 workspace,
-                snapshot: true,
-            }),
-            _ => StartFrom::Saved,
+            },
+            _ => StartSource::Saved,
         };
         Ok(Start {
             from,
@@ -660,7 +682,7 @@ mod tests {
             let Request::Start(start) = Tool::Start.request(args(value)).unwrap() else {
                 panic!("expected Start request");
             };
-            let StartFrom::Commands(commands) = start.from else {
+            let StartSource::Commands(commands) = start.from else {
                 panic!("expected Commands");
             };
             assert_eq!(commands.memory_mb, expected);
@@ -688,5 +710,46 @@ mod tests {
         for bad in [json!(-1), json!(MAX_MEMORY_MB + 1)] {
             assert!(Tool::Diff.request(args(json!({"memory_mb":bad}))).is_err());
         }
+    }
+
+    #[test]
+    fn start_unifies_manifest_and_rejects_legacy_tool_argument() {
+        let desc = Tool::Start.describe(false);
+        assert!(desc["inputSchema"]["properties"].get("tool").is_none());
+        assert!(desc["inputSchema"]["properties"].get("manifest").is_some());
+
+        assert!(
+            Tool::Start
+                .request(args(json!({"tool":"inc","workspace":"migrated"})))
+                .is_err()
+        );
+
+        let root = std::env::temp_dir();
+        let Request::Start(named) = Tool::Start
+            .request(args(json!({"manifest":"inc","workspace":"migrated"})))
+            .unwrap()
+        else {
+            panic!("expected Start");
+        };
+        let StartFrom::Tool(opts) = named.request(&root).unwrap().from else {
+            panic!("expected StartFrom::Tool");
+        };
+        assert_eq!(opts.tool, ToolSource::Installed("inc".into()));
+
+        let Request::Start(local) = Tool::Start
+            .request(args(
+                json!({"manifest":"tool/ata-manifest.json","workspace":"migrated"}),
+            ))
+            .unwrap()
+        else {
+            panic!("expected Start");
+        };
+        let StartFrom::Tool(opts) = local.request(&root).unwrap().from else {
+            panic!("expected StartFrom::Tool");
+        };
+        assert_eq!(
+            opts.tool,
+            ToolSource::Manifest(PathBuf::from("tool/ata-manifest.json"))
+        );
     }
 }

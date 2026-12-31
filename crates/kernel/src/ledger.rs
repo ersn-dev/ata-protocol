@@ -566,10 +566,10 @@ impl Ledger {
     }
 
     pub(super) fn tool_provenance(&self, session: &Session) -> ToolProvenance {
-        let (origin, reference) = match (&session.tool, &session.manifest) {
-            (Some(tool), None) => (ToolOrigin::Installed, tool.clone()),
+        let (origin, reference) = match (&session.manifest_name, &session.manifest) {
+            (Some(name), None) => (ToolOrigin::Installed, name.clone()),
             (None, Some(manifest)) => (ToolOrigin::Manifest, manifest.clone()),
-            _ => unreachable!("validated session specifies tool or manifest"),
+            _ => unreachable!("validated session specifies manifest_name or manifest"),
         };
         let snapshotted = session.is_snapshotted();
         ToolProvenance {

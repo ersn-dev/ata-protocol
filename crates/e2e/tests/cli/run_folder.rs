@@ -130,7 +130,10 @@ impl Project {
             "ignored_names": ["__pycache__"],
             "scenario_pools": {"rates": "pool"},
         });
-        self.write("tool/ata-tool.json", &canonical_json(&manifest).unwrap());
+        self.write(
+            "tool/ata-manifest.json",
+            &canonical_json(&manifest).unwrap(),
+        );
     }
 
     fn ata(&self, args: &[&str], exit: i32) -> Value {
@@ -157,7 +160,7 @@ impl Project {
         let base = [
             "start",
             "--manifest",
-            "tool/ata-tool.json",
+            "tool/ata-manifest.json",
             "--workspace",
             "port",
         ];

@@ -1380,7 +1380,7 @@ mod tests {
             source: "old".into(),
             tool: ToolProvenance {
                 origin: ToolOrigin::Manifest,
-                reference: "ata/ata-tool.json".into(),
+                reference: "ata/ata-manifest.json".into(),
                 snapshotted: true,
                 snapshot_digest: None,
                 snapshot_replaced: false,

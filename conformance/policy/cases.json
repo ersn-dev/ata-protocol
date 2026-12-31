@@ -79,6 +79,13 @@
       "digest": "sha256:a5c40c39eb88e28bba5e33ec69498dd7c3243e368de7bd0bb95e7e971ce0e2df"
     },
     {
+      "name": "policy with independence check kind and host binding key",
+      "input": "{\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\",\"revision\":1,\"checks\":{\"indep\":{\"kind\":\"independence\",\"checker\":{\"name\":\"no-orig-call\",\"digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"},\"scenarios\":\"selection\",\"bound\":[\"host\",\"target-artifact\"]}}}",
+      "valid": true,
+      "canonical": "{\"checks\":{\"indep\":{\"bound\":[\"host\",\"target-artifact\"],\"checker\":{\"digest\":\"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\",\"name\":\"no-orig-call\"},\"kind\":\"independence\",\"scenarios\":\"selection\"}},\"revision\":1,\"schema\":\"urn:ata-protocol:schema:policy:1\",\"unit\":\"calc\"}",
+      "digest": "sha256:25132f790fb97267991ea4b3162be8ccf7c9962393652a593c80439c249150d8"
+    },
+    {
       "name": "wrong schema URI",
       "input": "{\"schema\":\"urn:ata-protocol:schema:policy:0\",\"unit\":\"u\",\"revision\":1}",
       "valid": false,

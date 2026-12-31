@@ -299,7 +299,7 @@ fn custom_http_manifest_registers_generator_and_runs_it_in_final() {
     project.write("port/app.py", HTTP_APP_NEW_BUGGY);
     project.write("http_gen.py", HTTP_GEN);
     project.write(
-        "tool/ata-tool.json",
+        "tool/ata-manifest.json",
         &serde_json::to_string_pretty(&json!({
             "schema": "urn:ata-protocol:schema:manifest:0",
             "name": "http-gen-test",
@@ -388,7 +388,7 @@ fn custom_http_manifest_registers_generator_and_runs_it_in_final() {
         &[
             "start",
             "--manifest",
-            "tool/ata-tool.json",
+            "tool/ata-manifest.json",
             "--workspace",
             "port",
             "--inputs",

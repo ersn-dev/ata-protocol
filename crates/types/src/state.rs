@@ -19,8 +19,8 @@ pub use crate::log::*;
 /// Session document schema id.
 pub const SESSION_SCHEMA: &str = "urn:ata-protocol:schema:session:1";
 
-/// Tool snapshot descriptor schema id.
-pub const TOOL_SNAPSHOT_SCHEMA: &str = "urn:ata-protocol:schema:tool-snapshot:0";
+/// Manifest snapshot descriptor schema id.
+pub const MANIFEST_SNAPSHOT_SCHEMA: &str = "urn:ata-protocol:schema:manifest-snapshot:0";
 
 /// Persistent configuration and project identity.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -30,10 +30,10 @@ pub struct Session {
     pub schema: String,
     /// Random project id, 32 lowercase hexadecimal digits.
     pub project_id: String,
-    /// Installed tool whose manifest serves both sides; mutually exclusive with `manifest`.
+    /// Shared manifest name looked up in manifest search roots; mutually exclusive with `manifest`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tool: Option<String>,
-    /// Project-relative slash path to a tool manifest; mutually exclusive with `tool`.
+    pub manifest_name: Option<String>,
+    /// Project-relative slash path to a manifest; mutually exclusive with `manifest_name`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest: Option<String>,
     /// Optional source pin restricting the session to one declared source.
@@ -60,21 +60,21 @@ impl Session {
         self.snapshot.unwrap_or(true)
     }
 
-    /// Human-readable tool reference: the installed tool name or the project-relative manifest path.
+    /// Human-readable manifest reference: the shared manifest name or the project-relative manifest path.
     pub fn tool_reference(&self) -> &str {
-        self.tool
+        self.manifest_name
             .as_deref()
             .or(self.manifest.as_deref())
-            .expect("validated session specifies tool or manifest")
+            .expect("validated session specifies manifest_name or manifest")
     }
 }
 
 /// Parameters required to initialize a new persistent session in a store transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionConfig {
-    /// Installed tool name, mutually exclusive with `manifest`.
-    pub tool: Option<String>,
-    /// Project-relative slash path to a tool manifest, mutually exclusive with `tool`.
+    /// Shared manifest name, mutually exclusive with `manifest`.
+    pub manifest_name: Option<String>,
+    /// Project-relative slash path to a manifest, mutually exclusive with `manifest_name`.
     pub manifest: Option<String>,
     /// Optional source pin.
     pub source: Option<String>,
@@ -98,11 +98,11 @@ pub struct SnapshotFileEntry {
     pub executable: bool,
 }
 
-/// Content-addressed snapshot of a tool manifest and its bound files.
+/// Content-addressed snapshot of a manifest and its bound files.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ToolSnapshot {
-    /// Snapshot descriptor schema id (`urn:ata-protocol:schema:tool-snapshot:0`).
+    /// Snapshot descriptor schema id (`urn:ata-protocol:schema:manifest-snapshot:0`).
     pub schema: String,
     /// Content digest (`sha256:`) of the raw manifest bytes in `.ata/objects`.
     pub manifest: String,
@@ -123,8 +123,8 @@ impl FromStr for ToolSnapshot {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let value: Self = read(text)?;
         require(
-            value.schema == TOOL_SNAPSHOT_SCHEMA,
-            "unknown tool snapshot schema",
+            value.schema == MANIFEST_SNAPSHOT_SCHEMA,
+            "unknown manifest snapshot schema",
         )?;
         require(is_digest(&value.manifest), "invalid manifest digest")?;
         let mut prev_path: Option<&str> = None;
@@ -165,15 +165,15 @@ impl FromStr for Session {
         let value: Self = read(text)?;
         require(value.schema == SESSION_SCHEMA, "unknown session schema")?;
         require(hex(&value.project_id, 32), "invalid project id")?;
-        match (&value.tool, &value.manifest) {
-            (Some(tool), None) => require(is_name(tool), "invalid tool name")?,
+        match (&value.manifest_name, &value.manifest) {
+            (Some(name), None) => require(is_name(name), "invalid manifest_name")?,
             (None, Some(manifest)) => require(
                 is_project_relative_path(manifest),
                 "manifest must be a project-relative slash path",
             )?,
             _ => {
                 return Err(invalid(
-                    "session must specify exactly one of tool or manifest".into(),
+                    "session must specify exactly one of manifest_name or manifest".into(),
                 ));
             }
         }

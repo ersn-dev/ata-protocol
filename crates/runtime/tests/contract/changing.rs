@@ -185,7 +185,7 @@ impl Project {
         project.write("migrated/subject.py", "");
         fs::create_dir(project.path("logs")).unwrap();
 
-        let manifest = include_str!("../../../testkit/fixtures/inc/ata-tool.json");
+        let manifest = include_str!("../../../testkit/fixtures/inc/ata-manifest.json");
         let mut manifest = parse_strict(manifest).unwrap();
         for side in ["/sources/original", "/targets/target"] {
             manifest.pointer_mut(side).unwrap()["driver"]["slots"]["observations"] =

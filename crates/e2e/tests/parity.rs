@@ -94,7 +94,7 @@ impl ParityFixture {
         let mut command = Command::new(ata_testkit::ata_bin());
         command
             .current_dir(self.root())
-            .env("ATA_TOOL_PATH", &self.tool_dir)
+            .env("ATA_MANIFEST_PATH", &self.tool_dir)
             .env("XDG_DATA_HOME", self.config.path())
             .env("ATA_AUTHORITY_DIR", self.config.path().join("authority"));
         command
@@ -127,7 +127,7 @@ impl McpClient {
             .arg("--project")
             .arg(fixture.root())
             .current_dir(fixture.root())
-            .env("ATA_TOOL_PATH", &fixture.tool_dir)
+            .env("ATA_MANIFEST_PATH", &fixture.tool_dir)
             .env("XDG_DATA_HOME", fixture.config.path())
             .env("ATA_AUTHORITY_DIR", fixture.config.path().join("authority"))
             .stdin(Stdio::piped())
@@ -201,7 +201,13 @@ fn outcome(report: &Value) -> Value {
 fn cli_and_mcp_start_and_final_parity() {
     let cli_fixture = ParityFixture::new();
     let cli_start = cli_fixture.ata_json(
-        &["start", "--tool", "inc-fixture", "--workspace", "migrated"],
+        &[
+            "start",
+            "--manifest",
+            "inc-fixture",
+            "--workspace",
+            "migrated",
+        ],
         0,
     );
     assert_eq!(cli_start["recording"]["recorded"][0]["unit"], "inc");
@@ -221,7 +227,7 @@ fn cli_and_mcp_start_and_final_parity() {
     assert_eq!(init_reply["result"]["protocolVersion"], "2025-06-18");
     let mcp_start = mcp.call_tool(
         "ata_start",
-        json!({"tool": "inc-fixture", "workspace": "migrated"}),
+        json!({"manifest": "inc-fixture", "workspace": "migrated"}),
     );
     assert_eq!(mcp_start["recording"]["recorded"][0]["unit"], "inc");
     mcp_fixture.write_target();

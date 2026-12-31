@@ -10,7 +10,7 @@ use ata_types::json::{
 use ata_types::scenario::{PointObservation, Scenario};
 use ata_types::sides::SideIdentity;
 use ata_types::state::{
-    Head, History, LogEvent, Session, SigningKey, SnapshotFileEntry, TOOL_SNAPSHOT_SCHEMA,
+    Head, History, LogEvent, MANIFEST_SNAPSHOT_SCHEMA, Session, SigningKey, SnapshotFileEntry,
     ToolSnapshot, verification_context,
 };
 
@@ -211,16 +211,16 @@ fn an_absent_error_message_is_not_an_assertable_location() {
 }
 
 #[test]
-fn tool_snapshot_reader_and_schema_agree() {
+fn manifest_snapshot_reader_and_schema_agree() {
     let schema = validator(
-        "tool-snapshot",
-        include_str!("../../../../schemas/tool-snapshot.schema.json"),
+        "manifest-snapshot",
+        include_str!("../../../../schemas/manifest-snapshot.schema.json"),
     );
     let d1 = format!("sha256:{}", "a".repeat(64));
     let d2 = format!("sha256:{}", "b".repeat(64));
     let d3 = format!("sha256:{}", "c".repeat(64));
     let snapshot = ToolSnapshot {
-        schema: TOOL_SNAPSHOT_SCHEMA.into(),
+        schema: MANIFEST_SNAPSHOT_SCHEMA.into(),
         manifest: d1.clone(),
         files: vec![
             SnapshotFileEntry {
@@ -246,7 +246,7 @@ fn tool_snapshot_reader_and_schema_agree() {
     assert_eq!(canonical.parse::<ToolSnapshot>().unwrap(), snapshot);
 
     let empty_files = json!({
-        "schema": TOOL_SNAPSHOT_SCHEMA,
+        "schema": MANIFEST_SNAPSHOT_SCHEMA,
         "manifest": d1,
         "files": []
     });
@@ -259,24 +259,25 @@ fn tool_snapshot_reader_and_schema_agree() {
     );
 
     for bad in [
-        json!({"schema": "urn:ata-protocol:schema:tool-snapshot:1", "manifest": d1, "files": []}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": "sha256:short", "files": []}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [], "extra": true}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "", "digest": d2, "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": ".", "digest": d2, "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "./a.py", "digest": d2, "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a/./b.py", "digest": d2, "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a/.", "digest": d2, "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "/a.py", "digest": d2, "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a/", "digest": d2, "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a//b.py", "digest": d2, "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a\\b.py", "digest": d2, "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "C:a.py", "digest": d2, "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a\0b.py", "digest": d2, "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a.py", "digest": "bad", "executable": false}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a.py", "digest": d2}]}),
-        json!({"schema": TOOL_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a.py", "digest": d2, "executable": false, "extra": 1}]}),
+        json!({"schema": "urn:ata-protocol:schema:manifest-snapshot:1", "manifest": d1, "files": []}),
+        json!({"schema": "urn:ata-protocol:schema:tool-snapshot:0", "manifest": d1, "files": []}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": "sha256:short", "files": []}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [], "extra": true}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "", "digest": d2, "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": ".", "digest": d2, "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "./a.py", "digest": d2, "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a/./b.py", "digest": d2, "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a/.", "digest": d2, "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "/a.py", "digest": d2, "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a/", "digest": d2, "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a//b.py", "digest": d2, "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a\\b.py", "digest": d2, "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "C:a.py", "digest": d2, "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a\0b.py", "digest": d2, "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a.py", "digest": "bad", "executable": false}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a.py", "digest": d2}]}),
+        json!({"schema": MANIFEST_SNAPSHOT_SCHEMA, "manifest": d1, "files": [{"path": "a.py", "digest": d2, "executable": false, "extra": 1}]}),
     ] {
         let text = canonical_json(&bad).unwrap();
         assert!(
@@ -287,7 +288,7 @@ fn tool_snapshot_reader_and_schema_agree() {
     }
 
     let unsorted = json!({
-        "schema": TOOL_SNAPSHOT_SCHEMA,
+        "schema": MANIFEST_SNAPSHOT_SCHEMA,
         "manifest": d1,
         "files": [
             {"path": "b.py", "digest": d2, "executable": false},
@@ -438,7 +439,7 @@ fn chains_verify_against_the_local_pin_and_key() {
 
 #[test]
 fn verification_context_digest_is_independent_of_capability_order() {
-    let session: Session = r#"{"project_id":"0123456789abcdef0123456789abcdef","schema":"urn:ata-protocol:schema:session:1","target":"fake-dst","tool":"fake","workspace":"migrated"}"#
+    let session: Session = r#"{"manifest_name":"fake","project_id":"0123456789abcdef0123456789abcdef","schema":"urn:ata-protocol:schema:session:1","target":"fake-dst","workspace":"migrated"}"#
         .parse()
         .unwrap();
     let original = SideIdentity {
@@ -455,7 +456,7 @@ fn verification_context_digest_is_independent_of_capability_order() {
     let digest = verification_context("a/λ", &session, original.clone(), target.clone());
     assert_eq!(
         digest,
-        "sha256:37abab8815f9ad0d4327ab8286e1a8cdff19532cb0df183430bff2a1c9154066"
+        "sha256:33c9b9ddfbe31df6a0b22c2dae2a6441f45170a4647c90467982fe46976383a6"
     );
     target.observations.reverse();
     assert_eq!(
@@ -553,5 +554,167 @@ fn propose_replaces_enforces_positive_safe_integer_bounds() {
             .unwrap_err()
             .code,
         ErrorCode::InvalidStateFile
+    );
+}
+
+#[test]
+fn schemas_accept_independence_kind_host_binding_meets_requirement_differences_and_manifest_name() {
+    let d1 = format!("sha256:{}", "a".repeat(64));
+    let d2 = format!("sha256:{}", "b".repeat(64));
+    let d3 = format!("sha256:{}", "c".repeat(64));
+
+    let session_schema = validator(
+        "session",
+        include_str!("../../../../schemas/session.schema.json"),
+    );
+    let session_doc = json!({
+        "schema": "urn:ata-protocol:schema:session:1",
+        "project_id": "0123456789abcdef0123456789abcdef",
+        "manifest_name": "http-service",
+        "target": "drafts",
+        "workspace": "migrated",
+        "snapshot": true
+    });
+    assert!(
+        session_schema.is_valid(&session_doc),
+        "session schema rejected manifest_name"
+    );
+    assert!(
+        canonical_json(&session_doc)
+            .unwrap()
+            .parse::<Session>()
+            .is_ok()
+    );
+
+    let evidence_schema = validator(
+        "evidence",
+        include_str!("../../../../schemas/evidence.schema.json"),
+    );
+    let evidence_item = json!({
+        "schema": "urn:ata-protocol:schema:evidence:1",
+        "check": "no-orig",
+        "kind": "independence",
+        "claim": "no calls to original",
+        "scenarios_digest": d1,
+        "checker": {"name": "no-orig", "version": "1.0.0", "digest": d2},
+        "bound": {"host": d3, "target-artifact": d2},
+        "status": "pass"
+    });
+    let item_errors: Vec<_> = evidence_schema
+        .iter_errors(&evidence_item)
+        .map(|err| err.to_string())
+        .collect();
+    assert!(
+        item_errors.is_empty(),
+        "evidence item errors: {item_errors:?}"
+    );
+
+    let report = json!({
+        "schema": "urn:ata-protocol:schema:evidence:1",
+        "decisions": {
+            "mode": "ask",
+            "mode_changes": [],
+            "accepted": [],
+            "undecided": []
+        },
+        "inputs_digest": d1,
+        "passed": true,
+        "bound": {"host": d3, "baseline-set": d2, "contract": d1},
+        "contract": {"state": "approved", "digest": d1},
+        "arm_plan_digest": d1,
+        "target_observations_digest": d2,
+        "original_observations_digest": d3,
+        "kernel_checks": {
+            "bindings": "pass",
+            "baseline_reproduction": "pass",
+            "completeness": "pass",
+            "comparison": "pass"
+        },
+        "independence": {
+            "sealed": {"status": "not-run", "batch_size": 0},
+            "execution_isolation": {"method": "temp-dir", "original_absent_checked": true}
+        },
+        "items": [evidence_item],
+        "arms": [{
+            "kind": "visible",
+            "counts": {"meets-requirement": 1},
+            "points": [{
+                "scenario_id": d1,
+                "point": "end",
+                "outcomes": [{
+                    "category": "new-requirement",
+                    "status": "meets-requirement",
+                    "rule_id": "r1",
+                    "path": "end:$.result.ok",
+                    "expectation": {"result": {"ok": 2}},
+                    "differences": [{
+                        "path": "end:$.result.ok",
+                        "kind": "value",
+                        "expected": "1",
+                        "actual": "2"
+                    }],
+                    "accepted_by": "user"
+                }]
+            }],
+            "unapplied": []
+        }]
+    });
+    let report_errors: Vec<_> = evidence_schema
+        .iter_errors(&report)
+        .map(|err| err.to_string())
+        .collect();
+    assert!(
+        report_errors.is_empty(),
+        "evidence report errors: {report_errors:?}"
+    );
+
+    let policy_schema = validator(
+        "policy",
+        include_str!("../../../../schemas/policy.schema.json"),
+    );
+    let policy_doc = json!({
+        "schema": "urn:ata-protocol:schema:policy:1",
+        "unit": "calc",
+        "revision": 1,
+        "checks": {
+            "no-orig": {
+                "kind": "independence",
+                "checker": {"name": "no-orig", "digest": d2},
+                "scenarios": "selection",
+                "bound": ["host", "target-artifact"]
+            }
+        }
+    });
+    let policy_errors: Vec<_> = policy_schema
+        .iter_errors(&policy_doc)
+        .map(|err| err.to_string())
+        .collect();
+    assert!(
+        policy_errors.is_empty(),
+        "policy schema errors: {policy_errors:?}"
+    );
+    assert!(ata_types::policy::GatePolicy::from_json(&policy_doc).is_ok());
+
+    let checker_request_schema = validator(
+        "checker-request",
+        include_str!("../../../../schemas/checker-request.schema.json"),
+    );
+    let checker_req = json!({
+        "schema": "urn:ata-protocol:schema:checker-request:0",
+        "check": "no-orig",
+        "kind": "independence",
+        "checker": {"name": "no-orig", "version": "1.0.0", "digest": d2},
+        "scenario_ids": [d1],
+        "bound": {"host": d3, "target-artifact": d2},
+        "slots": {},
+        "bindings": {"files": {}, "lock_files": {}, "artifacts": {}}
+    });
+    let req_errors: Vec<_> = checker_request_schema
+        .iter_errors(&checker_req)
+        .map(|err| err.to_string())
+        .collect();
+    assert!(
+        req_errors.is_empty(),
+        "checker-request schema errors: {req_errors:?}"
     );
 }

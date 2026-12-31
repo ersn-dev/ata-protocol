@@ -66,13 +66,16 @@ fn hiding() -> Project {
     let model = Project::new();
     model.start(&[], 0);
     let project = Project::new();
-    project.write("ata/ata-tool.json", &model.read("ata/ata-tool.json"));
+    project.write(
+        "ata/ata-manifest.json",
+        &model.read("ata/ata-manifest.json"),
+    );
     let pool = ["2", "7", "9"].map(|argument| {
         let scenario = Scenario::from_body(parse_strict(body(argument, "").trim()).unwrap());
         canonical_json(&scenario.unwrap().to_json()).unwrap() + "\n"
     });
     project.write("ata/inputs.jsonl", &pool.concat());
-    let manifest = ["--manifest", "ata/ata-tool.json", "--workspace", "port"];
+    let manifest = ["--manifest", "ata/ata-manifest.json", "--workspace", "port"];
     project.ata(&[&["start"], &manifest[..]].concat(), 0);
     project.write(
         "policy.json",

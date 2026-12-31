@@ -228,12 +228,12 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
         Box::new(|| AT.to_owned()),
     );
 
-    let snap1_text = r#"{"files":[],"manifest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","schema":"urn:ata-protocol:schema:tool-snapshot:0"}"#;
+    let snap1_text = r#"{"files":[],"manifest":"sha256:0000000000000000000000000000000000000000000000000000000000000001","schema":"urn:ata-protocol:schema:manifest-snapshot:0"}"#;
     let snap1_digest = digest(snap1_text);
     kernel
         .init(InitRequest {
-            tool: None,
-            manifest: Some("tools/local/ata-tool.json".into()),
+            manifest_name: None,
+            manifest: Some("tools/local/ata-manifest.json".into()),
             source: Some("original".into()),
             target: "target".into(),
             workspace: "migrated".into(),
@@ -254,7 +254,7 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
         gate1.tool,
         ToolProvenance {
             origin: ToolOrigin::Manifest,
-            reference: "tools/local/ata-tool.json".into(),
+            reference: "tools/local/ata-manifest.json".into(),
             snapshotted: true,
             snapshot_digest: Some(snap1_digest.clone()),
             snapshot_replaced: false,
@@ -265,7 +265,7 @@ fn snapshot_lifecycle_provenance_and_channel_enforcement() {
     assert_eq!(status_before.units[0].status, UnitStatus::Verified);
 
     // Replace snapshot via local user channel.
-    let snap2_text = r#"{"files":[],"manifest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","schema":"urn:ata-protocol:schema:tool-snapshot:0"}"#;
+    let snap2_text = r#"{"files":[],"manifest":"sha256:0000000000000000000000000000000000000000000000000000000000000002","schema":"urn:ata-protocol:schema:manifest-snapshot:0"}"#;
     let snap2_digest = digest(snap2_text);
     let replaced = kernel
         .replace_snapshot(SnapshotRequest {

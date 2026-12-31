@@ -37,7 +37,7 @@
     "bound": {
       "type": "object",
       "propertyNames": {
-        "pattern": "^(?:(?:file|lock|prepared|shared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|target-artifact|scenario-pool)(?![\\s\\S])"
+        "pattern": "^(?:(?:file|lock|prepared|shared)\\.[a-z0-9][a-z0-9._-]*|manifest|contract|policy|baseline-set|target-artifact|scenario-pool|host)(?![\\s\\S])"
       },
       "additionalProperties": { "$ref": "#/$defs/digest" }
     },
@@ -50,6 +50,7 @@
         "kind": {
           "anyOf": [
             { "const": "differential" },
+            { "const": "independence" },
             { "type": "string", "pattern": "^x-[a-z0-9][a-z0-9._-]*(?![\\s\\S])" }
           ]
         },
@@ -231,7 +232,7 @@
         { "if": { "properties": { "category": { "const": "must-change" } } }, "then": { "properties": { "status": { "enum": ["meets-new-expectation", "mismatch", "missing", "not-run"] } } } },
         { "if": { "properties": { "category": { "const": "new-requirement" } } }, "then": { "properties": { "status": { "enum": ["meets-requirement", "mismatch", "missing", "not-run"] } } } },
         { "if": { "properties": { "status": { "enum": ["mismatch", "differs-as-allowed"] } } }, "then": { "required": ["differences"] } },
-        { "if": { "properties": { "status": { "enum": ["meets-requirement", "missing", "not-run"] } } }, "then": { "properties": { "differences": false } } },
+        { "if": { "properties": { "status": { "enum": ["missing", "not-run"] } } }, "then": { "properties": { "differences": false } } },
         { "if": { "properties": { "status": { "const": "mismatch" } } }, "then": { "properties": { "accepted_by": false } } },
         { "if": { "required": ["expectation"] }, "then": { "properties": { "category": { "enum": ["must-change", "new-requirement"] } } } }
       ],

@@ -11,8 +11,7 @@ use ata_types::contract::CompareSettings;
 use ata_types::decisions::{AcceptedBy, Decisions};
 use ata_types::independence::{
     ArmAgreement, CheckerKindSummary, CopyScanSummary, IndependenceCheck, IndependenceCheckName,
-    IndependenceFacts, IndependenceStatus, InputOrigins, SealedSummary,
-    is_no_original_invocation_kind,
+    IndependenceFacts, IndependenceStatus, InputOrigins, SealedSummary, is_independence_kind,
 };
 use ata_types::json::serde_json::{self, Value as Json};
 use ata_types::policy::{DefaultsProvenance, VerificationMode};
@@ -277,7 +276,7 @@ fn checkers_check(report: &Json, gate_passed: bool) -> CheckResult {
     use IndependenceStatus::{Fail, NotApplicable, NotRun, Pass};
     let found: Vec<&Json> = report_items(report)
         .iter()
-        .filter(|item| is_no_original_invocation_kind(member(item, "kind")))
+        .filter(|item| is_independence_kind(member(item, "kind")))
         .collect();
     let evidence: Vec<String> = found
         .iter()

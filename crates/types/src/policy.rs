@@ -192,7 +192,7 @@ pub struct DefaultsProvenance {
 pub struct ToolCheckerSpec {
     /// Checker name declared under the target's `checkers`.
     pub name: String,
-    /// Evidence kind (`"differential"` or an `x-` extension kind).
+    /// Evidence kind (`"differential"`, `"independence"`, or an `x-` extension kind).
     pub kind: String,
     /// Whether this checker runs only in `--strict` mode (unless enabled by `policy:1`).
     pub optional: bool,
@@ -223,11 +223,17 @@ impl ToolCheckerSpec {
 pub const POLICY_SCHEMA: &str = "urn:ata-protocol:schema:policy:1";
 
 /// Whether `key` is a valid evidence binding key (`manifest`, `contract`, `policy`,
-/// `baseline-set`, `target-artifact`, `scenario-pool`, or `(file|lock|prepared|shared).<name>`).
+/// `baseline-set`, `target-artifact`, `scenario-pool`, `host`, or `(file|lock|prepared|shared).<name>`).
 pub fn is_binding_key(key: &str) -> bool {
     matches!(
         key,
-        "manifest" | "contract" | "policy" | "baseline-set" | "target-artifact" | "scenario-pool"
+        "manifest"
+            | "contract"
+            | "policy"
+            | "baseline-set"
+            | "target-artifact"
+            | "scenario-pool"
+            | "host"
     ) || ["file.", "lock.", "prepared.", "shared."]
         .iter()
         .any(|kind| key.strip_prefix(kind).is_some_and(is_name))
@@ -254,7 +260,7 @@ pub struct PinnedChecker {
 /// One required checker check in a [`GatePolicy`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckPolicy {
-    /// Evidence kind (`"differential"` or an `x-` extension kind).
+    /// Evidence kind (`"differential"`, `"independence"`, or an `x-` extension kind).
     pub kind: String,
     /// Required checker, pinned by name and identity digest.
     pub checker: PinnedChecker,
@@ -500,8 +506,10 @@ fn parse_check(json: &Json) -> Result<CheckPolicy, String> {
     let kind = members
         .get("kind")
         .and_then(Json::as_str)
-        .filter(|k| *k == "differential" || is_extension_member(k))
-        .ok_or_else(|| "kind must be \"differential\" or an x- extension name".to_owned())?;
+        .filter(|k| *k == "differential" || *k == "independence" || is_extension_member(k))
+        .ok_or_else(|| {
+            "kind must be \"differential\", \"independence\", or an x- extension name".to_owned()
+        })?;
     let checker = members
         .get("checker")
         .ok_or_else(|| "missing checker".to_owned())
@@ -810,10 +818,10 @@ mod tests {
 
         let spec = ToolCheckerSpec {
             name: "no-orig".into(),
-            kind: "x-no-original-invocation".into(),
+            kind: "independence".into(),
             optional: true,
             scenarios: CheckScenarios::Selection,
-            bound: vec!["target-artifact".into()],
+            bound: vec!["target-artifact".into(), "host".into()],
             identity: ComponentIdentity {
                 name: "no-orig".into(),
                 version: "1.0.0".into(),
@@ -821,10 +829,30 @@ mod tests {
             },
         };
         let check = spec.to_check_policy();
-        assert_eq!(check.kind, "x-no-original-invocation");
+        assert_eq!(check.kind, "independence");
         assert_eq!(check.checker.name, "no-orig");
         assert_eq!(check.checker.digest, digest('b'));
-        assert_eq!(check.bound, vec!["target-artifact"]);
+        assert_eq!(check.bound, vec!["target-artifact", "host"]);
+
+        let policy_with_independence_and_host = json!({
+            "schema": POLICY_SCHEMA,
+            "unit": "calc",
+            "revision": 1,
+            "checks": {
+                "no-orig": {
+                    "kind": "independence",
+                    "checker": pin("no-orig"),
+                    "scenarios": "selection",
+                    "bound": ["target-artifact", "host"]
+                }
+            }
+        });
+        let parsed = GatePolicy::parse(&policy_with_independence_and_host.to_string()).unwrap();
+        assert_eq!(parsed.checks["no-orig"].kind, "independence");
+        assert_eq!(
+            parsed.checks["no-orig"].bound,
+            vec!["target-artifact", "host"]
+        );
 
         assert_eq!(VerificationMode::default().as_str(), "default");
         assert_eq!(VerificationMode::Strict.as_str(), "strict");

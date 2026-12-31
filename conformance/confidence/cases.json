@@ -46,7 +46,7 @@
         "original_present_paths": [],
         "copy_scan_status": "pass",
         "checkers_source": "mixed",
-        "checkers": [{"kind": "no-original-invocation", "status": "pass"}, {"kind": "x-no-original-invocation", "status": "pass"}]
+        "checkers": [{"kind": "independence", "status": "pass"}, {"kind": "independence", "status": "pass"}]
       },
       "expected": {
         "original-left-out": "pass",
@@ -290,7 +290,7 @@
       }
     },
     {
-      "name": "no-original-invocation-checker-failed",
+      "name": "independence-checker-failed",
       "input": {
         "gate_passed": false,
         "sealed_status": "not-run",
@@ -298,7 +298,7 @@
         "original_present_paths": [],
         "copy_scan_status": "pass",
         "checkers_source": "approved",
-        "checkers": [{"kind": "no-original-invocation", "status": "fail"}]
+        "checkers": [{"kind": "independence", "status": "fail"}]
       },
       "expected": {
         "original-left-out": "pass",
@@ -308,7 +308,7 @@
       }
     },
     {
-      "name": "x-no-original-invocation-checker-failed",
+      "name": "tool-independence-checker-failed",
       "input": {
         "gate_passed": false,
         "sealed_status": "not-run",
@@ -316,7 +316,7 @@
         "original_present_paths": [],
         "copy_scan_status": "pass",
         "checkers_source": "tool",
-        "checkers": [{"kind": "x-no-original-invocation", "status": "fail"}]
+        "checkers": [{"kind": "independence", "status": "fail"}]
       },
       "expected": {
         "original-left-out": "pass",
@@ -334,7 +334,7 @@
         "original_present_paths": [],
         "copy_scan_status": "pass",
         "checkers_source": "mixed",
-        "checkers": [{"kind": "no-original-invocation", "status": "pass"}, {"kind": "x-no-original-invocation", "status": "fail"}]
+        "checkers": [{"kind": "independence", "status": "pass"}, {"kind": "independence", "status": "fail"}]
       },
       "expected": {
         "original-left-out": "pass",
@@ -352,7 +352,7 @@
         "original_present_paths": [],
         "copy_scan_status": "pass",
         "checkers_source": "mixed",
-        "checkers": [{"kind": "no-original-invocation", "status": "not-run"}, {"kind": "x-no-original-invocation", "status": "fail"}]
+        "checkers": [{"kind": "independence", "status": "not-run"}, {"kind": "independence", "status": "fail"}]
       },
       "expected": {
         "original-left-out": "pass",
@@ -370,7 +370,7 @@
         "original_present_paths": [],
         "copy_scan_status": "pass",
         "checkers_source": "mixed",
-        "checkers": [{"kind": "no-original-invocation", "status": "pass"}, {"kind": "x-no-original-invocation", "status": "not-run"}]
+        "checkers": [{"kind": "independence", "status": "pass"}, {"kind": "independence", "status": "not-run"}]
       },
       "expected": {
         "original-left-out": "pass",
@@ -442,7 +442,7 @@
         "original_present_paths": [],
         "copy_scan_status": "fail",
         "checkers_source": "tool",
-        "checkers": [{"kind": "x-no-original-invocation", "status": "fail"}]
+        "checkers": [{"kind": "independence", "status": "fail"}]
       },
       "expected": {
         "original-left-out": "pass",

@@ -103,9 +103,9 @@ use snapshot::MaterializedTool;
 /// that do not want to rely on process-global environment variables.
 #[derive(Debug, Clone)]
 pub struct RuntimeConfig {
-    /// Directories searched for installed tool manifests (`<root>/<name>/ata-tool.json`).
+    /// Directories searched for shared manifests (`<root>/<name>/ata-manifest.json`).
     pub tool_roots: Vec<PathBuf>,
-    /// Also accept direct `<root>/ata-tool.json` entries (as `ATA_TOOL_PATH` does).
+    /// Also accept direct `<root>/ata-manifest.json` entries (as `ATA_MANIFEST_PATH` does).
     pub allow_direct: bool,
     /// Optional local authority key directory for `FsStore` (`None` uses the default XDG/HOME lookup).
     /// Keyed by canonical checkout path (for local tests and path-bound overrides).
@@ -147,7 +147,7 @@ fn check_budget_from_env() -> Duration {
 }
 
 impl RuntimeConfig {
-    /// Read tool-search configuration from `ATA_TOOL_PATH`, `XDG_CONFIG_HOME`, or `HOME`,
+    /// Read manifest-search configuration from `ATA_MANIFEST_PATH`, `XDG_CONFIG_HOME`, or `HOME`,
     /// using the default authority key directory.
     pub fn from_env() -> Self {
         let (tool_roots, allow_direct) = tool_roots();
@@ -170,13 +170,32 @@ impl RuntimeConfig {
     }
 }
 
-/// How `Runtime::init` / `ata start` locates the tool manifest.
-#[derive(Debug, Clone)]
+/// How `Runtime::init` / `ata start` locates the manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolSource {
-    /// Installed tool name (`--tool <NAME>`).
+    /// Shared manifest name looked up via `ATA_MANIFEST_PATH` / `~/.config/ata/manifests/`.
     Installed(String),
     /// Project-relative path to a manifest (`--manifest <PATH>`).
     Manifest(PathBuf),
+}
+
+impl ToolSource {
+    /// Resolve a unified `--manifest <PATH_OR_NAME>` argument deterministically against `root`.
+    ///
+    /// Treats `raw` as a project-local manifest path when it contains a path separator, ends in
+    /// `.json`, or names an existing file under `root`; otherwise treats it as a shared manifest
+    /// name looked up via `ATA_MANIFEST_PATH` / `~/.config/ata/manifests/`.
+    pub fn resolve(root: &Path, raw: &str) -> Self {
+        if raw.contains('/')
+            || raw.contains('\\')
+            || raw.ends_with(".json")
+            || root.join(raw).is_file()
+        {
+            Self::Manifest(PathBuf::from(raw))
+        } else {
+            Self::Installed(raw.to_owned())
+        }
+    }
 }
 
 /// Options for initializing a migration session.
@@ -451,5 +470,52 @@ fn side_error(tool: &str, target: Option<&str>, err: SideError) -> ApiError {
     ApiError {
         code: ErrorCode::SideFailure,
         message,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_source_resolve_distinguishes_paths_and_shared_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("local-manifest"), "{}").unwrap();
+        std::fs::create_dir(root.join("subdir")).unwrap();
+
+        assert_eq!(
+            ToolSource::resolve(root, "tool/ata-manifest.json"),
+            ToolSource::Manifest(PathBuf::from("tool/ata-manifest.json"))
+        );
+        assert_eq!(
+            ToolSource::resolve(root, "sub/missing"),
+            ToolSource::Manifest(PathBuf::from("sub/missing"))
+        );
+        assert_eq!(
+            ToolSource::resolve(root, "sub\\missing"),
+            ToolSource::Manifest(PathBuf::from("sub\\missing"))
+        );
+        assert_eq!(
+            ToolSource::resolve(root, "missing.json"),
+            ToolSource::Manifest(PathBuf::from("missing.json"))
+        );
+        assert_eq!(
+            ToolSource::resolve(root, "local-manifest"),
+            ToolSource::Manifest(PathBuf::from("local-manifest"))
+        );
+        assert_eq!(
+            ToolSource::resolve(root, "http-service"),
+            ToolSource::Installed("http-service".into())
+        );
+        assert_eq!(
+            ToolSource::resolve(root, "inc"),
+            ToolSource::Installed("inc".into())
+        );
+        // A directory with the same name as a shared manifest is not a file.
+        assert_eq!(
+            ToolSource::resolve(root, "subdir"),
+            ToolSource::Installed("subdir".into())
+        );
     }
 }

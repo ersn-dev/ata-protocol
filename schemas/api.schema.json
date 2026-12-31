@@ -447,7 +447,7 @@
       "oneOf": [
         {
           "required": [
-            "tool"
+            "manifest_name"
           ],
           "not": {
             "required": [
@@ -461,13 +461,13 @@
           ],
           "not": {
             "required": [
-              "tool"
+              "manifest_name"
             ]
           }
         }
       ],
       "properties": {
-        "tool": {
+        "manifest_name": {
           "$ref": "urn:ata-protocol:schema:session:1#/$defs/name"
         },
         "manifest": {
@@ -475,7 +475,7 @@
           "minLength": 1
         },
         "target": {
-          "description": "A target the tool's manifest declares; the front end resolves it before the kernel initializes the session.",
+          "description": "A target the manifest declares; the front end resolves it before the kernel initializes the session.",
           "$ref": "urn:ata-protocol:schema:session:1#/$defs/name"
         },
         "source": {
@@ -483,7 +483,7 @@
           "$ref": "urn:ata-protocol:schema:session:1#/$defs/name"
         },
         "snapshot": {
-          "description": "Whether to snapshot the tool into `.ata/objects` (default `true`; `false` for `--no-snapshot`).",
+          "description": "Whether to snapshot the manifest into `.ata/objects` (default `true`; `false` for `--no-snapshot`).",
           "type": "boolean"
         },
         "workspace": {

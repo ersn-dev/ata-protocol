@@ -81,7 +81,7 @@ impl Harness {
     fn run_raw(&self, args: &[&str], exit: i32) -> Output {
         let output = Command::new(ata_testkit::ata_bin())
             .current_dir(self.root())
-            .env("ATA_TOOL_PATH", &self.tool_dir)
+            .env("ATA_MANIFEST_PATH", &self.tool_dir)
             .env("XDG_DATA_HOME", self.config.path())
             .args(args)
             .output()
@@ -170,7 +170,7 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
         "deep audit failed",
     );
 
-    let manifest_path = harness.tool_dir.join("ata-tool.json");
+    let manifest_path = harness.tool_dir.join("ata-manifest.json");
     let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
     manifest["targets"]["target"]["files"]["fast_lint_py"] = json!("fast_lint.py");
     manifest["targets"]["target"]["files"]["deep_audit_py"] = json!("deep_audit.py");
@@ -221,7 +221,7 @@ fn init_activates_manifest_defaults_and_strict_vs_verbose_modes() {
             "--authority",
             auth,
             "start",
-            "--tool",
+            "--manifest",
             "inc-fixture",
             "--workspace",
             "migrated",
@@ -341,7 +341,7 @@ fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
                 "--authority",
                 auth,
                 "start",
-                "--tool",
+                "--manifest",
                 "inc-fixture",
                 "--workspace",
                 "migrated",
@@ -371,7 +371,7 @@ fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
         let authority = tempfile::tempdir().unwrap();
         let auth = authority.path().to_str().unwrap();
 
-        let manifest_path = harness.tool_dir.join("ata-tool.json");
+        let manifest_path = harness.tool_dir.join("ata-manifest.json");
         let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
         manifest["targets"]["target"]["policy"] = json!({
             "copy_scan": { "enabled": false }
@@ -383,7 +383,7 @@ fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
                 "--authority",
                 auth,
                 "start",
-                "--tool",
+                "--manifest",
                 "inc-fixture",
                 "--workspace",
                 "migrated",
@@ -415,7 +415,7 @@ fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
         let authority = tempfile::tempdir().unwrap();
         let auth = authority.path().to_str().unwrap();
 
-        let manifest_path = harness.tool_dir.join("ata-tool.json");
+        let manifest_path = harness.tool_dir.join("ata-manifest.json");
         let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
         manifest["targets"]["target"]["policy"] = json!({
             "sealed": { "batch_size": 0 }
@@ -427,7 +427,7 @@ fn unpinned_tools_and_disabled_layers_show_in_the_independence_checks() {
                 "--authority",
                 auth,
                 "start",
-                "--tool",
+                "--manifest",
                 "inc-fixture",
                 "--workspace",
                 "migrated",

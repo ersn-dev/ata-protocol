@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::sides::MadeFrom;
 
-/// Returns whether an evidence item `kind` denotes a no-original-invocation checker.
-pub fn is_no_original_invocation_kind(kind: &str) -> bool {
-    kind == "no-original-invocation" || kind == "x-no-original-invocation"
+/// Returns whether an evidence item `kind` denotes an independence checker.
+pub fn is_independence_kind(kind: &str) -> bool {
+    kind == "independence"
 }
 
 /// One of the checks for whether the new program works without the original.

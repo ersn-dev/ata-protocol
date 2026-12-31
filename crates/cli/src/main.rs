@@ -209,7 +209,7 @@ fn execute(args: Args) -> Result<ExitCode, ApiError> {
         Command::Start(options) => {
             let config = config();
             return logged(LoggedCommand::Start, &project, &config, || {
-                let request = options.request()?;
+                let request = options.request(&project)?;
                 let report = ata_runtime::start::start(project.clone(), request, config.clone())?;
                 output.emit(
                     || response::start(&report),

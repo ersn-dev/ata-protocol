@@ -7,13 +7,13 @@
       "exchange": {
         "operation": "init",
         "request": {
-          "tool": "fake",
+          "manifest_name": "fake",
           "target": "fake-dst",
           "workspace": "migrated"
         },
         "response": {
           "session": {
-            "tool": "fake",
+            "manifest_name": "fake",
             "target": "fake-dst",
             "snapshot": true,
             "workspace": "migrated",
@@ -29,7 +29,7 @@
       "exchange": {
         "operation": "init",
         "request": {
-          "manifest": "tools/local/ata-tool.json",
+          "manifest": "tools/local/ata-manifest.json",
           "target": "fake-dst",
           "source": "python",
           "snapshot": false,
@@ -37,7 +37,7 @@
         },
         "response": {
           "session": {
-            "manifest": "tools/local/ata-tool.json",
+            "manifest": "tools/local/ata-manifest.json",
             "target": "fake-dst",
             "source": "python",
             "snapshot": false,
@@ -1023,7 +1023,7 @@
     },
     {
       "name": "compare with new-requirement meets-requirement carrying differences",
-      "valid": false,
+      "valid": true,
       "exchange": {
         "operation": "compare",
         "request": {

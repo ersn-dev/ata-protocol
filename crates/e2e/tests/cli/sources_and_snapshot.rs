@@ -73,9 +73,9 @@ fn run_ata(
         .args(args)
         .current_dir(project)
         .env("ATA_AUTHORITY_DIR", data_home)
-        .env_remove("ATA_TOOL_PATH");
+        .env_remove("ATA_MANIFEST_PATH");
     if let Some(path) = tool_path {
-        cmd.env("ATA_TOOL_PATH", path);
+        cmd.env("ATA_MANIFEST_PATH", path);
     }
     let output = cmd.output().unwrap();
     assert_eq!(
@@ -167,7 +167,7 @@ fn write_multi_source_project(root: &Path) {
         },
     });
     fs::write(
-        tool_dir.join("ata-tool.json"),
+        tool_dir.join("ata-manifest.json"),
         canonical_json(&manifest).unwrap(),
     )
     .unwrap();
@@ -189,7 +189,7 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         &[
             "start",
             "--manifest",
-            "tools/multi/ata-tool.json",
+            "tools/multi/ata-manifest.json",
             "--target",
             "only-a",
             "--source",
@@ -209,7 +209,7 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         &[
             "start",
             "--manifest",
-            "tools/multi/ata-tool.json",
+            "tools/multi/ata-manifest.json",
             "--target",
             "only-a",
             "--workspace",
@@ -217,7 +217,10 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         ],
         0,
     );
-    assert_eq!(started["session"]["manifest"], "tools/multi/ata-tool.json");
+    assert_eq!(
+        started["session"]["manifest"],
+        "tools/multi/ata-manifest.json"
+    );
     assert_eq!(started["session"]["target"], "only-a");
     assert_eq!(started["session"]["snapshot"], true);
     assert_eq!(
@@ -276,7 +279,7 @@ fn multi_source_target_filtering_and_source_pinned_session() {
     assert_eq!(gate_a["units"][0]["tool"]["origin"], "manifest");
     assert_eq!(
         gate_a["units"][0]["tool"]["reference"],
-        "tools/multi/ata-tool.json"
+        "tools/multi/ata-manifest.json"
     );
     assert_eq!(gate_a["units"][0]["tool"]["snapshotted"], true);
     assert_eq!(gate_a["units"][0]["tool"]["snapshot_replaced"], false);
@@ -293,7 +296,7 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         &[
             "start",
             "--manifest",
-            "tools/multi/ata-tool.json",
+            "tools/multi/ata-manifest.json",
             "--target",
             "both",
             "--source",
@@ -338,7 +341,7 @@ fn multi_source_target_filtering_and_source_pinned_session() {
         .args(["--final", "unit-a", "--verbose"])
         .current_dir(project_b.path())
         .env("ATA_AUTHORITY_DIR", data_b.path())
-        .env_remove("ATA_TOOL_PATH")
+        .env_remove("ATA_MANIFEST_PATH")
         .output()
         .unwrap();
     assert_eq!(human.status.code(), Some(0));
@@ -362,7 +365,7 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
         &[
             "start",
             "--manifest",
-            "tools/multi/ata-tool.json",
+            "tools/multi/ata-manifest.json",
             "--target",
             "only-a",
             "--workspace",
@@ -390,7 +393,7 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
         "import json, sys\nsys.stdin.read()\nprint(json.dumps({'ok': {'claim': 'ok', 'status': 'pass'}}))\n",
     )
     .unwrap();
-    let manifest_path = tool_dir.join("ata-tool.json");
+    let manifest_path = tool_dir.join("ata-manifest.json");
     let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
     manifest["targets"]["only-a"]["files"] = json!({"checker": "checker.py"});
     manifest["targets"]["only-a"]["checkers"] = json!({
@@ -454,7 +457,7 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
         &[
             "start",
             "--manifest",
-            "tools/multi/ata-tool.json",
+            "tools/multi/ata-manifest.json",
             "--target",
             "only-a",
             "--workspace",
@@ -480,7 +483,7 @@ fn init_manifest_snapshot_isolation_replacement_and_no_snapshot() {
         "import json, sys\nsys.stdin.read()\nprint(json.dumps({'ok': {'claim': 'ok', 'status': 'pass'}}))\n",
     )
     .unwrap();
-    let live_manifest_path = live_tool_dir.join("ata-tool.json");
+    let live_manifest_path = live_tool_dir.join("ata-manifest.json");
     let mut live_manifest =
         parse_strict(&fs::read_to_string(&live_manifest_path).unwrap()).unwrap();
     live_manifest["targets"]["only-a"]["files"] = json!({"checker": "checker.py"});
@@ -534,7 +537,7 @@ fn a_pinned_manifest_that_is_refused_now_can_be_replaced() {
     let start = [
         "start",
         "--manifest",
-        "tools/multi/ata-tool.json",
+        "tools/multi/ata-manifest.json",
         "--target",
         "only-a",
         "--workspace",

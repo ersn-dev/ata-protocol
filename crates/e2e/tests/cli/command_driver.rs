@@ -127,7 +127,7 @@ impl Fixture {
             "scenario_pools": {"greet": "pool"},
         });
         fs::write(
-            project.path().join("ata-tool.json"),
+            project.path().join("ata-manifest.json"),
             canonical_json(&manifest).unwrap(),
         )
         .unwrap();
@@ -173,7 +173,7 @@ fn command_driver_gates_a_program_port() {
         &[
             "start",
             "--manifest",
-            "ata-tool.json",
+            "ata-manifest.json",
             "--workspace",
             "migrated",
         ],

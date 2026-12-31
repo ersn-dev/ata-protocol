@@ -177,10 +177,10 @@ fn a_missing_or_damaged_working_file_is_explained() {
     let notes = rebuilt["notes"].to_string();
     assert!(notes.contains("first ata start command again"), "{notes}");
 
-    project.write("ata/ata-tool.json", "{}");
+    project.write("ata/ata-manifest.json", "{}");
     let neither = project.message(&["diff"]);
     assert!(
-        neither.contains("ata/ata-tool.json cannot be read"),
+        neither.contains("ata/ata-manifest.json cannot be read"),
         "{neither}"
     );
 
@@ -217,10 +217,18 @@ fn functions_of(original: &str, inputs: &[i64], change: impl FnOnce(&mut Value))
     let project = Project::new();
     project.write("src/subject.py", original);
     install_test_tool(project.path("tool"), inputs, &["result"]);
-    let mut manifest = parse_strict(&project.read("tool/ata-tool.json")).unwrap();
+    let mut manifest = parse_strict(&project.read("tool/ata-manifest.json")).unwrap();
     change(&mut manifest);
-    project.write("tool/ata-tool.json", &canonical_json(&manifest).unwrap());
-    let manifest = ["--manifest", "tool/ata-tool.json", "--workspace", "port"];
+    project.write(
+        "tool/ata-manifest.json",
+        &canonical_json(&manifest).unwrap(),
+    );
+    let manifest = [
+        "--manifest",
+        "tool/ata-manifest.json",
+        "--workspace",
+        "port",
+    ];
     let started = project.ata(&[&["start"], &manifest[..]].concat(), 0);
     let guide = started["guide"].to_string() + started["next"].as_str().unwrap();
     assert!(guide.contains("ata diff"), "{started}");
@@ -333,13 +341,21 @@ fn for_other_error_texts_the_agent_proposes_and_goes_on() {
     commands.start(&[], 0);
     // The same programs with a manifest that ATA did not write, compared with the recording.
     let recording = Project::new();
-    recording.write("tool/ata-tool.json", &commands.read("ata/ata-tool.json"));
+    recording.write(
+        "tool/ata-manifest.json",
+        &commands.read("ata/ata-manifest.json"),
+    );
     let pool = ["2", "-1"].map(|argument| {
         let input = parse_strict(body(argument, "").trim()).unwrap();
         canonical_json(&Scenario::from_body(input).unwrap().to_json()).unwrap() + "\n"
     });
     recording.write("tool/inputs.jsonl", &pool.concat());
-    let manifest = ["--manifest", "tool/ata-tool.json", "--workspace", "port"];
+    let manifest = [
+        "--manifest",
+        "tool/ata-manifest.json",
+        "--workspace",
+        "port",
+    ];
     recording.ata(&[&["start"], &manifest[..]].concat(), 0);
 
     for project in [commands, recording] {
@@ -508,7 +524,12 @@ fn a_manifest_takes_scenario_bodies_at_the_start_and_later() {
     let project = Project::new();
     project.write("src/subject.py", INC_PROGRAM);
     install_test_tool(project.path("tool"), &[], &["result"]);
-    let manifest = ["--manifest", "tool/ata-tool.json", "--workspace", "port"];
+    let manifest = [
+        "--manifest",
+        "tool/ata-manifest.json",
+        "--workspace",
+        "port",
+    ];
     let start = [&["start"], &manifest[..], &["--inputs", "bodies.jsonl"]].concat();
 
     project.write("bodies.jsonl", "{\"args\":[\"2\"]}\n");
@@ -844,7 +865,10 @@ impl Hiding {
         let model = Project::new();
         model.start(&[], 0);
         let project = Project::new();
-        project.write("ata/ata-tool.json", &model.read("ata/ata-tool.json"));
+        project.write(
+            "ata/ata-manifest.json",
+            &model.read("ata/ata-manifest.json"),
+        );
         let pool: Vec<_> = (0..4)
             .map(|n| {
                 let body = body(&format!("70000{n}"), &format!("secret-{n}"));
@@ -854,7 +878,7 @@ impl Hiding {
             .collect();
         let lines = pool.iter().map(|one| canonical_json(one).unwrap() + "\n");
         project.write("ata/inputs.jsonl", &lines.collect::<String>());
-        let manifest = ["--manifest", "ata/ata-tool.json", "--workspace", "port"];
+        let manifest = ["--manifest", "ata/ata-manifest.json", "--workspace", "port"];
         project.ata(&[&["start"], &manifest[..]].concat(), 0);
         // Saves the commands, and marks an input that may be hidden later.
         project.write("inputs.jsonl", MARKED);

@@ -24,7 +24,7 @@ sys.path.insert(0, HERE)
 import make_pool  # noqa: E402
 import stage  # noqa: E402
 
-MANIFEST = json.load(open(os.path.join(HERE, "ata-tool.json"), encoding="utf-8"))
+MANIFEST = json.load(open(os.path.join(HERE, "ata-manifest.json"), encoding="utf-8"))
 CONTRACT = json.load(open(os.path.join(HERE, "contract.json"), encoding="utf-8"))
 NAMES = {make_pool.scenario_id(body): name for name, body in make_pool.SCENARIOS.items()}
 MAIN = make_pool.MAIN

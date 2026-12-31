@@ -1067,7 +1067,7 @@ fn unsupported_source_unit_is_skipped_on_bulk_record_and_refused_on_explicit_ops
     // Pin session to "other-src" while FakeOriginal discovers UNIT with source "original".
     kernel
         .init(InitRequest {
-            tool: Some("test".into()),
+            manifest_name: Some("test".into()),
             manifest: None,
             source: Some("other-src".into()),
             target: "target".into(),

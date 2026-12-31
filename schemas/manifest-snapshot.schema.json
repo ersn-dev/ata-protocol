@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:ata-protocol:schema:tool-snapshot:0",
-  "title": "ATA tool snapshot descriptor",
+  "$id": "urn:ata-protocol:schema:manifest-snapshot:0",
+  "title": "ATA manifest snapshot descriptor",
   "type": "object",
   "required": ["schema", "manifest", "files"],
   "properties": {
-    "schema": { "const": "urn:ata-protocol:schema:tool-snapshot:0" },
+    "schema": { "const": "urn:ata-protocol:schema:manifest-snapshot:0" },
     "manifest": {
       "description": "Content digest of the raw manifest bytes stored in `.ata/objects`.",
       "$ref": "#/$defs/digest"

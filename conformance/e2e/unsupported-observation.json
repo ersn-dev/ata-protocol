@@ -14,7 +14,7 @@
     {
       "argv": [
         "start",
-        "--tool",
+        "--manifest",
         "inc-fixture",
         "--workspace",
         "migrated",

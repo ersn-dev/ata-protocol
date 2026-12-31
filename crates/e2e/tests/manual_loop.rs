@@ -53,7 +53,7 @@ impl Fixture {
         let mut command = Command::new(path.as_ref());
         command
             .current_dir(self.root())
-            .env("ATA_TOOL_PATH", &self.tool_dir)
+            .env("ATA_MANIFEST_PATH", &self.tool_dir)
             .env("ATA_AUTHORITY_DIR", self.config.path().join("authority"));
         command
     }
@@ -74,7 +74,13 @@ impl Fixture {
 
     fn init(&self) {
         let response = self.json(
-            &["start", "--tool", "inc-fixture", "--workspace", "migrated"],
+            &[
+                "start",
+                "--manifest",
+                "inc-fixture",
+                "--workspace",
+                "migrated",
+            ],
             0,
         );
         assert_eq!(response["session"]["workspace"], "migrated");
@@ -137,7 +143,14 @@ fn rejects_invalid_selectors_and_workspaces() {
             None,
             "migrated",
             "invalid_request",
-            "\"../inc-fixture\"",
+            "../inc-fixture",
+        ),
+        (
+            "Bad_Name",
+            None,
+            "migrated",
+            "invalid_request",
+            "\"Bad_Name\"",
         ),
         (
             "not-installed",
@@ -183,7 +196,7 @@ fn rejects_invalid_selectors_and_workspaces() {
             "target \"go\" is not declared; declared targets: target",
         ),
     ] {
-        let mut args = vec!["start", "--tool", tool, "--workspace", workspace];
+        let mut args = vec!["start", "--manifest", tool, "--workspace", workspace];
         if let Some(target) = target {
             args.extend(["--target", target]);
         }
@@ -214,7 +227,7 @@ fn resolves_symlinks_at_init_and_reopen() {
     let outside = tempfile::tempdir().unwrap();
     let init = |path, code| {
         fixture.json(
-            &["start", "--tool", "inc-fixture", "--workspace", path],
+            &["start", "--manifest", "inc-fixture", "--workspace", path],
             code,
         )
     };
@@ -406,7 +419,7 @@ fn ata_lists_empty_and_declared_checkers() {
         "import json, sys\nsys.stdin.read()\nprint(json.dumps({'ok': {'claim': 'ok', 'status': 'pass'}}))\n",
     )
     .unwrap();
-    let manifest_path = fixture.tool_dir.join("ata-tool.json");
+    let manifest_path = fixture.tool_dir.join("ata-manifest.json");
     let mut manifest = parse_strict(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
     manifest["targets"]["target"]["files"]["checker"] =
         ata_types::json::serde_json::json!("checker.py");
