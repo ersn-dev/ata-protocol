@@ -11,8 +11,8 @@ Append-only decision log for ATA.
 | ID | Decision | Status | Spec |
 | --- | --- | --- | --- |
 | [ADR-001](#adr-001) | Scope: a standard for code migration | Accepted | [architecture.md](spec/architecture.md) |
-| [ADR-002](#adr-002) | Transport: tool commands, driver JSON-RPC and MCP | Accepted | [architecture.md](spec/architecture.md), [tool-protocol.md](spec/tool-protocol.md) |
-| [ADR-003](#adr-003) | Roles are separate; packaging is free | Superseded by ADR-025 | [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-002](#adr-002) | Transport: tool commands, driver JSON-RPC and MCP | Accepted | [architecture.md](spec/architecture.md), [protocol.md](spec/protocol.md) |
+| [ADR-003](#adr-003) | Roles are separate; packaging is free | Superseded by ADR-025 | [protocol.md](spec/protocol.md) |
 | [ADR-004](#adr-004) | Eight core types plus tagged extensions | Accepted | [data-model.md](spec/data-model.md) |
 | [ADR-005](#adr-005) | Observations store what happened, not native representation | Accepted | [data-model.md](spec/data-model.md) |
 | [ADR-006](#adr-006) | Authoritative comparison in the kernel, execution outside it | Accepted | [architecture.md](spec/architecture.md), [verification.md](spec/verification.md) |
@@ -23,28 +23,29 @@ Append-only decision log for ATA.
 | [ADR-011](#adr-011) | State lives as files in the repository | Accepted | [architecture.md](spec/architecture.md), [state-and-trust.md](spec/state-and-trust.md) |
 | [ADR-012](#adr-012) | Keep the kernel small and extract interfaces when needed | Accepted | [architecture.md](spec/architecture.md) |
 | [ADR-013](#adr-013) | Kernel in Rust; spec first; hand-written JSON Schema | Accepted | [architecture.md](spec/architecture.md) |
-| [ADR-014](#adr-014) | Pair-specific knowledge lives in optional hint packs | Superseded by ADR-025 | [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-014](#adr-014) | Pair-specific knowledge lives in optional hint packs | Superseded by ADR-025 | [protocol.md](spec/protocol.md) |
 | [ADR-015](#adr-015) | Canonical value encoding in JSON | Accepted | [data-model.md](spec/data-model.md) |
 | [ADR-016](#adr-016) | Scenarios, observations and pool provenance | Accepted | [data-model.md](spec/data-model.md) |
 | [ADR-017](#adr-017) | Optional neutral interface description | Withdrawn (#127, #169) | [data-model.md](spec/data-model.md) |
-| [ADR-018](#adr-018) | Tool manifests, operations and driver protocol | Accepted | [tool-protocol.md](spec/tool-protocol.md) |
-| [ADR-019](#adr-019) | Repository state and decision trust | Accepted | [state-and-trust.md](spec/state-and-trust.md), [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-018](#adr-018) | Tool manifests, operations and driver protocol | Accepted | [protocol.md](spec/protocol.md) |
+| [ADR-019](#adr-019) | Repository state and decision trust | Accepted | [state-and-trust.md](spec/state-and-trust.md), [protocol.md](spec/protocol.md) |
 | [ADR-020](#adr-020) | Compare observations under a migration contract | Accepted | [verification.md](spec/verification.md) |
 | [ADR-021](#adr-021) | Verification gate over bound evidence | Accepted | [verification.md](spec/verification.md) |
 | [ADR-022](#adr-022) | One kernel API | Accepted | [verification.md](spec/verification.md) |
 | [ADR-023](#adr-023) | Product scope: verification authority plus reusable migration infrastructure | Accepted | [architecture.md](spec/architecture.md) |
 | [ADR-024](#adr-024) | Common migration infrastructure and closed verification kernel | Accepted | [architecture.md](spec/architecture.md) |
-| [ADR-025](#adr-025) | Tool protocol, configuration and session scope | Accepted | [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-025](#adr-025) | Tool protocol, configuration and session scope | Accepted | [protocol.md](spec/protocol.md) |
 | [ADR-026](#adr-026) | Cooperative scenario management | Accepted | [verification.md](spec/verification.md) |
 | [ADR-027](#adr-027) | Migration contract | Accepted | [data-model.md](spec/data-model.md) |
-| [ADR-028](#adr-028) | Agent context envelope | Withdrawn | [tool-protocol.md](spec/tool-protocol.md) |
-| [ADR-029](#adr-029) | Gate policy, evidence items and held-out partition | Accepted | [verification.md](spec/verification.md), [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-028](#adr-028) | Agent context envelope | Withdrawn | [protocol.md](spec/protocol.md) |
+| [ADR-029](#adr-029) | Gate policy, evidence items and held-out partition | Accepted | [verification.md](spec/verification.md), [protocol.md](spec/protocol.md) |
 | [ADR-030](#adr-030) | Sealed fuzzed scenarios | Accepted | [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md), [data-model.md](spec/data-model.md) |
 | [ADR-031](#adr-031) | Gate without the original, copy scan, and independence facts | Accepted | [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md) |
 | [ADR-032](#adr-032) | Direction: the agent's toolbox and an independent judge | Accepted | Each step updates the spec |
-| [ADR-033](#adr-033) | Programs run in copies of the files the manifest names | Accepted | [tool-protocol.md](spec/tool-protocol.md), [data-model.md](spec/data-model.md) |
+| [ADR-033](#adr-033) | Programs run in copies of the files the manifest names | Accepted | [protocol.md](spec/protocol.md), [data-model.md](spec/data-model.md) |
 | [ADR-034](#adr-034) | Decision modes: no proposal stops the work | Accepted | [state-and-trust.md](spec/state-and-trust.md), [verification.md](spec/verification.md) |
-| [ADR-035](#adr-035) | `ata start` and every changed file | Accepted | [data-model.md](spec/data-model.md), [state-and-trust.md](spec/state-and-trust.md), [tool-protocol.md](spec/tool-protocol.md) |
+| [ADR-035](#adr-035) | `ata start` and every changed file | Accepted | [data-model.md](spec/data-model.md), [state-and-trust.md](spec/state-and-trust.md), [protocol.md](spec/protocol.md) |
+| [ADR-036](#adr-036) | Manifest naming, unified `--manifest`, independence checker kind, and schema alignment | Accepted | [architecture.md](spec/architecture.md), [protocol.md](spec/protocol.md), [state-and-trust.md](spec/state-and-trust.md), [verification.md](spec/verification.md), [data-model.md](spec/data-model.md) |
 
 ## Decisions
 
@@ -56,7 +57,7 @@ ATA standardizes cross-technology code migration and verification against a user
 
 ### <a id="adr-002"></a>ADR-002: Transport: tool commands, driver JSON-RPC and MCP
 - **Status:** Accepted (revised 2026-12-06, 2026-12-27)
-- **Spec:** [architecture.md](spec/architecture.md), [tool-protocol.md](spec/tool-protocol.md)
+- **Spec:** [architecture.md](spec/architecture.md), [protocol.md](spec/protocol.md)
 
 Tool operations exchange JSON over stdin/stdout, the engine uses JSON-RPC for persistent driver sessions, and MCP serves as the agent-facing front-end. Reusing stdin/stdout, JSON-RPC, and MCP avoids inventing a new transport layer or requiring an RPC server or SDK for one-shot commands.
 
@@ -64,7 +65,7 @@ Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180))
 
 ### <a id="adr-003"></a>ADR-003: Roles are separate; packaging is free
 - **Status:** Superseded by ADR-025
-- **Spec:** [tool-protocol.md](spec/tool-protocol.md)
+- **Spec:** [protocol.md](spec/protocol.md)
 
 Originally separated source, target, and bridge roles as the integration unit to preserve N+M packaging rather than N×M pair packages. Superseded by [ADR-025](#adr-025) because separate roles in one process provided no trust boundary and forced target-blind source analysis.
 
@@ -136,7 +137,7 @@ The reference kernel is written in Rust (chosen over Go) for strict compiler che
 
 ### <a id="adr-014"></a>ADR-014: Pair-specific knowledge lives in optional hint packs
 - **Status:** Superseded by ADR-025
-- **Spec:** [tool-protocol.md](spec/tool-protocol.md)
+- **Spec:** [protocol.md](spec/protocol.md)
 
 Originally isolated language-pair idioms in optional hint packs rather than coupling plugins to one another. Superseded by [ADR-025](#adr-025), which replaces hint packs with the tool `context` operation and envelope contributions.
 
@@ -170,7 +171,7 @@ Revised 2026-12-28 ([#127](https://github.com/ersn-dev/ata-protocol/issues/127),
 
 ### <a id="adr-018"></a>ADR-018: Tool manifests, operations and driver protocol
 - **Status:** Accepted (revised 2026-12-07, 2026-12-13, 2026-12-27)
-- **Spec:** [tool-protocol.md](spec/tool-protocol.md)
+- **Spec:** [protocol.md](spec/protocol.md)
 
 Standardizes `ata-tool.json` manifests, stdin/stdout operations (`discover`, `prepare`, optional `context`/`diagnose`/`plan`/`switch`), the Scenario Engine request/reply protocol, JSON-RPC 2.0 NDJSON drivers (`batch` and `sequence`), portable relative paths, and digest bindings over manifests, files, lock files, and `port_artifact`. Trade-off: bindings establish declared inputs without proving that an unconfined engine executed every call honestly without hidden retries.
 
@@ -180,7 +181,7 @@ Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180),
 
 ### <a id="adr-019"></a>ADR-019: Repository state and decision trust
 - **Status:** Accepted (revised 2026-12-07, 2026-12-11, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-25, 2026-12-26, 2026-12-27, 2026-12-28)
-- **Spec:** [state-and-trust.md](spec/state-and-trust.md), [tool-protocol.md](spec/tool-protocol.md)
+- **Spec:** [state-and-trust.md](spec/state-and-trust.md), [protocol.md](spec/protocol.md)
 
 Stores immutable canonical objects in `.ata/objects/` and a single HMAC-chained `.ata/log.jsonl` bound to an external local key, session digest, and durable head, requiring explicit user authorization for recovery and fresh baseline approval afterward. Rejects separate logs, in-place baseline replacement, treating recovery as approval, and committed keys; assumes local key/pin isolation when threat guarantees matter.
 
@@ -271,7 +272,7 @@ Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180))
 Revised 2026-12-28 ([#169](https://github.com/ersn-dev/ata-protocol/issues/169)): unused kernel API surface (`files`, `gate_summary`, and the seven unused `AgentKernelApi` wrapper methods) is removed. `AgentKernelApi` keeps `agent_inputs` and `agent_status`; agent-channel enforcement for all other operations stays on `Kernel::restrict_to_agent()`.
 
 ### <a id="adr-023"></a>ADR-023: Product scope: verification authority plus reusable migration infrastructure
-- **Status:** Accepted (revised 2026-12-06, 2026-12-07, 2026-12-13, 2026-12-23)
+- **Status:** Accepted (revised 2026-12-06, 2026-12-07, 2026-12-13, 2026-12-23, 2026-12-31)
 - **Spec:** [architecture.md](spec/architecture.md)
 
 Frames ATA as both an independent verification authority and ready-to-use migration infrastructure over an open standard, rather than a thin protocol layer, verification-only core, or hook-driven framework. Sharing common infrastructure lets false-pass classes discovered on one tool be fixed once for every tool.
@@ -279,6 +280,8 @@ Frames ATA as both an independent verification authority and ready-to-use migrat
 Revised 2026-12-13 ([#107](https://github.com/ersn-dev/ata-protocol/issues/107)): purpose. ATA is the middle layer of a code migration. Tools plug in on one side and supply migration knowledge: which units exist, how to build and run each side, and what to suggest for equivalence. Agents connect on the other side, through `ata-mcp` or a launcher, and write the target. ATA owns what neither side may decide: the scenarios and the hidden partition, comparison, approval, the gate, and the evidence; kernel authority never moves to a tool or an agent. A tool turns one or more source runtimes into one or more target runtimes and declares the combinations it supports; *X Anything* names a published tool, and a project tool is the same concept for one project. A session binds one tool and one of its targets; another target is another session. The session and manifest changes this needs are tracked in #107. Rejects a separate plugin concept beside tools, and a separate harness concept beside agents.
 
 Revised 2026-12-23 ([#159](https://github.com/ersn-dev/ata-protocol/issues/159)): agents connect through `ata-mcp` or the `ata` CLI; the launcher is removed ([ADR-009](#adr-009)).
+
+Revised 2026-12-31 ([#203](https://github.com/ersn-dev/ata-protocol/issues/203)): aligns product scope with [ADR-032](#adr-032) and [ADR-036](#adr-036) — ATA is a product-first toolbox for the agent and an independent judge on an open standard, replacing pre-built *X Anything* "tool" packages with manifests and reusable toolbox components.
 
 ### <a id="adr-024"></a>ADR-024: Common migration infrastructure and closed verification kernel
 - **Status:** Accepted (revised 2026-12-06)
@@ -288,7 +291,7 @@ Separates ATA into reusable, language-neutral migration infrastructure and a min
 
 ### <a id="adr-025"></a>ADR-025: Tool protocol, configuration and session scope
 - **Status:** Accepted (revised 2026-12-06, 2026-12-11, 2026-12-12, 2026-12-13, 2026-12-14, 2026-12-15, 2026-12-16, 2026-12-18, 2026-12-23, 2026-12-27, 2026-12-30)
-- **Spec:** [tool-protocol.md](spec/tool-protocol.md)
+- **Spec:** [protocol.md](spec/protocol.md)
 
 Makes a manifest-defined tool the logical integration unit with `default`/`refine`/`own` operation modes, per-tool session-scoped composition, and tool-managed ecosystem dependencies, superseding [ADR-003](#adr-003) and [ADR-014](#adr-014). Rejects target-blind role splits, language-specific SDKs, an ATA package manager, and a universal hook system; trade-off: session scope separates configuration, not security privileges.
 
@@ -362,7 +365,7 @@ Revised 2026-12-29 ([#161](https://github.com/ersn-dev/ata-protocol/issues/161))
 
 ### <a id="adr-028"></a>ADR-028: Agent context envelope
 - **Status:** Withdrawn (2026-12-27; revised 2026-12-15, 2026-12-23, 2026-12-26)
-- **Spec:** [tool-protocol.md](spec/tool-protocol.md)
+- **Spec:** [protocol.md](spec/protocol.md)
 
 Standardizes a read-only, harness-independent `ata.agent-context/0` envelope built from visible kernel projections and target state, letting tool `context` commands append contributions without altering ATA fields or exposing held-out evidence. Rejects letting tools replace the envelope so all agent harnesses receive byte-identical logical context and cannot suppress kernel findings.
 
@@ -376,7 +379,7 @@ Withdrawn 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180
 
 ### <a id="adr-029"></a>ADR-029: Gate policy, evidence items and held-out partition
 - **Status:** Accepted (revised 2026-12-11, 2026-12-13, 2026-12-16, 2026-12-25, 2026-12-26, 2026-12-27)
-- **Spec:** [verification.md](spec/verification.md), [tool-protocol.md](spec/tool-protocol.md)
+- **Spec:** [verification.md](spec/verification.md), [protocol.md](spec/protocol.md)
 
 Specifies user-approved gate policies (`urn:ata-protocol:schema:policy:0` via `set-policy`), kernel-drawn held-out partitioning with pre-replay commitment, `urn:ata-protocol:schema:evidence:0` items, pinned `verifier-request:0` external checks, and non-revealing held-out publication rules with withheld artifacts stored in kernel-private external storage outside `.ata/`. Rejects modeling held-out as a second migration unit or publishing withheld point details.
 
@@ -400,7 +403,7 @@ Revised 2026-12-27 ([#177](https://github.com/ersn-dev/ata-protocol/issues/177))
 
 ### <a id="adr-030"></a>ADR-030: Sealed fuzzed scenarios
 - **Status:** Accepted (2026-12-16, [#74](https://github.com/ersn-dev/ata-protocol/issues/74); revised 2026-12-25, 2026-12-26, 2026-12-27, 2026-12-30)
-- **Spec:** [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md), [data-model.md](spec/data-model.md), [tool-protocol.md](spec/tool-protocol.md)
+- **Spec:** [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md), [data-model.md](spec/data-model.md), [protocol.md](spec/protocol.md)
 
 Introduces sealed fuzzed scenarios, made in the final check and revealed on use, to catch agent reward hacking and overfitting:
 
@@ -447,7 +450,7 @@ Revised 2026-12-30 ([#127](https://github.com/ersn-dev/ata-protocol/issues/127))
 - **Traffic and subprocess capture (`ata add --record`, Decision 4):** adds CLI-only `ata add --record [--part UNIT] [--out FILE] [--sequence] [--upstream URL] [--port PORT] [-- <cmd...>]` (no new top-level command; not exposed in `ata-mcp`). Supports one-shot mode (`-- <cmd...>`, exporting `ATA_RECORD_URL` in HTTP mode or `ATA_RECORD_CMD` plus a safe single-executable `PATH` basename shim only when the old command is a single executable not colliding with `<cmd>`) and live mode (no `-- <cmd...>`, running until Enter or stdin EOF and flushing incrementally when `--out FILE` is a file path). In HTTP mode (`http-sequence` migration or `--upstream URL`), a local loopback HTTP/1.1 reverse proxy launches the original app from manifest slots when `--upstream` is omitted, strips transport/noise headers (`host`, `content-length`, `connection`, `transfer-encoding`, `keep-alive`, `accept-encoding`, `user-agent`, etc.), encodes JSON bodies as canonical ADR-015 values and binary/non-JSON bodies as `$bytes`, and captures 1 request = 1 deduplicated `scenario:0` by default or one multi-step `http-sequence` scenario under `--sequence` (with per-step observation points plus `files`/`changed_files` on the final step if declared). In CLI mode (generated `--old`/`--new` migration), a thin cross-platform shim invokes hidden internal `ata _record-exec`, forwarding args, stdin (up to 4 MiB, UTF-8 string or `$bytes`), and added/modified env vars to the old program and safely appending `ProgramInput` JSONL lines. Inputs are deduplicated by canonical `scenario_id` (first-seen order); `--out FILE` (`-` for stdout) writes JSONL for inspection without changing migration state, otherwise inputs feed straight into `ata add` (double-run on original, no approval needed). Explicitly excludes in-process test suites (`supertest`, `TestClient`, `pytest`, `httptest`), which agents read and feed via `ata add inputs.jsonl`.
 
 ### <a id="adr-031"></a>ADR-031: Gate without the original, copy scan, and independence facts
-- **Status:** Accepted (2026-12-16, [#80](https://github.com/ersn-dev/ata-protocol/issues/80); revised 2026-12-27)
+- **Status:** Accepted (2026-12-16, [#80](https://github.com/ersn-dev/ata-protocol/issues/80); revised 2026-12-27, 2026-12-31)
 - **Spec:** [verification.md](spec/verification.md), [state-and-trust.md](spec/state-and-trust.md)
 
 Adds gate execution without the original on disk, precomputed fingerprint copy scanning, and a report of what was checked about the target's independence from the original:
@@ -460,6 +463,8 @@ Adds gate execution without the original on disk, precomputed fingerprint copy s
 Revised 2026-12-27 ([#127](https://github.com/ersn-dev/ata-protocol/issues/127), [#180](https://github.com/ersn-dev/ata-protocol/issues/180)): `reproduce` also makes and stores the sealed scenarios, because a gate under `--env separate` cannot run the original. That gate runs what is stored and reports the sealed layer as `unavailable` when nothing is. Under `--env local` the gate makes them itself, so it runs the original for that even when it reuses a `reproduce` event. Per #180 (Decided 1), the deterministic ordinal `confidence` level (`v1`, `none`/`low`/`medium`/`high`) and `ata confidence` are removed; `outputs match: N/N` and the concrete underlying evidence layers (including `batches`, run/forced-run counts, and `rerun-refused` timestamps) remain.
 
 Per #180 (Decided 9), the independence verdict `yes`/`no`/`unknown` is removed too, from text, JSON and conformance cases. A target that only starts the original by its absolute path passed the final check, sealed inputs included, and still got `yes`. The report now names each check with its status, and always says that ATA did not check whether the program reaches the original another way. What makes a gate pass or fail does not change. Confining the target while ATA runs it would be separate work. Rejects a weaker word for the verdict: one word for several checks hides which of them ran.
+
+Revised 2026-12-31 ([#203](https://github.com/ersn-dev/ata-protocol/issues/203)): promotes the independence checker/evidence kind from `no-original-invocation` / `x-no-original-invocation` to `independence` ([ADR-036](#adr-036)).
 
 ### <a id="adr-032"></a>ADR-032: Direction: the agent's toolbox and an independent judge
 - **Status:** Accepted (2026-12-23, [#158](https://github.com/ersn-dev/ata-protocol/issues/158), [#159](https://github.com/ersn-dev/ata-protocol/issues/159))
@@ -484,7 +489,7 @@ Older decisions checked against this direction. Each one keeps its text until th
 | [ADR-020](#adr-020) | Partly: a manifest that loosens comparison is to need approval (#158). Resolved in #161: a `match-type` rule compares only the type of a value that changes on every run | Exact comparison by default, looser only by a rule |
 | [ADR-021](#adr-021) | Resolved in #180: `ata --final` replaces `ata gate`. Resolved in #180 (Decided 7): unchanged-input gate reuse, `--again` (`forced: true`), and signed `rerun-refused` on the agent channel under `ask`. Resolved in #161: approved `match-type` rules also relax reproduction and the double run of sealed inputs | Only the gate verifies |
 | [ADR-022](#adr-022) | Resolved in #180: the final check makes sealed inputs for every caller, an agent included. Resolved in #180 (Decided 5): the daily commands answer as on the agent channel, and the commands for the person need a terminal | One kernel API for every caller |
-| [ADR-023](#adr-023) | Partly: the agent's toolbox takes the place of ready-made *X Anything* packages (#158). Connecting agents through a launcher was resolved in #159 | ATA as judge plus shared infrastructure; authority never moves to a tool or an agent |
+| [ADR-023](#adr-023) | Resolved in #203 ([ADR-036](#adr-036)): the agent's toolbox takes the place of ready-made *X Anything* "tool" packages (#158). Connecting agents through a launcher was resolved in #159 | ATA as judge plus shared infrastructure; authority never moves to a tool or an agent |
 | [ADR-025](#adr-025) | Resolved in #180: `ata --final` replaces `ata gate`, and `context` is removed. `ata init` was replaced by `ata start` in [ADR-035](#adr-035). `ata migrate` and its launcher were resolved in #159 | The manifest, tool, driver and session rules, until a step changes them |
 | [ADR-026](#adr-026) | Resolved in #180: sealed inputs are made in the final check, not while recording (#127) | Inputs can come from any producer; ATA decides which count |
 | [ADR-028](#adr-028) | Resolved in #180: withdrawn; `ata`, `ata diff` and `ata inputs` take its place | Hidden and unused sealed inputs are never shown to the agent |
@@ -494,7 +499,7 @@ Older decisions checked against this direction. Each one keeps its text until th
 
 ### <a id="adr-033"></a>ADR-033: Programs run in copies of the files the manifest names
 - **Status:** Accepted (2026-12-26, [#160](https://github.com/ersn-dev/ata-protocol/issues/160))
-- **Spec:** [tool-protocol.md](spec/tool-protocol.md) §2.1, §2.2, §5.3, [data-model.md](spec/data-model.md) §2.7
+- **Spec:** [protocol.md](spec/protocol.md) §2.1, §2.2, §5.3, [data-model.md](spec/data-model.md) §2.7
 
 The command driver started every scenario in an empty directory with an empty environment. A program that reads a project file, or starts with `#!/usr/bin/env`, failed there although it works in `ata diff`.
 
@@ -510,7 +515,7 @@ Rejected: a copy of the whole project, because every edit would invalidate the b
 
 ### <a id="adr-034"></a>ADR-034: Decision modes: no proposal stops the work
 - **Status:** Accepted (2026-12-26, [#182](https://github.com/ersn-dev/ata-protocol/issues/182); revised 2026-12-27)
-- **Spec:** [state-and-trust.md](spec/state-and-trust.md) §3.3, §5, §6, §8, [verification.md](spec/verification.md) §3.7, §4.5, §5, §6.2, [tool-protocol.md](spec/tool-protocol.md) §6
+- **Spec:** [state-and-trust.md](spec/state-and-trust.md) §3.3, §5, §6, §8, [verification.md](spec/verification.md) §3.7, §4.5, §5, §6.2, [protocol.md](spec/protocol.md) §6
 
 An agent had to stop when a contract or policy proposal waited for the user. Now none waits for a decision: proposals collect until the end, and the stricter rule counts meanwhile. A user who does not want to decide each one sets a mode, once per project. `ask` is the default. Under `auto` a contract proposal takes effect at once. Under `skip` every proposal does: a removed input, a changed policy and a replaced recording too.
 
@@ -546,7 +551,7 @@ Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180))
 
 ### <a id="adr-035"></a>ADR-035: `ata start` and every changed file
 - **Status:** Accepted (2026-12-26, [#181](https://github.com/ersn-dev/ata-protocol/issues/181), [#160](https://github.com/ersn-dev/ata-protocol/issues/160))
-- **Spec:** [data-model.md](spec/data-model.md) §2.3, §2.7, [state-and-trust.md](spec/state-and-trust.md) §3.2, §5.1, [tool-protocol.md](spec/tool-protocol.md) §2
+- **Spec:** [data-model.md](spec/data-model.md) §2.3, §2.7, [state-and-trust.md](spec/state-and-trust.md) §3.2, §5.1, [protocol.md](spec/protocol.md) §2
 
 `ata start` takes the place of `ata init`, `ata discover` and `ata record`. It knows two commands but not which files the programs write. The command driver reported only the files named in `output_files`, so a file that only the new program wrote passed unseen, although `ata diff` shows it.
 
@@ -562,3 +567,14 @@ Revised 2026-12-27 ([#180](https://github.com/ersn-dev/ata-protocol/issues/180))
 This is no sandbox and no protection against a program that hides what it does: changes outside the run directory are not seen, and a program can put a file under a left-out name.
 
 Rejected: letting the agent name the files, because the file nobody expected is the one that matters; recording only digests, because a difference could not be shown; a digest for a large file only, because the form of the value would then depend on a bound of the driver; saying whether a file is new or changed, because the two sides can start with different files; reporting times and permissions, which differ between runs and systems; `$bytes` as a key for a name that is not UTF-8, because Windows has no bytes for its names and nothing needs it yet; several sessions in one folder, because every command would have to name one.
+
+### <a id="adr-036"></a>ADR-036: Manifest naming, unified --manifest, independence checker kind, and schema alignment
+- **Status:** Accepted (2026-12-31, [#203](https://github.com/ersn-dev/ata-protocol/issues/203))
+- **Spec:** [architecture.md](spec/architecture.md), [protocol.md](spec/protocol.md), [state-and-trust.md](spec/state-and-trust.md), [verification.md](spec/verification.md), [data-model.md](spec/data-model.md)
+
+Aligns terminology, CLI flags, checker kinds, and schemas with the toolbox-and-judge direction ([ADR-032](#adr-032)):
+
+- **One word per concept (`manifest` vs. `tool`):** Retires the pre-[ADR-032](#adr-032) *"tool = migration package"* naming so `"tool"` means exclusively ATA's toolbox (built-in tools like `ata`, `ata diff`, and `ata add` via CLI/MCP, and custom `generator`/`driver`/`checker`/`operation` components; `.ata/work/tools.jsonl` stays as the unprotected working log). Renames `ata-tool.json` -> `ata-manifest.json`, `urn:ata-protocol:schema:tool-snapshot:0` -> `urn:ata-protocol:schema:manifest-snapshot:0`, `docs/spec/tool-protocol.md` -> `docs/spec/protocol.md`, `ATA_TOOL_PATH` -> `ATA_MANIFEST_PATH`, and `~/.config/ata/tools/` -> `~/.config/ata/manifests/`, and replaces `session.tool` with `session.manifest_name` (mutually exclusive with `session.manifest`). Unifies `--tool` and `--manifest` into a single `--manifest <path-or-name>` flag (and single `manifest` parameter in `ata_start`): values containing `/` or `\`, ending in `.json`, or naming an existing project-relative file resolve as local manifest paths; bare names resolve via `ATA_MANIFEST_PATH` / `$XDG_CONFIG_HOME/ata/manifests/<name>/ata-manifest.json`. Bare `ata` remains the status command (no `ata status` alias).
+- **`independence` checker kind:** Promotes `"independence"` as a first-class checker/evidence `kind` alongside `"differential"` (and experimental `"x-*"`) in [verification.md](spec/verification.md) §6.3/§6.6 and `schemas/{evidence,policy,manifest,checker-request}.schema.json`, replacing both `"no-original-invocation"` and `"x-no-original-invocation"`. The kernel directly depends on this kind for the independence report's `checkers` check (violating the `x-` rule), and `"independence"` covers subprocess invocation, imports, and reading original files alike.
+- **Spec-to-schema alignment:** Fixes `schemas/evidence.schema.json` to allow `differences` on `meets-requirement` (matching [verification.md](spec/verification.md) §3.7 and `compare.rs`) and adds the reserved `host` binding key to `schemas/{evidence,policy,manifest,checker-request}.schema.json` (matching [protocol.md](spec/protocol.md) §5.3).
+- **Rejected:** keeping `"tool"` overloaded across manifests and the toolbox; keeping `x-no-original-invocation` as a permanent kernel-dependent `x-` name; adding an `ata status` alias alongside bare `ata`.

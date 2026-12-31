@@ -1,86 +1,90 @@
-# ATA Tool Protocol, Transports, and Agent Tools
+# ATA Manifest, Driver, and Agent Protocol
 
 - **Status:** Accepted
-- **Source ADRs:** ADR-002, ADR-018, ADR-025, ADR-030
+- **Source ADRs:** ADR-002, ADR-018, ADR-025, ADR-030, ADR-033, ADR-034, ADR-035, ADR-036
 
-This specification defines how external migration tools, drivers, and agent clients integrate with ATA. The shared manifest format, wire protocols, evidence binding rules, and agent tools are open-standard contracts; shipped runtime defaults, shortcuts, and templates are implementation capabilities addressed by command or path, never by names built into a single runtime.
+This specification defines how migration manifests, operations, drivers, checkers, and agent clients integrate with ATA. The shared manifest format (`ata-manifest.json`), wire protocols, evidence binding rules, and agent tools are open-standard contracts; shipped runtime defaults, shortcuts, and templates are implementation capabilities addressed by command or path, never by names built into a single runtime.
 
 ---
 
 ## 1. Architecture and Transports (ADR-002, ADR-025)
 
-A tool is a logical unit defined by a manifest, not a single process. Its components may be separate programs written in any language on any platform; ATA executes only the commands explicitly referenced by the trusted manifest.
+A migration manifest (`ata-manifest.json`) defines one migration's recipe and its bound components, not a single process. Its components (`operation`, `driver`, `checker`) may be separate programs written in any language on any platform; ATA executes only the commands explicitly referenced by the trusted manifest.
 
 | Channel | Transport | Purpose |
 | --- | --- | --- |
-| Tool operations | One-shot JSON over stdin/stdout | Discovery, preparation, and checker invocations. Requires no JSON-RPC server or SDK. |
-| Driver connection | JSON-RPC 2.0 over UTF-8 NDJSON (stdin/stdout) | Persistent per-side session maintained by the runner for scenario execution (`batch` or `sequence`). This is runner–driver traffic, not kernel-to-tool traffic. |
+| Manifest operations | One-shot JSON over stdin/stdout | Discovery, preparation, and checker invocations. Requires no JSON-RPC server or SDK. |
+| Driver connection | JSON-RPC 2.0 over UTF-8 NDJSON (stdin/stdout) | Persistent per-side session maintained by the runner for scenario execution (`batch` or `sequence`). This is runner–driver traffic, not kernel-to-component traffic. |
 | Agent front-end | MCP (Model Context Protocol) | Gives AI agents the daily commands as seven tools, none of which decides anything (Section 6). Workflows may also call the public kernel and runtime APIs directly. |
 
 ### 1.1 Extension Points
 
-This section is informative: it indexes, for tool authors, where a tool may use a built-in default or bring its own program. The sections it links are normative.
+This section is informative: it indexes, for manifest and component authors, where a migration may use a built-in default or bring its own program. The sections it links are normative.
 
 | Point | Built in | Bring your own | Contract |
 | --- | --- | --- | --- |
 | Units | `ata operation discover`: the units of `scenario_pools` (with their sources) | `discover` command | §2.1, §3.3 |
 | Target build | `ata operation prepare`, configured by `slots.build`, `slots.env`, `slots.artifacts` and `slots.target_artifact` | `prepare` command per target | §2.1, §3.3 |
-| Execution, each side | `ata driver command` (one program per scenario step, data-model §2.7) and `ata driver http-sequence` (stateful HTTP services) | driver in any language, `batch` or `sequence` | §4 |
+| Execution, each side | `ata driver command` (one program per scenario step, [Data Model](data-model.md#27-command-observation-profile)) and `ata driver http-sequence` (stateful HTTP services) | driver in any language, `batch` or `sequence` | §4 |
 | Value conversion inside a driver | the driver's default codec | `value_codec` slot | §5.1 |
-| Scenarios | scenario bodies given to `ata start --inputs` or `ata add`, unified `multiply` input making via `ata fuzzer default` (replacing the older random fuzzer; makes sealed inputs in the final check, [Verification](verification.md) §4.2, ADR-030) | any producer that writes a scenario pool (ADR-026) | §2.1 |
+| Scenarios | scenario bodies given to `ata start --inputs` or `ata add`, unified `multiply` input making via `ata fuzzer default` (makes sealed inputs in the final check, [Verification](verification.md) §4.2, ADR-030), and input capture via `ata add --record` ([Verification](verification.md) §4.7) | custom generators registered with `ata add "<cmd>" --as generator` ([Verification](verification.md) §4.2) or any producer that writes a scenario pool (ADR-026) | §2.1 |
 | Comparison | exact; per-unit differences only through a user-approved contract | `targets.<R>.sources.<S>.compare` and `may_differ` per source × target combination (`key_order`, `messages`, `error_native`, scenario-less non-root `may_differ` rules) and driver-reported error kinds (`x-` names) | §2.1, [Verification](verification.md), [Data Model](data-model.md) |
 | Additional checks | — | `targets.<R>.checkers` (non-optional activated at `ata start`, `optional: true` in `--strict` mode) and `targets.<R>.policy` / `targets.<R>.sources.<S>.policy` defaults, overridable per unit via gate policy | §2.1, [Verification](verification.md) |
 | Advice for the agent | — | `note` in the manifest | §2.1 |
 | Agent connection | `ata-mcp` | any agent or custom workflow over MCP, the `ata` CLI or the kernel API | §6 |
 
-Fixed by ATA, never replaceable by a tool: the runner (§4.1), the hidden partition of scenarios, comparison and contract approval, the gate, and the evidence and history (state-and-trust).
+Fixed by ATA, never replaceable by a manifest: the runner (§4.1), the hidden partition of scenarios, comparison and contract approval, the gate, and the evidence and history ([State and Trust](state-and-trust.md)).
 
 `x-` members, `x-` execution shapes included, are experimental (§2.3).
 
 ---
 
-## 2. Tool Manifest (ADR-018, ADR-025)
+## 2. Manifest (ADR-018, ADR-025, ADR-036)
 
-The host uses a manifest selected explicitly at `ata start`: an installed tool name (`--tool <name>`), a project-relative manifest path (`--manifest <path>`), or two commands (`--old`, `--new`), from which it writes a manifest that runs both programs with the default operations and the command driver ([Data Model](data-model.md) §2.7). The three are mutually exclusive. The written manifest is an ordinary one, follows every rule of this section, and names only folders that the commands or the caller name: when they do not tell the folders of the two programs apart, `ata start` stops and asks. The host must not automatically discover or execute manifests found inside a checkout and must execute only explicitly referenced commands.
+The host uses a manifest (`ata-manifest.json`) selected explicitly at `ata start`: either unified `--manifest <path-or-name>` or two commands (`--old`, `--new`), from which it writes a manifest that runs both programs with the default operations and the command driver ([Data Model](data-model.md) §2.7). The two forms are mutually exclusive.
 
-By default at `ata start`, the host snapshots the manifest and every file it references into `.ata/objects/` (storing raw file blobs and a canonical `urn:ata-protocol:schema:tool-snapshot:0` descriptor, recorded by a signed `snapshot` event in `.ata/log.jsonl`) and runs operations, drivers, and checkers from that kernel-owned snapshot. `ata start` activates the selected target's non-optional checkers and manifest-declared defaults (comparison settings, `may_differ` rules, and policy defaults) and prints a transparent zero-prompt summary of everything activated; per-unit `propose` / `decide` remains the override path. Passing `--no-snapshot` at `ata start` opts out and runs live files directly. Replacing the snapshot after `ata start` requires the `ata snapshot` command, which only the user can run, in a terminal (never exposed by `ata-mcp`), except that `ata start --again` may update a manifest that `ata start` generated from two commands and replace its snapshot ([State and Trust](state-and-trust.md) §8).
+- **Unified `--manifest <path-or-name>` resolution:** `<path-or-name>` is resolved as a project-relative manifest path if it contains `/` or `\`, ends with `.json`, or names an existing project-relative file; otherwise it is treated as a shared manifest name resolved via `ATA_MANIFEST_PATH` or `~/.config/ata/manifests/<name>/ata-manifest.json`.
+- A manifest generated from `--old` / `--new` is an ordinary one, follows every rule of this section, and names only folders that the commands or the caller name: when they do not tell the folders of the two programs apart, `ata start` stops and asks.
+- The host must not automatically discover or execute manifests found inside a checkout and must execute only explicitly referenced commands.
+
+By default at `ata start`, the host snapshots the manifest and every file it references into `.ata/objects/` (storing raw file blobs and a canonical `urn:ata-protocol:schema:manifest-snapshot:0` descriptor, recorded by a signed `snapshot` event in `.ata/log.jsonl`) and runs operations, drivers, and checkers from that kernel-owned snapshot. `ata start` activates the selected target's non-optional checkers and manifest-declared defaults (comparison settings, `may_differ` rules, and policy defaults) and prints a transparent zero-prompt summary of everything activated; per-unit `propose` / `decide` remains the override path. Passing `--no-snapshot` at `ata start` opts out and runs live files directly. Replacing the snapshot after `ata start` requires the `ata snapshot` command, which only the user can run, in a terminal (never exposed by `ata-mcp`), except that `ata start --again` may update a manifest that `ata start` generated from two commands and replace its snapshot ([State and Trust](state-and-trust.md) §8).
 
 ### 2.1 Top-Level Members
 
 | Member | Meaning |
 | --- | --- |
 | `schema` | Must be `"urn:ata-protocol:schema:manifest:0"`. |
-| `name` | Tool name matching `^[a-z0-9][a-z0-9._-]*$`. |
+| `name` | Manifest name matching `^[a-z0-9][a-z0-9._-]*$`. |
 | `version` | Opaque nonempty version string. The canonical manifest digest pins the composition. |
 | `note` | Optional string of at most 1000 characters (Unicode code points) for the agent that works on the migration, for example how to run the project's own tests. `ata` shows it as text from the manifest (below). |
 | `operations` | Required `discover`; no other members, `x-` names included. Each entry declares its composition `mode`, how it runs, and optional `slots` (Section 3.2). `prepare` belongs to each target (below). A manifest that declares `context`, an operation of earlier drafts, is refused with a message that names `note`. |
-| `sources` | Required map from each source name the tool declares to that source's section (below); at least one entry. |
-| `targets` | Required map from each target name the tool declares to that target's section (below); at least one entry. |
+| `sources` | Required map from each source name the manifest declares to that source's section (below); at least one entry. |
+| `targets` | Required map from each target name the manifest declares to that target's section (below); at least one entry. |
 | `original_files` | Optional map from binding names to project-relative paths of the original source files and folders that make up the baseline revision. The target never receives them. |
 | `shared_files` | Optional map from binding names to project-relative paths of files and folders that both the original and the target need, such as data or installed packages. They enter the baseline revision and target evidence. |
 | `ignored_names` | Optional array of distinct file or folder names, such as `__pycache__`, left out of every bound folder (below). |
-| `files`, `lock_files` | Maps from binding names to paths, shared by every target. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the tool's ecosystem lock files. |
+| `files`, `lock_files` | Maps from binding names to paths, shared by every target. Name all execution- or evidence-affecting files: executable implementations, scripts, active extensions and their dependencies, scenario inputs, policy and contract files, and the manifest's ecosystem lock files. |
 | `scenario_pools` | Required map from unit identifiers to either a bare `files` binding name (valid only when `sources` declares exactly one source) or `{"pool": "<files key>", "source": "<declared source>"}`. A unit that `discover` returns must have a pool here. |
 
 **Note:** `note` is advice, not a setting: nothing in ATA depends on what it says. `ata` marks it as text from the manifest, so that it is not taken for a message of ATA, and escapes control characters. It is bound like the rest of the manifest, so a changed note counts as a changed manifest. A manifest that `ata start` generated may carry a note too, and `ata start --again` keeps it.
 
-**Project files:** `original_files` and `shared_files` name files and folders of the project, not of the tool:
+**Project files:** `original_files` and `shared_files` name files and folders of the project, not of the manifest:
 
-- Paths are portable relative paths without `..` segments (Section 2.4), resolved in the project checkout. A tool snapshot does not hold them; evidence binds their content by digest (Section 5.3), so a change makes the evidence that depends on it invalid but ATA cannot restore the former content.
+- Paths are portable relative paths without `..` segments (Section 2.4), resolved in the project checkout. A manifest snapshot does not hold them; evidence binds their content by digest (Section 5.3), so a change makes the evidence that depends on it invalid but ATA cannot restore the former content.
 - A path in one of the two maps must not equal, contain or lie inside a path of the other, since the target would then receive original files. It must not contain or lie inside the target workspace. The host refuses such a manifest at `ata start` and before use.
 - A bound folder means everything in it, except entries at any depth named `.git`, `.ata` or as in `ignored_names`. What is left out is not bound, so whoever hands the folder to a program must leave it out as well. The command driver does not report changes to such entries either ([Data Model](data-model.md) §2.7). Each name in `ignored_names` is one nonempty path segment without `/`, `\`, `:` or NUL, and is neither `.` nor `..`.
 - A bound folder may hold files, folders and symbolic links. The host refuses any other kind of entry, a name that is not UTF-8, a link that leads to a place in the project outside the bound folder, because that place would not be bound, a link that leaves the bound folder by a relative path, because it would lead elsewhere in a copy, and a link with an absolute path that leads into the project (even inside the same bound folder), because it would lead back to the real project from a copy. A link with an absolute path to a place outside the project is allowed, such as the interpreter of a Python environment; only the text of the link is bound.
 
 
-**Sources:** a source section holds what one source runtime needs: `driver`, a required driver entry with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) and optional `env` (Section 2.2) in addition to the shared component entry fields, which executes scenarios on the original; and optional `required_commands`, the source runtime's prerequisites (below). A source name matches the name pattern (Section 2.3) and is chosen by the tool; ATA never interprets it. A manifest declares one or more sources, and each unit selects one declared source whose driver records and reproduces its baseline.
+**Sources:** a source section holds what one source runtime needs: `driver`, a required driver entry with `name` and `execution` (`batch`, `sequence`, or an `x-` shape supported by the runner and driver) and optional `env` (Section 2.2) in addition to the shared component entry fields, which executes scenarios on the original; and optional `required_commands`, the source runtime's prerequisites (below). A source name matches the name pattern (Section 2.3) and is chosen by the manifest; ATA never interprets it. A manifest declares one or more sources, and each unit selects one declared source whose driver records and reproduces its baseline.
 
-**Targets:** the top level holds what does not depend on the target, which is also all a baseline binds (Section 5.3); each `targets` entry holds what one target needs. A target name matches the name pattern (Section 2.3) and is chosen by the tool; ATA never interprets it. A target section has these members:
+**Targets:** the top level holds what does not depend on the target, which is also all a baseline binds (Section 5.3); each `targets` entry holds what one target needs. A target name matches the name pattern (Section 2.3) and is chosen by the manifest; ATA never interprets it. A target section has these members:
 
 | Member | Meaning |
 | --- | --- |
 | `prepare` | Required operation entry (Section 3.2) that builds this target. |
 | `driver` | Required driver entry, as for a source, that executes scenarios on this target. |
-| `checkers` | Optional map of named component entries for additional checks on this target. Each checker entry may additionally declare optional `kind` (`"differential"` or `x-<name>`, defaulting to `x-<checker-name>`), `optional` (boolean, defaulting to `false`; `optional: true` checkers run only in `--strict` mode or when explicitly added via `set-policy`), `scenarios` (`"selection"` or a non-empty array of unique `scenario_id` digests, defaulting to `"selection"`), and `bound` (array of unique binding keys, defaulting to the checker's declared `inputs` plus `"target-artifact"`; this default `"target-artifact"` is left out when `prepare` designates no `target_artifact`, while a `bound` that names it requires one). Non-optional checkers are activated at `ata start` and locked by the session's tool snapshot. A checker cannot select scenarios, approve decisions, or issue verdicts. |
+| `checkers` | Optional map of named component entries for additional checks on this target. Each checker entry may additionally declare optional `kind` (`"differential"`, `"independence"`, or `x-<name>`, defaulting to `x-<checker-name>`), `optional` (boolean, defaulting to `false`; `optional: true` checkers run only in `--strict` mode or when explicitly added via `set-policy`), `scenarios` (`"selection"` or a non-empty array of unique `scenario_id` digests, defaulting to `"selection"`), and `bound` (array of unique binding keys, defaulting to the checker's declared `inputs` plus `"target-artifact"`; this default `"target-artifact"` is left out when `prepare` designates no `target_artifact`, while a `bound` that names it requires one). Non-optional checkers are activated at `ata start` and locked by the session's manifest snapshot. A checker cannot select scenarios, approve decisions, or issue verdicts. |
 | `files`, `lock_files` | Optional maps from binding names to paths, bound only for this target. |
 | `required_commands` | Optional prerequisites of this target's commands (below). |
 | `policy` | Optional gate policy defaults for this target (`hidden_count`, `sealed.{batch_size, strict_batch_size}`, `copy_scan.{enabled, ignore}`; the `sealed` numbers are minimums per batch, [Verification](verification.md) §6.1), activated at `ata start` and overridden by combination-level `sources.<S>.policy` or an approved per-unit `policy:1`. |
@@ -105,7 +109,7 @@ By default at `ata start`, the host snapshots the manifest and every file it ref
 
 ### 2.2 Component Entries and Bindings
 
-A tool author composes three kinds of parts: the tool itself (manifest and operations), its drivers, and optional checkers. A value codec is driver-internal configuration selected through a driver slot (§5.1), not a component. Scenario production is open to any producer (ADR-026) and needs no manifest component.
+A manifest author composes three kinds of parts: the manifest and its operations, its drivers, and optional checkers. A value codec is driver-internal configuration selected through a driver slot (§5.1), not a component. Scenario production is open to any producer (ADR-026) and needs no manifest component.
 
 Component entries (a source's `driver`, and a target's `driver` and `checkers` entries) carry `version`, `command`, `files`, optional `inputs`, and optional `slots`:
 
@@ -126,32 +130,32 @@ Component entries (a source's `driver`, and a target's `driver` and `checkers` e
 
 ### 2.3 Naming, Envelopes, and Value Encoding
 
-- Tool, component, slot, and binding names must match the whole pattern `^[a-z0-9][a-z0-9._-]*$`.
+- Manifest, component, slot, and binding names must match the whole pattern `^[a-z0-9][a-z0-9._-]*$`.
 - Versioned object envelopes permit `x-` extension members using the same name pattern after `x-` (`^x-[a-z0-9][a-z0-9._-]*$`). Named maps (such as `files`, `sources`, `targets` or a target's `checkers`) contain entries, not extension metadata. Extensions confer no authority.
-- `x-` marks an experimental extension: there is no compatibility promise, and other implementations may ignore it. A member that the kernel or the shipped workflow depends on cannot stay `x-`; it is either promoted to a first-class name or removed. Tool-specific additions use the tool's own namespaces (driver `slots`, checker names), not `x-`. The driver's former `x-env` was promoted this way to the standard `env` member (Section 2.2).
+- `x-` marks an experimental extension: there is no compatibility promise, and other implementations may ignore it. A member that the kernel or the shipped workflow depends on cannot stay `x-`; it is either promoted to a first-class name or removed. Manifest-specific additions use the manifest's own namespaces (driver `slots`, checker names), not `x-`. The driver's former `x-env` was promoted this way to the standard `env` member (Section 2.2).
 - Program data uses the canonical value encoding defined in ADR-015, not plain configuration JSON.
 - Readers must reject duplicate JSON object members and must support the ADR-015 nesting depth floor inside envelopes.
 
 ### 2.4 Portable Paths, Process Launch, and Line Endings
 
-- **Direct execution:** Launch every argument vector directly without a shell or string interpolation. Run manifest commands with the manifest directory as their working directory. When tool snapshotting is active (the default), the host materializes the active snapshot from `.ata/objects/` into a kernel-owned directory and runs manifest operations, drivers, and checkers from that snapshot rather than from live checkout or installed files; `original_files`, `shared_files` and `session.workspace` still resolve in the project checkout.
+- **Direct execution:** Launch every argument vector directly without a shell or string interpolation. Run manifest commands with the manifest directory as their working directory. When manifest snapshotting is active (the default), the host materializes the active snapshot from `.ata/objects/` into a kernel-owned directory and runs manifest operations, drivers, and checkers from that snapshot rather than from live checkout or shared manifest files; `original_files`, `shared_files` and `session.workspace` still resolve in the project checkout.
 - **Portable relative paths:** Paths in manifest `files` and `lock_files`, in command arguments that name bound files, in `prepare` artifacts (including the default `prepare`'s `slots.artifacts`), and any paths read from `slots` must be relative paths whose segments are nonempty, separated by a single `/`, and contain no `\`, `:` or NUL; no segment may be `.`, except that a `prepare` artifact may be exactly `.` (Section 3.3).
   - `..` segments are allowed **only** in manifest paths and resolve lexically against the manifest directory.
-  - Paths returned in tool replies must contain no `..` segments and must stay within their base directory.
+  - Paths returned in operation replies must contain no `..` segments and must stay within their base directory.
   - Readers must reject any other path spelling.
 - **Executable resolution:** A command's executable (argv element 0) is treated as a path if and only if it contains `/`; otherwise it is a bare name searched only in the absolute entries of the session's `PATH` for a directly executable file (on Windows, `.exe` or `.com`). Batch files must not be launched. All remaining arguments pass verbatim. File paths in commands or `slots` must refer to bound files, except the default `prepare`'s workspace-relative build arguments and `artifacts` (Section 3.3).
 - **Binding references:** An argv element that is an object is a binding reference with exactly one member, `file` or `artifact`, whose value is a binding name; readers reject any other object. The host passes the resolved absolute path of the named binding: `{"file": key}` stands for the bound file exactly as its manifest path would, and `{"artifact": key}` for the prepared artifact resolved in the workspace after `prepare`. An operation's command may reference any `files` key visible to it (Section 2.1); a component's command only what Section 2.2 allows. A reference in executable position is launched directly, never searched on `PATH`: a batch file is refused, and on Windows the resolved path must end in `.exe` or `.com`, so `prepare` returns the artifact path with the platform's suffix while the manifest names only the key.
-- **Host commands:** An executable that is exactly `ata` names the ATA host, never a `PATH` entry: the host launches the `ata` executable of its own installation (in the reference host, the `ata` next to the running `ata` or `ata-mcp`) with the remaining arguments. Host subcommands provide the shipped language-neutral components (such as `ata driver command`, `ata driver http-sequence`, and `ata fuzzer default` running the unified `multiply` input maker, ADR-030) and the `default` operations (Section 3.2), so a tool binds no file for them; evidence binds the host identity instead (Section 5.3). A host refuses a host command it cannot resolve.
-- **Host-sent absolute paths:** Absolute paths sent by the host (`root`, `workspace`, `bindings`) are native paths encoded as UTF-8. Tools treat them as opaque strings, and a host must refuse any path it cannot encode as UTF-8.
-- **Dependencies:** The tool manages its own environment and dependencies using its own package manager and lock files. ATA resolves nothing and installs nothing. Prerequisite checks (`required_commands`, Section 2.1) verify command availability and, when declared, its reported identity; they do not verify file integrity.
+- **Host commands:** An executable that is exactly `ata` names the ATA host, never a `PATH` entry: the host launches the `ata` executable of its own installation (in the reference host, the `ata` next to the running `ata` or `ata-mcp`) with the remaining arguments. Host subcommands provide the shipped language-neutral components (such as `ata driver command`, `ata driver http-sequence`, and `ata fuzzer default` running the unified `multiply` input maker, ADR-030) and the `default` operations (Section 3.2), so a manifest binds no file for them; evidence binds the host identity instead (Section 5.3). A host refuses a host command it cannot resolve.
+- **Host-sent absolute paths:** Absolute paths sent by the host (`root`, `workspace`, `bindings`) are native paths encoded as UTF-8. Components treat them as opaque strings, and a host must refuse any path it cannot encode as UTF-8.
+- **Dependencies:** The manifest's components manage their own environment and dependencies using their own package manager and lock files. ATA resolves nothing and installs nothing. Prerequisite checks (`required_commands`, Section 2.1) verify command availability and, when declared, its reported identity; they do not verify file integrity.
 - **Line endings:** Manifests and wire messages carry no host-specific path or line-ending convention, so a single manifest serves every platform. Bound files are hashed as raw bytes: a checkout that converts line endings binds a different revision, so projects must fix the line endings of bound files (for example, via `.gitattributes`).
 - **Symbolic links:** A bound path may pass through or end in a symbolic link. The host resolves the manifest path lexically, passes that path, and hashes the bytes the link resolves to, so a linked file binds like a copy of it; a dangling link is a missing file. A checkout without symbolic link support (common on Windows) stores the link text as a plain file, which binds different bytes and fails explicitly.
 
 ---
 
-## 3. Tool Operations (ADR-018, ADR-025)
+## 3. Manifest Operations (ADR-018, ADR-025)
 
-An operation belongs to the protocol only when something outside the tool must invoke it or consume its output at a predictable point; internal concerns such as type mapping, bridge generation, and migration strategy remain inside the tool.
+An operation belongs to the protocol only when something outside the manifest must invoke it or consume its output at a predictable point; internal concerns such as type mapping, bridge generation, and migration strategy remain outside the protocol.
 
 ### 3.1 Framing, Request Envelope, and Replies
 
@@ -165,8 +169,8 @@ An operation belongs to the protocol only when something outside the tool must i
 | Mode | Behavior |
 | --- | --- |
 | `default` | Run the runtime-supplied `command`: a host command (Section 2.4) named explicitly by argument vector, never by a runtime-specific built-in selector. The default `discover` is `["ata", "operation", "discover"]` and the default `prepare` is `["ata", "operation", "prepare"]` (Section 3.3). |
-| `own` | Run the tool's declared `command` without a default. |
-| `refine` | Run the default `base` first. Pass the tool's `command` the original request augmented with `default_output` (the validated `ok` payload). The command returns the replacement payload. Refuse if either stage fails. |
+| `own` | Run the manifest's declared `command` without a default. |
+| `refine` | Run the default `base` first. Pass the manifest's `command` the original request augmented with `default_output` (the validated `ok` payload). The command returns the replacement payload. Refuse if either stage fails. |
 
 Every operation entry may carry `slots`, an object passed unchanged in each request of the operation, in every stage. It configures the operation's command, as a component's `slots` configure the component (Section 5.1).
 
@@ -189,7 +193,7 @@ Every operation entry may carry `slots`, an object passed unchanged in each requ
 **Operation invariants:**
 - Before starting requested work, refuse missing or incompatible requirements explicitly and name what is unsupported; there is no generic fallback that makes an unsupported migration appear supported.
 - Discovery does not require drivers.
-- Cutover (rebinding callers to the target) is a tool-owned step after the gate, outside ATA; there is no operation for it.
+- Cutover (rebinding callers to the target) is a project-owned step after the gate, outside ATA; there is no operation for it.
 - Execute scenarios only through the host's built-in runner and the configured drivers, and do not skip configured inputs or checks the work calls for.
 - Before use, validate prepared outputs and reject ambiguous artifact resolution; bind what actually runs.
 
@@ -199,7 +203,7 @@ Every operation entry may carry `slots`, an object passed unchanged in each requ
 
 ### 4.1 The Runner
 
-The runner is the host's built-in execution loop that launches drivers. It is part of the host, not a tool component, and a tool cannot replace it. The host runs it once per side and scenario selection. The kernel supplies the frozen ordered `{scenario_id, body}` list and receives the reply; the kernel does not supply execution configuration.
+The runner is the host's built-in execution loop that launches drivers. It is part of the host, not a manifest component, and a manifest cannot replace it. The host runs it once per side and scenario selection. The kernel supplies the frozen ordered `{scenario_id, body}` list and receives the reply; the kernel does not supply execution configuration.
 
 - **Execution:** The runner launches the side's driver (Section 4.2), checks its negotiation (Section 4.4), and sends each assigned scenario to the driver at most once by construction: one or more `execute` calls partitioning the selection under `batch` (the reference host sends one scenario per `execute` call to the same long-lived driver process), or one `begin` and one `step` per step under `sequence`. It never retries a scenario. What a driver does inside a call is outside this guarantee (Section 5.3).
 - **Per-scenario timeout:** When a scenario's `execute` (or `begin`/`step` under `sequence`) call exceeds the host call deadline (30 s default in the reference host), the runner terminates the driver process, records that scenario as a `failures` entry `{"scenario_id": "<id>", "reason": "timeout"}` (discarding any buffered observations for that scenario), and if more scenarios remain and the consecutive-timeout guard has not been reached, restarts the driver (`initialize`) and continues with the remaining scenarios.
@@ -257,7 +261,7 @@ A driver that implements a normative observation profile also reads the slots th
 
 ### 5.2 Session Scope
 
-A session binds one tool (either an installed `tool` name or a project-relative `manifest` path, mutually exclusive), one of its declared targets, an optional `source` pin (`--source`), and whether tool snapshotting is active (`snapshot`, default `true`; `false` under `--no-snapshot`) ([State and Trust](state-and-trust.md)). Composition is resolved per session from that tool's manifest (from the active kernel-owned snapshot when `snapshot` is `true`): the top level plus the selected target's section; other targets' sections and bindings take no part in the session. Each unit uses the `sources.<S>.driver` and `targets.<R>.sources.<S>.compare` of its own declared `source`. Each instance receives only its own configuration and bindings. A driver reused across concurrent sessions must not share a process or mutable codec state between them. Session scope separates behavior, not privilege: it does not provide security isolation.
+A session binds one manifest (either a shared `manifest_name` or a project-relative `manifest` path, mutually exclusive), one of its declared targets, an optional `source` pin (`--source`), and whether manifest snapshotting is active (`snapshot`, default `true`; `false` under `--no-snapshot`) ([State and Trust](state-and-trust.md)). Composition is resolved per session from that manifest (from the active kernel-owned snapshot when `snapshot` is `true`): the top level plus the selected target's section; other targets' sections and bindings take no part in the session. Each unit uses the `sources.<S>.driver` and `targets.<R>.sources.<S>.compare` of its own declared `source`. Each instance receives only its own configuration and bindings. A driver reused across concurrent sessions must not share a process or mutable codec state between them. Session scope separates behavior, not privilege: it does not provide security isolation.
 
 ### 5.3 Canonical Digests and Evidence Binding
 
@@ -297,14 +301,14 @@ The reference server (`ata-mcp`) gives an agent the daily commands of the CLI as
 | Tool | Command | What it does |
 | --- | --- | --- |
 | `ata_status` | `ata` | Says where the work stands ([Verification](verification.md) §4.4). Agents call it first. |
-| `ata_start` | `ata start` | Sets up the migration and records the original, `--again` included. |
+| `ata_start` | `ata start` | Sets up the migration (via unified `manifest` path-or-name or `--old` / `--new`) and records the original, `--again` included. |
 | `ata_diff` | `ata diff` | Compares the new program with the old one during work ([Verification](verification.md) §4.6). |
-| `ata_add` | `ata add` | Adds inputs ([State and Trust](state-and-trust.md) §5.3), or saves or removes a generator. |
+| `ata_add` | `ata add` | Adds inputs ([State and Trust](state-and-trust.md) §5.3), or saves or removes a generator. Capture (`ata add --record`) is CLI-only and not exposed in `ata-mcp`. |
 | `ata_final` | `ata --final` | Runs the final check ([Verification](verification.md) §4.4). |
 | `ata_inputs` | `ata inputs` | Lists the visible recorded inputs ([Verification](verification.md) §6.5). |
 | `ata_propose` | `ata propose`, `ata remove-inputs` | Proposes a migration contract or the removal of inputs, always with a reason. It never proposes a gate policy. |
 
 - **Project:** each tool takes an optional `project` when the server is not started for one project.
-- **No decision authority:** no tool approves or rejects, sets the decision mode, recovers history, replaces a tool snapshot that the user chose, or shows hidden or unused sealed inputs. What needs the user in the CLI needs the user here too. A proposal takes effect at once only under a decision mode that covers it, and the reply says so ([State and Trust](state-and-trust.md) §6.4).
+- **No decision authority:** no tool approves or rejects, sets the decision mode, recovers history, replaces a manifest snapshot that the user chose, or shows hidden or unused sealed inputs. What needs the user in the CLI needs the user here too. A proposal takes effect at once only under a decision mode that covers it, and the reply says so ([State and Trust](state-and-trust.md) §6.4).
 - **Running the final check again:** `ata_final` follows the rules of `--again` on the agent channel ([Verification](verification.md) §4.4), so under `ask` it cannot force a run.
 - **Rules for the agent:** `ata-mcp` sends the rules for writing the target, and only those, in the `instructions` of the `initialize` result.
