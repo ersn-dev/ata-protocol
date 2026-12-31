@@ -2,28 +2,28 @@
 
 This document defines the scope, product philosophy, responsibility split, core invariants, runtime boundaries, and transport overview of ATA.
 
-## 1. Scope & Product Philosophy (ADR-001, ADR-023)
+## 1. Scope & Product Philosophy (ADR-001, ADR-023, ADR-032, ADR-036)
 
 The standard covers code migration across languages, frameworks, and other technologies, including verification against a user-approved migration contract ([data-model.md](data-model.md)). It is intentionally scoped to migration and verification rather than serving as a general tool-to-agent protocol. A focused scope enables shared, domain-relevant concepts—such as units, scenarios, observations, baselines, and verification gates—that a general-purpose tool protocol cannot define.
 
-ATA is both an open standard and a comprehensive, ready-to-use migration product:
+ATA is a ready-to-use migration product—combining a migration toolbox and an independent, closed verification kernel—built on an open, language-neutral standard:
 
 ```text
-Independent migration tools <-> Open standard <-> ATA <-> Open standard <-> Independent agent clients
+Coding agents (CLI / MCP) <-> ATA (toolbox + closed verification kernel) <-> Manifests, drivers, checkers, generators (zero SDK)
 ```
 
 Two properties motivate this combined scope:
 
-1. **Independent verification authority.** A migration tool cannot credibly grade its own output. ATA provides a closed verification verdict separated from tool execution and agent claims.
-2. **Reusable migration infrastructure.** Without shared infrastructure, every tool author must rebuild and re-validate recording, replay, scenario management, comparison, and state management. Pooling shared infrastructure accumulates hardening across tools: a false-pass bug discovered in one migration path can be fixed for all tools and turned into a negative control or conformance fixture.
+1. **Independent verification authority.** Neither a coding agent nor migration scripts or components can credibly grade their own output. ATA provides a closed verification verdict separated from component execution and agent claims.
+2. **Reusable migration infrastructure.** Without shared infrastructure, every migration author must rebuild and re-validate diffing, shrinking, input making, recording, replay, scenario management, comparison, and state management. Pooling shared infrastructure accumulates hardening across migrations: a false-pass bug discovered in one migration path can be fixed for all migrations and turned into a negative control or conformance fixture.
 
 Design principles following from this product scope:
 
-- **Configuration before extension.** ATA ships reusable capabilities and an integrated workflow so common migrations work through configuration rather than custom extension code. Tool authors own language-, technology-, and migration-specific logic; the shared runtime solves common migration infrastructure problems as completely as possible.
-- **Optional, language-neutral adoption.** Developers can reuse individual capabilities or the full workflow without adopting a language-specific SDK or binding their tools to one implementation language. The same design applies to unfamiliar migrations lacking a ready-made tool: ATA carries as much of the common work as possible, and capabilities built for one project can become reusable for the next.
+- **Configuration before extension.** ATA ships a complete toolbox and an integrated workflow so common migrations work directly (via `--old`/`--new` or a manifest) rather than requiring custom extension code. Manifest and component authors own language-, technology-, and migration-specific logic; the shared runtime solves common migration infrastructure problems as completely as possible.
+- **Optional, language-neutral adoption.** Developers can reuse individual capabilities or the full workflow without adopting a language-specific SDK or binding their components to one implementation language. The same design applies to unfamiliar migrations lacking a ready-made manifest: ATA carries as much of the common work as possible, and components built for one project can become reusable for the next.
 - **Method neutrality.** Record/replay and differential testing are defaults, not limits on supported migration, execution, or verification methods. Replacing or omitting a method preserves unrelated capabilities where applicable without requiring a public extension point for every internal boundary. Using capabilities in a custom workflow does not confer gate authority.
 - **Runtime independence.** The open standard (schemas, operation semantics, behavior guarantees, and conformance fixtures) is independent of the reference runtime's implementation choices. Any independent runtime that passes the normative conformance fixtures is equally valid.
-- **Honest applicability.** A single-pair tool that needs neither an independent verdict nor reusable recording infrastructure can integrate directly with agents without ATA.
+- **Honest applicability.** A single-pair migration script that needs neither an independent verdict nor reusable verification infrastructure can integrate directly with agents without ATA.
 
 ## 2. Responsibilities & Verification Boundary (ADR-024, ADR-006, ADR-012)
 
@@ -31,9 +31,9 @@ ATA separates into two architectural responsibilities—not two prescribed physi
 
 ### 2.1 Common Migration Infrastructure
 
-Common migration infrastructure provides language- and domain-neutral capabilities, including recording, replay, scenario management, and planning.
+Common migration infrastructure provides language- and domain-neutral toolbox capabilities, including `ata diff` (with difference grouping and shrinking), unified `multiply` input making, input capture via `ata add --record`, recording, replay, scenario management, and planning.
 
-- In the shipped workflow, these capabilities work together through public interfaces.
+- In the shipped workflow, these capabilities work together through public interfaces (CLI and MCP tools).
 - Users may instead invoke individual capabilities through language-neutral interfaces in custom workflows.
 - Recording and replay share the same runner using the original and target drivers, respectively. The runner–driver contract handles execution shape (e.g., batch vs. sequence). Neither the runner nor the workflow is a separate architectural responsibility.
 
@@ -53,7 +53,7 @@ Kernel boundary rules:
 - **Domain and execution ignorance.** The kernel knows neither languages, domains, nor execution shapes—only scenario and observation-point IDs, canonical observations, and bound evidence. New domains and new execution shapes must never require kernel changes.
 - **Gate inputs and mandatory checks.** Gate inputs consist of evidence items carrying `{kind, claim, scenarios_digest, checker, bound, status}` (wire details in [verification.md](verification.md)). Baseline reproduction (when applicable), completeness, and built-in canonical comparison are mandatory. External checks add evidence; they cannot overrule a kernel mismatch. Replacing the workflow or execution capability never bypasses user approval or applicable kernel checks.
 - **Execution outside, comparison inside (ADR-006).** When recording or replay is applicable, execution runs outside the kernel on either side and emits canonical observations. Converting native values to canonical form is not comparison. The kernel alone applies authoritative comparison and comparison-time normalization; diagnostic results and additional evidence do not replace it.
-- **Meaning of "immutable kernel."** Tools and agents cannot modify the verification authority or its invariants. The kernel specification itself evolves through versioned standard changes backed by conformance fixtures (for example, to introduce a new evidence kind).
+- **Meaning of "immutable kernel."** Components, manifests, and agents cannot modify the verification authority or its invariants. The kernel specification itself evolves through versioned standard changes backed by conformance fixtures (for example, to introduce a new evidence kind).
 
 ### 2.3 Microkernel & Boundary Extraction (ADR-012, ADR-024)
 
@@ -63,7 +63,7 @@ Internal boundaries use owned data and no shared mutable state. Keeping shared c
 
 Five architectural invariants govern all callers and implementations:
 
-1. **Only the kernel writes state (ADR-007).** Migration state is written exclusively by the kernel through its public API. Agents, tools, and workflows must never edit project migration state files directly.
+1. **Only the kernel writes state (ADR-007).** Migration state is written exclusively by the kernel through its public API. Agents, components, and workflows must never edit project migration state files directly.
 2. **`verified` only through the gate (ADR-008).** A migration unit transitions to `verified` exclusively through a kernel gate event. An agent reporting completion or a passing diagnostic check carries no verification authority.
 3. **The caller drives the loop; one API (ADR-009).** The coding agent runs the migration loop itself, through MCP tools or the CLI. Users may run custom workflows over the CLI, MCP, or the kernel API; all callers use the same kernel API, and none can assume verification or user-approval authority.
 4. **Workflows are clients outside the kernel (ADR-010).** Every front end and workflow, shipped or user-supplied, accesses the kernel solely through its public API. No privileged internal caller bypasses API-level validation, locking, or authorization rules.
@@ -79,9 +79,9 @@ Five architectural invariants govern all callers and implementations:
 
 ATA reuses existing, standard transports rather than inventing a new transport layer:
 
-- **Tool operations:** One-shot commands exchanging JSON over `stdin`/`stdout` (no RPC server or SDK required).
+- **Manifest operations:** One-shot commands exchanging JSON over `stdin`/`stdout` (no RPC server or SDK required).
 - **Driver sessions:** Persistent runner-to-driver connections use JSON-RPC.
 - **Agent front-end:** Agents interact with ATA workflows and operations over MCP or the `ata` CLI; programmatic workflows can call the public kernel API directly.
 
-Neither tool command `stdin`/`stdout` streams nor runner–driver JSON-RPC traffic constitutes kernel-to-tool communication; protocol details for manifests, operations, drivers, and the agent tools are specified in [tool-protocol.md](tool-protocol.md).
+Neither manifest command `stdin`/`stdout` streams nor runner–driver JSON-RPC traffic constitutes kernel-to-component communication; protocol details for manifests, operations, drivers, and the agent tools are specified in [protocol.md](protocol.md).
 
